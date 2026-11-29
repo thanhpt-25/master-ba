@@ -1,4 +1,5 @@
 import { badge, clear, confirmDialog, empty, field, h, icon, pageHeader, statusLabel } from "../dom.js";
+import { serverText } from "../api.js";
 import { N_, t } from "../i18n.js";
 
 const ORIGIN = { agent: N_("Question"), qa_blocker: N_("QA objection") };
@@ -68,7 +69,7 @@ export async function render({ main, api, params, me, toast }) {
       const affected = done.dr?.affected_documents?.length ?? 0;
       const note = done.job ? t(": updating the affected documents") : affected ? "" : t(": a fact for later runs, no stored document is affected");
       toast(done.dr ? `${t("Recorded as {id}", { id: done.dr.id })}${note}` : t("Withdrawn"));
-      if (done.propagation_note) toast(done.propagation_note, "error");
+      if (done.propagation_note) toast(serverText(done.propagation_note), "error");
       await draw();
     } catch (error) {
       toast(error.message, "error");

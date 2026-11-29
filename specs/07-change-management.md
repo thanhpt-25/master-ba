@@ -138,6 +138,15 @@ Interfaces:
 - **API.** `POST /api/projects/{pid}/drs/propagate` (approver) with `{"dr_ids": [...]}`; an empty or missing list means every approved DR with an impact analysis. Every id must exist (404) and be `approved` (409 naming the others); none left gives 409. It submits one job of kind `propagate:DR-0001,DR-0003` (202, the job), with the usage-limit check of a single propagation before it starts and as the `stop` hook. The job result is the batch result; the job status is the batch `status`.
 - **Dashboard.** The 変更管理 page header shows 承認済みをまとめて反映 (N) to approvers when N approved DRs exist. It opens a dialog listing them with check boxes (all checked); confirming submits the batch and opens the first selected DR, whose page follows the batch job (a DR page follows any `propagate:` job whose kind lists its id).
 
+### 5.3 One DR at a time per document
+
+A DR is revised on top of the versions the DRs before it produced. When an older DR on the same document has not finished, a later DR would build on a version the older one may still change. Seen live (2026-11-29, auto mode): DR-0053 (SRS 3秒 to 2秒) escalated at Basic Design, DR-0054 was approved next and wrote Basic Design v2 with 3秒 while SRS v3 says 2秒, and its QA did not notice.
+
+- **Rule.** `propagate_dr` refuses a DR (`LifecycleError`, nothing written) while an older DR (lower id) is still `approved` and its `affected_documents` share a document with this DR. The message names the oldest such DR and the shared documents: "DR-0054 waits for DR-0053, which is approved but not yet propagated and also changes DOC-..., ...; propagate DR-0053 first". `change.propagate.unsettled_before(store, documents, before=None)` lists those DRs, `order_problem(store, dr)` gives the message, `check_order` raises it.
+- The rule holds on every path, because every path calls `propagate_dr`: `dr propagate` and `POST /drs/{id}/propagate` (400 with the message), the batch (section 5.2: the DR is `failed` with the message), and automatic propagation (section 5.1). In `auto` mode the approval or the answer still succeeds and starts no propagation: the API returns `propagation_note` with the message instead of `job`, the CLI prints `propagation_note`, and the exit code is 0.
+- **Phase rejection.** `reject_phase` (spec 15) refuses before it writes anything (`ReviewError`) when an approved DR still changes a document of the phase, so no `review_feedback` DR is left approved and unpropagated.
+- DRs on other documents are not affected. A DR that is `propagated` or `closed` never blocks. There is no way to withdraw an approved DR, so a stuck DR is resumed (`dr propagate`, or answering its questions) until it finishes.
+
 ## 6. Showing the difference (`dr diff`, `dr show`)
 
 `dr diff DR` prints, for every revised document, the table `item id | field | old | new | classification` from `diff_documents` (spec 01 section 5: structural diff by stable id, `reworded_only` versus `structural_change`), with added and removed items. `--structural-only` hides `reworded_only` rows (concept-design 13.3). `dr show` prints the DR, its stored impact and the propagation progress. Both are read-only and return JSON with `--json`.
@@ -170,6 +179,7 @@ tests/change/  tests/test_cli_dr.py
 - [x] A live attempt (CLI with a key) is made on a demo project that has at least a BRD and SRS and is recorded in section 9.
 - [x] `uv run pytest` (coverage >= 80%), `ruff` and `mypy --strict` pass; `RevisionPatch` schema generated and drift-tested.
 - [x] Batch propagation (section 5.2): DRs run in id order; a stopped DR skips only later DRs that share a document; a failing DR is reported and the batch goes on; the stop hook skips the rest; CLI exit code 3 when a DR is not propagated; the API refuses unknown or not approved ids and runs one `propagate:` job.
+- [x] One DR at a time per document (section 5.3): a DR is refused while an older approved DR on a shared document is not propagated, on the single, batch and automatic paths; a phase rejection is refused up front in that case.
 
 ## 9. Manual review record
 

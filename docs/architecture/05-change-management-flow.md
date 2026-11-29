@@ -130,6 +130,16 @@ escalates, waits for an answer or fails is reported and the batch goes on, but a
 an affected document with it is `skipped` (`blocked_by`), so no document is revised on top of a
 change that did not settle. The API's `stop` hook skips the rest once the user's usage limit is reached.
 
+### One DR at a time per document
+
+`propagate_dr` itself refuses a DR while an older DR (lower id) that shares an affected document is
+still `approved` (spec 07 section 5.3, `change.propagate.check_order`), so the rule holds on every
+path: a single `dr propagate` or `POST /drs/{id}/propagate` answers with "DR-0054 waits for DR-0053
+... propagate DR-0053 first" and writes nothing; in a batch the DR is `failed` with that message; in
+`auto` mode the approval or answer succeeds and returns `propagation_note` instead of starting a
+job; `reject_phase` refuses before creating its `review_feedback` DR. Without it, a later DR could
+revise a design on top of an SRS change that had not reached the design yet (seen live, 2026-11-29).
+
 ## 5.5 Revising one document
 
 The model does not rewrite the document. It returns a **patch**, and code applies it.

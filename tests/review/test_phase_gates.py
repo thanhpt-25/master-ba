@@ -121,6 +121,11 @@ def test_an_escalated_revision_keeps_the_rejected_version_in_review(projects_roo
     assert get_review(store, review.id).revision_run == result.documents[0].run_id
     doc, _ = get_document(store, SRS)
     assert (doc.version, doc.status) == (1, DocStatus.IN_REVIEW)
+    # The feedback DR is still approved, so a second rejection may not build beside it.
+    with pytest.raises(ReviewError, match=f"propagate {review.dr_id} before rejecting"):
+        reject_phase(
+            store, TEMPLATES, ReviewStage.SRS, "bob", [ReviewComment(text="Again.")], FakeLLM([])
+        )
 
 
 def test_only_a_phase_in_review_can_be_approved_or_rejected(projects_root: Path) -> None:

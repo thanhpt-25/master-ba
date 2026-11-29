@@ -195,6 +195,27 @@ def test_approve_propagates_at_once_in_auto_mode(
     assert out["propagation"]["status"] == "propagated"
 
 
+def test_auto_mode_leaves_a_dr_behind_an_unfinished_older_one(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    older = propose(root, capsys)
+    approve(root, capsys, older)  # manual mode: approved, not propagated
+    store = open_project(root / "projects", "PRJ-001")
+    config = get_config(store).model_copy(update={"propagation_mode": PropagationMode.AUTO})
+    set_config(store, config)
+    later = propose(root, capsys)
+    llm = FakeLLM([])
+    out = run_json(
+        root, capsys, "dr", "approve", later, "--project", "PRJ-001",
+        "--approver", "Ms. Sato", "--decision", "Go", llm=llm,
+    )  # fmt: skip
+    assert "propagation" not in out and llm.calls == []
+    assert out["propagation_note"].startswith(f"{later} waits for {older}")
+    capsys.readouterr()
+    assert cli(root, "dr", "propagate", later, "--project", "PRJ-001") != 0
+    assert f"propagate {older} first" in capsys.readouterr().err
+
+
 def approve(root: Path, capsys: pytest.CaptureFixture[str], dr_id: str) -> None:
     run_json(
         root, capsys, "dr", "approve", dr_id, "--project", "PRJ-001",

@@ -21,7 +21,15 @@ from masterba.change.patch import (
     apply_patch,
     validate_patch,
 )
-from masterba.change.propagate import DocOutcome, PropagationResult, auto_propagates, propagate_dr
+from masterba.change.propagate import (
+    DocOutcome,
+    PropagationResult,
+    auto_propagates,
+    check_order,
+    order_problem,
+    propagate_dr,
+    unsettled_before,
+)
 
 __all__ = [
     "V_ORDER",
@@ -42,6 +50,7 @@ __all__ = [
     "apply_patch",
     "approved_dr_ids",
     "auto_propagates",
+    "check_order",
     "approve_dr",
     "close_dr",
     "dr_diff",
@@ -49,9 +58,11 @@ __all__ = [
     "links_for_document",
     "missing_links",
     "new_dr",
+    "order_problem",
     "propagate_dr",
     "propagate_many",
     "reject_dr",
     "rows",
+    "unsettled_before",
     "validate_patch",
 ]

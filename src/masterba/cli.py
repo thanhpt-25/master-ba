@@ -24,6 +24,7 @@ from masterba.change import (
     dr_diff,
     dr_from_run,
     new_dr,
+    order_problem,
     propagate_dr,
     propagate_many,
     reject_dr,
@@ -329,8 +330,12 @@ def _auto_propagate(
     dr_id: str,
 ) -> dict[str, Any] | None:
     """Propagate an approved DR now when the project is `auto` (spec 07 section 5.1)."""
-    if not auto_propagates(store, get_decision_record(store, dr_id)):
+    dr = get_decision_record(store, dr_id)
+    if not auto_propagates(store, dr):
         return None
+    waiting = order_problem(store, dr)
+    if waiting is not None:
+        return {"propagation_note": waiting}
     result = _propagate(args, store, root, llm_factory, dr_id)
     return result.to_json()
 
@@ -347,9 +352,19 @@ def _propagate(
     return propagate_dr(store, root / "templates", dr_id, llm_factory(model), qa_llm=reviewer)
 
 
+def _attach(data: dict[str, object], propagation: dict[str, Any] | None) -> None:
+    """Add the automatic propagation, or the note saying why none ran (spec 07 5.1, 5.3)."""
+    if propagation is None:
+        return
+    if "propagation_note" in propagation:
+        data["propagation_note"] = propagation["propagation_note"]
+    else:
+        data["propagation"] = propagation
+
+
 def _escalated(propagation: dict[str, Any] | None) -> bool:
     return propagation is not None and any(
-        d["outcome"] in ("escalated", "waiting_for_input") for d in propagation["documents"]
+        d["outcome"] in ("escalated", "waiting_for_input") for d in propagation.get("documents", [])
     )
 
 
@@ -377,8 +392,7 @@ def _dispatch_question(
         if command == "answer" and question.dr_id
         else None
     )
-    if propagation is not None:
-        data["propagation"] = propagation
+    _attach(data, propagation)
     _emit(data)
     return 3 if _escalated(propagation) else 0
 
@@ -433,8 +447,7 @@ def _dispatch_dr(
         dr, impact = approve_dr(store, args.dr_id, args.approver, args.decision, args.rationale)
         data: dict[str, Any] = {"dr": dr.model_dump(mode="json"), "impact": impact.to_json()}
         propagation = _auto_propagate(args, store, root, llm_factory, dr.id)
-        if propagation is not None:
-            data["propagation"] = propagation
+        _attach(data, propagation)
         _emit(data)
         if _escalated(propagation):
             return 3

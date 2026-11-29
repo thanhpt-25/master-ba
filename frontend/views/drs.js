@@ -3,6 +3,7 @@
 // action of its state.
 
 import { badge, clear, confirmDialog, empty, field, fmtTime, h, icon, liveDot, modal, pageHeader, statusLabel } from "../dom.js";
+import { serverText } from "../api.js";
 import { N_, t } from "../i18n.js";
 import { sheetTabs } from "./documents.js";
 import { describeCommit } from "./history.js";
@@ -306,7 +307,7 @@ export async function render({ main, api, params, me, toast, go }) {
     const act = async (path, body) => {
       try {
         const done = await api.post(`/projects/${pid}/drs/${drId}/${path}`, body);
-        if (done?.propagation_note) toast(done.propagation_note, "error");
+        if (done?.propagation_note) toast(serverText(done.propagation_note), "error");
         await draw();
         if (done?.job) poll().catch((e) => toast(e.message, "error"));
       } catch (error) {

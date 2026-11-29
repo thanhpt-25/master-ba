@@ -74,6 +74,8 @@ export const SERVER_PATTERNS = [
   N_("answer or withdraw blocker questions first: {ids}"),
   N_("resume {run} after answering blocker questions: {ids}"),
   N_("only approved records can be propagated: {ids}"),
+  N_("{dr} waits for {older}, which is approved but not yet propagated and also changes {docs}; propagate {older} first"),
+  N_("{older} is approved but not yet propagated and changes {docs}; propagate {older} before rejecting the phase"),
   N_("{ids} are not active items of the {stage} phase"),
   N_("the comments reach {ids} outside the phase"),
   N_("{ids} are documents; name a requirement or an item"),

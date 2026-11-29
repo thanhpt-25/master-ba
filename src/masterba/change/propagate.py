@@ -44,6 +44,7 @@ from masterba.trace_store import (
     get_dr_extra,
     get_trace_links,
     latest_documents,
+    list_decision_records,
     list_requirements,
     list_reviews,
     set_document_status,
@@ -110,6 +111,43 @@ def auto_propagates(store: ProjectStore, dr: DecisionRecord) -> bool:
         and bool(dr.affected_documents)
         and dr.trigger is not DrTrigger.REVIEW_FEEDBACK
     )
+
+
+def unsettled_before(
+    store: ProjectStore, documents: Sequence[str], before: str | None = None
+) -> list[tuple[str, list[str]]]:
+    """Approved DRs older than `before` (all when None) that change one of `documents`.
+
+    Such a DR has not finished propagating, so revising the same document now would build on
+    a version it may still change (spec 07 section 5.3). Oldest first, with the shared documents.
+    """
+    wanted = set(documents)
+    found: list[tuple[str, list[str]]] = []
+    for other in sorted(list_decision_records(store), key=lambda d: d.id):
+        if before is not None and other.id >= before:
+            continue
+        shared = sorted(wanted & set(other.affected_documents))
+        if other.status is DrStatus.APPROVED and shared:
+            found.append((other.id, shared))
+    return found
+
+
+def order_problem(store: ProjectStore, dr: DecisionRecord) -> str | None:
+    """Why `dr` may not be propagated yet, or None (spec 07 section 5.3)."""
+    waiting = unsettled_before(store, dr.affected_documents, before=dr.id)
+    if not waiting:
+        return None
+    first, shared = waiting[0]
+    return (
+        f"{dr.id} waits for {first}, which is approved but not yet propagated and also changes "
+        f"{', '.join(shared)}; propagate {first} first"
+    )
+
+
+def check_order(store: ProjectStore, dr: DecisionRecord) -> None:
+    problem = order_problem(store, dr)
+    if problem is not None:
+        raise LifecycleError(problem)
 
 
 def active_node_ids(store: ProjectStore) -> frozenset[str]:
@@ -272,6 +310,7 @@ def propagate_dr(
     stored = get_dr_extra(store, dr_id, "impact")
     if stored is None:
         raise LifecycleError(f"{dr.id} has no stored impact analysis")
+    check_order(store, dr)
     impact = Impact.from_json(stored)
     progress: dict[str, Any] = get_dr_extra(store, dr_id, "propagation") or {"documents": {}}
     done: dict[str, Any] = dict(progress["documents"])
