@@ -508,81 +508,70 @@ def _emit(data: dict[str, object]) -> None:
     sys.stdout.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
-def _dispatch(args: argparse.Namespace, llm_factory: LLMFactory) -> int:
-    root: Path = args.root
-    if args.command == "user":
-        return dispatch_user(args, root)
-    if args.command == "access":
-        return dispatch_access(args, root)
-    if args.command == "audit":
-        return dispatch_audit(args, root)
-    if args.command == "doctor":
-        if args.init:
-            init_root(root)
-        checks = run_checks(root)
-        sys.stdout.write("".join(f"{c.line()}\n" for c in checks))
-        return 0 if all(c.ok or not c.required for c in checks) else 1
-    ensure_ready(root)
-    if args.command == "serve":
-        import uvicorn
+def _doctor(args: argparse.Namespace, root: Path) -> int:
+    if args.init:
+        init_root(root)
+    checks = run_checks(root)
+    sys.stdout.write("".join(f"{c.line()}\n" for c in checks))
+    return 0 if all(c.ok or not c.required for c in checks) else 1
 
-        uvicorn.run(create_app(settings_from_env(root)), host=args.host, port=args.port)
-        return 0
-    if args.command == "template":
-        return _dispatch_template(args, root, llm_factory)
-    if args.command == "kb":
-        return dispatch_kb(args, root)
-    if args.command == "guard":
-        return dispatch_guard(args, root)
-    if args.command == "project":
-        return dispatch_project(args, root)
-    projects = root / "projects"
-    if args.command == "init-project":
-        store = create_project(
-            projects,
-            ProjectConfig(
-                project_id=args.project,
-                company_id=args.company,
-                document_language=args.language,
-                team_max_rounds=args.team_max_rounds,
-                team_max_rounds_by_stage=dict(args.rounds),
-                team_token_budget=None if args.unlimited_token_budget else args.team_token_budget,
-                review_gates=not args.no_review_gates,
-                propagation_mode=args.propagation_mode,
-            ),
-        )
-        _emit({"project_id": store.project_id, "path": str(store.path)})
-        return 0
-    store = open_project(projects, args.project)
-    if args.command == "question":
-        return _dispatch_question(args, store, root, llm_factory)
-    if args.command == "review":
-        return dispatch_review(args, root, llm_factory)
-    if args.command == "dr":
-        return _dispatch_dr(args, store, root, llm_factory)
-    if args.command == "export":
-        out = args.out or Path(register_filename(store, args.register))
-        out.write_bytes(register_bytes(store, args.register))
-        _emit({"register": args.register, "path": str(out)})
-        return 0
-    if args.command == "quality":
-        text = to_markdown(store.project_id, project_quality(store))
-        if args.out is None:
-            sys.stdout.write(text)
-        else:
-            args.out.write_text(text, encoding="utf-8")
-            _emit({"report": str(args.out)})
-        return 0
+
+def _serve(args: argparse.Namespace, root: Path) -> int:
+    import uvicorn
+
+    uvicorn.run(create_app(settings_from_env(root)), host=args.host, port=args.port)
+    return 0
+
+
+def _init_project(args: argparse.Namespace, root: Path) -> int:
+    store = create_project(
+        root / "projects",
+        ProjectConfig(
+            project_id=args.project,
+            company_id=args.company,
+            document_language=args.language,
+            team_max_rounds=args.team_max_rounds,
+            team_max_rounds_by_stage=dict(args.rounds),
+            team_token_budget=None if args.unlimited_token_budget else args.team_token_budget,
+            review_gates=not args.no_review_gates,
+            propagation_mode=args.propagation_mode,
+        ),
+    )
+    _emit({"project_id": store.project_id, "path": str(store.path)})
+    return 0
+
+
+def _export(args: argparse.Namespace, store: ProjectStore) -> int:
+    out = args.out or Path(register_filename(store, args.register))
+    out.write_bytes(register_bytes(store, args.register))
+    _emit({"register": args.register, "path": str(out)})
+    return 0
+
+
+def _quality(args: argparse.Namespace, store: ProjectStore) -> int:
+    text = to_markdown(store.project_id, project_quality(store))
+    if args.out is None:
+        sys.stdout.write(text)
+    else:
+        args.out.write_text(text, encoding="utf-8")
+        _emit({"report": str(args.out)})
+    return 0
+
+
+def _run_stage(
+    args: argparse.Namespace, store: ProjectStore, root: Path, llm_factory: LLMFactory
+) -> int:
     model = args.model or os.environ.get("MASTERBA_MODEL") or DEFAULT_MODEL
     writer = llm_factory(model)
     reviewer = llm_factory(args.qa_model) if args.qa_model else None
     if args.rounds is not None and (args.resume is None or args.rounds < 1):
         raise ValueError("--rounds needs --resume and a positive number")
     resume = Resume(args.resume, args.rounds) if args.resume else None
+    templates = root / "templates"
     if args.stage == "brd":
         result = run_brd(
             store,
-            root / "templates",
+            templates,
             writer,
             args.input,
             qa_llm=reviewer,
@@ -590,15 +579,54 @@ def _dispatch(args: argparse.Namespace, llm_factory: LLMFactory) -> int:
             resume=resume,
         )
     elif args.stage == "srs":
-        result = run_srs(store, root / "templates", writer, qa_llm=reviewer, resume=resume)
+        result = run_srs(store, templates, writer, qa_llm=reviewer, resume=resume)
     else:
         tester = llm_factory(args.test_model) if args.test_model else None
         stage = run_basic_design if args.stage == "basic" else run_detail_design
-        result = stage(
-            store, root / "templates", writer, tester_llm=tester, qa_llm=reviewer, resume=resume
-        )
+        result = stage(store, templates, writer, tester_llm=tester, qa_llm=reviewer, resume=resume)
     _emit(stage_summary(result))
     return 3 if result.status is TeamRunStatus.ESCALATED else 0
+
+
+Handler = Callable[[argparse.Namespace, Path, LLMFactory], int]
+ProjectHandler = Callable[[argparse.Namespace, ProjectStore, Path, LLMFactory], int]
+
+# Commands that work without a ready work tree (they set it up or only read accounts).
+BEFORE_READY: dict[str, Handler] = {
+    "user": lambda a, root, _: dispatch_user(a, root),
+    "access": lambda a, root, _: dispatch_access(a, root),
+    "audit": lambda a, root, _: dispatch_audit(a, root),
+    "doctor": lambda a, root, _: _doctor(a, root),
+}
+# Commands on the work tree as a whole.
+ON_ROOT: dict[str, Handler] = {
+    "serve": lambda a, root, _: _serve(a, root),
+    "template": _dispatch_template,
+    "kb": lambda a, root, _: dispatch_kb(a, root),
+    "guard": lambda a, root, _: dispatch_guard(a, root),
+    "project": lambda a, root, _: dispatch_project(a, root),
+    "init-project": lambda a, root, _: _init_project(a, root),
+}
+# Commands on one existing project; anything else is `run <stage>`.
+ON_PROJECT: dict[str, ProjectHandler] = {
+    "question": _dispatch_question,
+    "review": lambda a, _, root, llm: dispatch_review(a, root, llm),
+    "dr": _dispatch_dr,
+    "export": lambda a, store, *_: _export(a, store),
+    "quality": lambda a, store, *_: _quality(a, store),
+    "run": _run_stage,
+}
+
+
+def _dispatch(args: argparse.Namespace, llm_factory: LLMFactory) -> int:
+    root: Path = args.root
+    if args.command in BEFORE_READY:
+        return BEFORE_READY[args.command](args, root, llm_factory)
+    ensure_ready(root)
+    if args.command in ON_ROOT:
+        return ON_ROOT[args.command](args, root, llm_factory)
+    store = open_project(root / "projects", args.project)
+    return ON_PROJECT[args.command](args, store, root, llm_factory)
 
 
 def main(argv: Sequence[str] | None = None, *, llm_factory: LLMFactory | None = None) -> int:
