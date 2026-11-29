@@ -42,6 +42,9 @@ class PatchOp(FrozenModel):
     item_id: ItemRef | None = None
     fields: dict[str, Any] = Field(default_factory=dict)
     reason: str = Field(min_length=1)
+    # Deletions on purpose: the sentences an update drops, or the item id a remove drops
+    # (spec 07 section 4.2). Anything dropped and not named here is refused by the gate.
+    drops: list[str] = Field(default_factory=list)
 
 
 class RevisionPatch(FrozenModel):
@@ -271,8 +274,10 @@ def validate_patch(
     requirements: Mapping[str, RequirementItem],
 ) -> list[str]:
     """Deterministic gate: the problems that stop a patch from being applied (empty = fine)."""
+    from masterba.change.losses import undeclared_drops  # losses imports this module
+
     try:
-        apply_patch(content, patch, ctx, requirements)
+        result = apply_patch(content, patch, ctx, requirements)
     except PatchError as exc:
         return exc.errors
-    return []
+    return undeclared_drops(patch, result.changes)

@@ -74,7 +74,9 @@ def test_the_gate_then_approve_then_reject(root: Path, capsys: pytest.CaptureFix
     op = PatchOp(
         op="update",
         item_id=f"{SRS}#item.1",
-        fields={"statement": "The system shall log in by e-mail."},
+        fields={
+            "statement": "The system shall let a registered customer sign in by e-mail and password"
+        },
         reason="review",
     )
     reviser = FakeLLM([RevisionPatch(operations=[op], summary="fixed"), qa_pass()])

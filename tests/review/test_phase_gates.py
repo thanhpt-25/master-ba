@@ -89,7 +89,13 @@ def test_a_rejection_revises_the_phase_into_a_new_version_for_review(
     _, before = get_document(store, SRS, 1)
     comment = parse_comment(f"{SRS}#item.1: Name the login identifier explicitly.")
     reviser = FakeLLM(
-        [revise(f"{SRS}#item.1", "The system shall log users in by e-mail."), qa_pass()]
+        [
+            revise(
+                f"{SRS}#item.1",
+                "The system shall let a registered customer sign in with e-mail and password.",
+            ),
+            qa_pass(),
+        ]
     )
     review, result = reject_phase(store, TEMPLATES, ReviewStage.SRS, "bob", [comment], reviser)
     assert not result.escalated and result.status is DrStatus.PROPAGATED

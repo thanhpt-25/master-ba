@@ -41,5 +41,10 @@ Return your result only by calling the `submit_patch` tool. Do not write any oth
    change. If something needed is not decided, keep the item as it is and say so in `summary`.
 6. **Same style.** Write in the language and terminology of the existing items; keep the level of
    detail of the document type.
-7. When feedback from a review is attached, fix every point it raises and keep the rest of the
+7. **Never drop content silently.** Do not delete a sentence, condition, figure or test case
+   that the DR or an upstream change does not make obsolete. When a figure changes, keep the
+   sentence and change the figure in it. When the DR really requires deleting text, quote each
+   deleted sentence in the operation's `drops`; a `remove` puts the removed `item_id` in `drops`.
+   The system refuses any deletion that `drops` does not declare.
+8. When feedback from a review is attached, fix every point it raises and keep the rest of the
    patch. References in the feedback use the real `item_id` values.

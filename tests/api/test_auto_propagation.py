@@ -19,7 +19,12 @@ BRD2 = "DOC-BRD-0001#item.2"
 EMPTY = RevisionPatch(operations=[], summary="nothing to change")
 SMS = RevisionPatch(
     operations=[
-        PatchOp(op="update", item_id=BRD2, fields={"description": "By SMS or email."}, reason="DR")
+        PatchOp(
+            op="update",
+            item_id=BRD2,
+            fields={"description": "Password reset: must be able to reset it by SMS or email"},
+            reason="DR",
+        )
     ],
     summary="SMS",
 )

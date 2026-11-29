@@ -212,7 +212,7 @@ def _revise(
             checklist=checklist,
             item_counts={doc_id: max_item_number(result.content)},
             upstream=upstream_text,
-            draft_view=patch_view(result, content),
+            draft_view=patch_view(result, content, patch),
             language=language,
         )
 

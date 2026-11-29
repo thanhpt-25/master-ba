@@ -297,7 +297,7 @@ def test_a_decision_record_goes_from_proposal_to_closed_through_the_api(
             PatchOp(
                 op="update",
                 item_id=BRD2,
-                fields={"description": "Reset by SMS or email."},
+                fields={"description": "Password reset: must be able to reset it by SMS or email"},
                 reason=dr_id,
             )
         ],
@@ -317,7 +317,10 @@ def test_a_decision_record_goes_from_proposal_to_closed_through_the_api(
     assert brd["versions"] == [1, 2]
     assert brd["document"]["version"] == 2
     old = viewer.get(f"{P}/documents/DOC-BRD-0001", params={"version": 1}).json()
-    assert old["content"]["items"][1]["description"] != "Reset by SMS or email."
+    assert (
+        old["content"]["items"][1]["description"]
+        != "Password reset: must be able to reset it by SMS or email"
+    )
     diff = viewer.get(f"{P}/documents/DOC-BRD-0001/diff", params={"from": 1, "to": 2}).json()
     assert [(r["item_id"], r["field"]) for r in diff["rows"]] == [(BRD2, "description")]
     dr_diff = viewer.get(f"{P}/drs/{dr_id}/diff").json()

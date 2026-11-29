@@ -3,6 +3,13 @@
     "PatchOp": {
       "additionalProperties": false,
       "properties": {
+        "drops": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Drops",
+          "type": "array"
+        },
         "fields": {
           "additionalProperties": true,
           "title": "Fields",

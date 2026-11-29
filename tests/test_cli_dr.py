@@ -71,7 +71,9 @@ def test_the_whole_flow_through_the_cli(root: Path, capsys: pytest.CaptureFixtur
             PatchOp(
                 op="update",
                 item_id=BRD2,
-                fields={"description": "Reset by SMS or email."},
+                fields={
+                    "description": "Password reset: must be able to reset it by email in 10 min"
+                },
                 reason="DR-0001",
             )
         ],
@@ -182,7 +184,12 @@ def test_approve_propagates_at_once_in_auto_mode(
     dr_id = propose(root, capsys)
     brd_patch = RevisionPatch(
         operations=[
-            PatchOp(op="update", item_id=BRD2, fields={"description": "By SMS."}, reason=dr_id)
+            PatchOp(
+                op="update",
+                item_id=BRD2,
+                fields={"description": "Password reset: must be able to reset it by SMS"},
+                reason=dr_id,
+            )
         ],
         summary="SMS",
     )
