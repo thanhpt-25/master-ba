@@ -1,5 +1,6 @@
 """Shared request dependencies: state, current user, role checks, project lookup."""
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -11,8 +12,10 @@ from masterba.api.jobs import JobManager
 from masterba.api.schemas import DOC_ID, DR_ID, PROJECT_ID, QUESTION_ID, RUN_ID, SOURCE_ID
 from masterba.api.settings import Settings
 from masterba.library import TemplateAccess
-from masterba.llm import LLM, MeteredLLM
+from masterba.llm import LLM, LLMConfigError, MeteredLLM
 from masterba.trace_store import NotFoundError, ProjectStore, open_project
+
+logger = logging.getLogger(__name__)
 
 COOKIE = "masterba_session"
 
@@ -128,6 +131,26 @@ def require_quota(app: AppState, user: User) -> None:
     detail = limit_detail(app, user, "job_start")
     if detail is not None:
         raise HTTPException(status_code=429, detail=detail)
+
+
+NO_MODEL = "the server has no model configured; ask an administrator to check its settings"
+
+
+def model_problem(app: AppState) -> str | None:
+    """Why the server cannot build its model, or None when it can (checked before a job)."""
+    try:
+        app.settings.llm_factory(app.settings.model)
+    except LLMConfigError as exc:
+        logger.warning("model is not configured: %s", exc)
+        return NO_MODEL
+    return None
+
+
+def require_model(app: AppState) -> None:
+    """Refuse a model job at once instead of queuing one that fails on its first call."""
+    problem = model_problem(app)
+    if problem is not None:
+        raise HTTPException(status_code=503, detail=problem)
 
 
 def metered(app: AppState, user: User, project_id: str, kind: str) -> Callable[[str], LLM]:

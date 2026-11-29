@@ -29,7 +29,7 @@ from masterba.models import (
     RequirementItem,
     TraceLink,
 )
-from masterba.models.enums import DocStatus, DocType, LinkType, TeamRunStatus
+from masterba.models.enums import DocStatus, DocType, LinkType, ReviewStage, TeamRunStatus
 from masterba.pipeline.stage import (
     TEMPLATE_ID,
     KnowledgeOpener,
@@ -49,6 +49,7 @@ from masterba.pipeline.stage import (
 )
 from masterba.quality import StyleFeedback, lint_brd_draft
 from masterba.rendering import render_to_project
+from masterba.review import check_stage_start
 from masterba.team import RecordingLLM, run_writer_review
 from masterba.trace_store import (
     DuplicateIdError,
@@ -59,7 +60,6 @@ from masterba.trace_store import (
     add_requirement,
     add_trace_link,
     get_config,
-    get_document,
     get_intake,
     list_requirements,
 )
@@ -136,14 +136,6 @@ def _intake_source(intake_ref: str, source: str) -> str:
     return citation(intake_ref, *lines)
 
 
-def _brd_exists(store: ProjectStore) -> bool:
-    try:
-        get_document(store, BRD_DOC_ID)
-    except NotFoundError:
-        return False
-    return True
-
-
 def _store_intake(store: ProjectStore, name: str, text: str, reuse: bool) -> str:
     """Return the stored (normalised) intake text, committing it first when it is new."""
     try:
@@ -170,10 +162,7 @@ def run_brd(
     knowledge: KnowledgeOpener = open_session,
 ) -> StageResult:
     """Run the BRD stage as a writer + QA team; business artifacts are written only when done."""
-    if _brd_exists(store):
-        raise DuplicateIdError(
-            f"{BRD_DOC_ID} already exists; changing a BRD goes through a Decision Record"
-        )
+    check_stage_start(store, ReviewStage.BRD)
     # Word, PDF and Excel are converted to Markdown; the stored intake is that text (spec 19).
     name = intake_name(intake_file.name)
     text = intake_text(intake_file)

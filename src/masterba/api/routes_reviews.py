@@ -5,7 +5,14 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from masterba.api.auth import User
-from masterba.api.deps import metered, project_store, require_quota, require_role, state_of
+from masterba.api.deps import (
+    metered,
+    project_store,
+    require_model,
+    require_quota,
+    require_role,
+    state_of,
+)
 from masterba.api.jobs import JobBusyError
 from masterba.api.schemas import RejectBody
 from masterba.models.enums import ReviewStage
@@ -59,6 +66,7 @@ def reject(
     app = state_of(request)
     settings = app.settings
     require_quota(app, user)
+    require_model(app)
     kind = f"review:{phase.value}"
     llm_factory = metered(app, user, store.project_id, kind)
 

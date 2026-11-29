@@ -92,8 +92,8 @@ def test_the_whole_pipeline_runs_through_the_api_alone(
     assert brd["log"][-1].endswith("done after 1 round(s)")
 
     # Review gates are on for a new project (spec 15): the next stage waits for approval.
-    blocked = run_stage(empty_app, approver, script, "srs")
-    assert blocked["status"] == "failed" and "approve the brd phase first" in blocked["error"]
+    blocked = approver.post(f"{P}/stages/srs/run", json={})  # refused before a job is queued
+    assert blocked.status_code == 400 and "approve the brd phase first" in blocked.json()["detail"]
     assert viewer.get(P).json()["stages"][1]["waiting_for"] == "brd"
     assert viewer.post(f"{P}/stages/brd/approve").status_code == 403
     approved = approver.post(f"{P}/stages/brd/approve")
@@ -165,10 +165,10 @@ def test_an_unfinished_stage_cannot_be_started_out_of_order(
 ) -> None:
     admin, approver = empty_client("admin"), empty_client("approver")
     new_project(admin, {"project_id": "PRJ-001", "document_language": "en"})
-    job = run_stage(empty_app, approver, script, "srs")
-    assert job["status"] == "failed"
-    assert "run the brd stage first" in job["error"]
-    assert "Traceback" not in job["error"]
+    refused = approver.post(f"{P}/stages/srs/run", json={})  # no job is queued
+    assert refused.status_code == 400
+    assert "run the brd stage first" in refused.json()["detail"]
+    assert empty_app.state.masterba.jobs.for_project("PRJ-001") == []
     missing = approver.post(f"{P}/stages/brd/run", json={})
     assert (missing.status_code, missing.json()["detail"]) == (
         400,
@@ -399,4 +399,28 @@ def test_a_stage_job_uses_the_models_configured_on_the_server(
     script.add(draft_for(LOGIN), qa_pass())
     reply = admin.post(f"{P}/stages/brd/run", json={"intake": LOGIN})
     wait_for(app, admin, reply.json()["id"])
-    assert seen == ["writer-m", "qa-m", "test-m"]
+    # The first build is the check before the job is queued (no model, no job).
+    assert seen == ["writer-m", "writer-m", "qa-m", "test-m"]
+
+
+def test_a_model_job_is_refused_when_the_server_has_no_model(
+    empty_root: Path, frontend: Path
+) -> None:
+    from masterba.api import Settings, create_app
+    from masterba.llm import LLMConfigError
+
+    def factory(model: str) -> LLM:
+        raise LLMConfigError("ANTHROPIC_API_KEY is not set")
+
+    app = create_app(Settings(root=empty_root, llm_factory=factory, hash_iterations=1000), frontend)
+    app.state.masterba.users.add("root", "admin", "correct horse battery")
+    admin = TestClient(app, headers={"X-MasterBA": "1"})
+    admin.post("/api/login", json={"name": "root", "password": "correct horse battery"})
+    admin.post("/api/projects", json={"project_id": "PRJ-001", "document_language": "en"})
+    admin.post(f"{P}/intake", files={"file": (LOGIN, intake_path(LOGIN).read_bytes())})
+    reply = admin.post(f"{P}/stages/brd/run", json={"intake": LOGIN})
+    assert reply.status_code == 503
+    assert "no model configured" in reply.json()["detail"]
+    assert "ANTHROPIC_API_KEY" not in reply.json()["detail"]  # the reason stays in the log
+    assert app.state.masterba.jobs.for_project("PRJ-001") == []
+    assert admin.post(f"{P}/drs/propagate", json={}).status_code == 409  # nothing approved yet

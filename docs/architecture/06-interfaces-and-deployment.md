@@ -190,6 +190,7 @@ stateDiagram-v2
 ```
 
 - **One job per project at a time.** A second submit gets `409` and a message.
+- **A start that cannot work is refused before a job exists.** A stage run checks `review.check_stage_start` (its documents do not exist yet, its input document exists, the previous phase is not in review) and answers `400`; every model job (stage run, propagation, phase rejection) builds the server's model first and answers `503` when it is not configured, so no failed job is left behind. With `propagation_mode = auto`, an approval then carries a `propagation_note` instead of a job.
 - **Progress is a log.** The team runtime calls `emit` at the start of each round and when a run
   finishes; the job collects those lines (the last 200 are kept). The browser polls
   `GET /jobs/{id}` and shows the log, then the `result`, which is the same JSON the CLI prints.

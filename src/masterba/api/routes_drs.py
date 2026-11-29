@@ -10,7 +10,9 @@ from masterba.api.deps import (
     checked,
     limit_detail,
     metered,
+    model_problem,
     project_store,
+    require_model,
     require_quota,
     require_role,
     state_of,
@@ -134,6 +136,9 @@ def auto_propagation(
     limit = limit_detail(state_of(request), user)
     if limit is not None:
         return {"propagation_note": f"{limit['message']}; press Propagate after the reset"}
+    problem = model_problem(state_of(request))
+    if problem is not None:
+        return {"propagation_note": f"{problem}; press Propagate when it is fixed"}
     try:
         return {"job": submit_propagation(request, store, dr_id, user).to_json()}
     except JobBusyError as exc:
@@ -158,6 +163,7 @@ def propagate_batch(
         )
     app = state_of(request)
     require_quota(app, user)
+    require_model(app)
     settings = app.settings
     kind = f"propagate:{','.join(ids)}"
     llm_factory = metered(app, user, store.project_id, kind)
@@ -188,6 +194,7 @@ def propagate(request: Request, store: Store, dr_id: str, user: Signed) -> dict[
     checked("dr", dr_id)
     get_decision_record(store, dr_id)
     require_quota(state_of(request), user)
+    require_model(state_of(request))
     try:
         job = submit_propagation(request, store, dr_id, user)
     except JobBusyError as exc:

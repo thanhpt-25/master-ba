@@ -52,10 +52,9 @@ from masterba.pipeline.stage import (
 )
 from masterba.quality import StyleFeedback, lint_srs_draft
 from masterba.rendering import render_to_project
-from masterba.review import require_reviewed
+from masterba.review import check_stage_start
 from masterba.team import RecordingLLM, run_writer_review
 from masterba.trace_store import (
-    DuplicateIdError,
     InvalidDocumentError,
     NotFoundError,
     ProjectStore,
@@ -140,17 +139,13 @@ def run_srs(
     knowledge: KnowledgeOpener = open_session,
 ) -> StageResult:
     """Run the SRS stage as a writer + QA team; business artifacts are written only when done."""
-    if _exists(store, SRS_DOC_ID):
-        raise DuplicateIdError(
-            f"{SRS_DOC_ID} already exists; changing an SRS goes through a Decision Record"
-        )
+    check_stage_start(store, ReviewStage.SRS)  # before the team opens (spec 15 3.2)
     brd, brd_content = _load_brd(store)
     brd_sections = upstream_sections_block(BRD_DOC_ID, brd_content.sections)
     section_sources = {
         *(r.req_id for r in brd),
         *(section_ref(BRD_DOC_ID, s.key) for s in brd_content.sections),
     }
-    require_reviewed(store, ReviewStage.SRS)  # before the team opens (spec 15 3.2)
     language = get_config(store).document_language
     checklist = load_checklist(checklist_path(DocType.SRS))
     session = knowledge(store)  # before the team opens (Requirement 9.8)

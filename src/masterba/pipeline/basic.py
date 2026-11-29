@@ -46,7 +46,6 @@ from masterba.pipeline.stage import (
     attach_knowledge,
     checkpoint_draft,
     checkpoint_feedback,
-    document_exists,
     kb_block,
     kb_citations,
     kb_gate,
@@ -61,7 +60,7 @@ from masterba.pipeline.stage import (
     unique_links,
 )
 from masterba.rendering import render_to_project
-from masterba.review import require_reviewed
+from masterba.review import check_stage_start
 from masterba.team import (
     Answer,
     DesignTestHooks,
@@ -72,9 +71,7 @@ from masterba.team import (
     run_design_test_team,
 )
 from masterba.trace_store import (
-    DuplicateIdError,
     InvalidDocumentError,
-    NotFoundError,
     ProjectStore,
     add_trace_link,
     get_config,
@@ -171,14 +168,7 @@ def run_basic_design(
     knowledge: KnowledgeOpener = open_session,
 ) -> StageResult:
     """Run the Basic Design stage as a three-member team; artifacts are written only when done."""
-    for doc_id in (DESIGN_DOC_ID, IT_DOC_ID, ST_DOC_ID):
-        if document_exists(store, doc_id):
-            raise DuplicateIdError(
-                f"{doc_id} already exists; changing a document goes through a Decision Record"
-            )
-    if not document_exists(store, SRS_DOC_ID):
-        raise NotFoundError(f"{SRS_DOC_ID} does not exist; run the srs stage first")
-    require_reviewed(store, ReviewStage.BASIC)  # before the team opens (spec 15 3.2)
+    check_stage_start(store, ReviewStage.BASIC)  # before the team opens (spec 15 3.2)
     _, content = get_document(store, SRS_DOC_ID)
     assert isinstance(content, SrsContent)
     srs_items = active_srs_items(content)
