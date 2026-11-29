@@ -176,7 +176,10 @@ the status; the `content` of a version never changes.
 
 Every store function that changes a file ends with `commit_paths(paths, message)`. It stages only
 the files it wrote, and commits them only if something changed. The message format is
-`<scope>(<project_id>): <action> <entity>`. The sequence below is the start of the real history of a
+`<scope>(<project_id>): <action> <entity>`. A commit made for a signed-in dashboard user, by a
+request or by a job that user started, has that user as author (`name <name@masterba.invalid>`)
+and the server identity as committer (`trace_store.git.acting_as`, spec 23 section 10); the CLI
+commits with the git identity of the person at the terminal. The sequence below is the start of the real history of a
 project after the BRD stage:
 
 ```text

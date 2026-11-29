@@ -67,6 +67,7 @@ sequenceDiagram
     participant L as library
     B->>M: HTTP request with session cookie
     M->>M: unsafe method needs header X-MasterBA: 1
+    M->>M: acting_as(name in the cookie): commits name that user as author
     M->>R: forward
     R->>D: require_role (viewer, approver or admin)
     D->>D: verify signed cookie, re-read role from users.json
@@ -249,7 +250,10 @@ Spec 19 part 3 shapes the pilot path:
   reject (`views/review.js`, shared with the Overview cards) sit below the sheets.
 - **Language.** `i18n.js` `t(text, vars)`: the English text is the key and `i18n-ja.js` maps it to
   Japanese. Japanese is the default; the header switch keeps the choice per user in the browser.
-  `test/i18n.test.mjs` fails on a string without a translation or a stale entry.
+  `test/i18n.test.mjs` fails on a string without a translation or a stale entry. Server refusals
+  go through `api.js` `serverText`: a fixed text is a key in `SERVER_TEXT`, a text with ids is
+  matched against a template in `SERVER_PATTERNS` and the matched parts become `t()` variables;
+  `tests/api/test_server_text.py` fails when the server no longer sends a listed text.
 
 Spec 25 (the design ledger) sets the look and the shared patterns:
 

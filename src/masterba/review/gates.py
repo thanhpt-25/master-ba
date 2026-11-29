@@ -80,10 +80,9 @@ def require_reviewed(store: ProjectStore, stage: ReviewStage) -> None:
         for d in phase_documents(store, previous)
         if d is not None and d.status is DocStatus.IN_REVIEW
     ]
-    raise ReviewError(
-        "; ".join(waiting) + f"; approve the {previous.value} phase first: masterba review approve "
-        f"--project {store.project_id} --stage {previous.value} --by NAME"
-    )
+    command = f"masterba review approve --project {store.project_id} --stage {previous.value}"
+    waiting.append(f"approve the {previous.value} phase first: {command} --by NAME")
+    raise ReviewError("; ".join(waiting))
 
 
 def check_stage_start(store: ProjectStore, stage: ReviewStage) -> None:

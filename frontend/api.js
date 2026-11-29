@@ -22,8 +22,7 @@ export function validationText(errors) {
   }).join(" ");
 }
 
-// Fixed refusals the server sends as `detail`, so they read in the UI language. A detail that
-// carries ids or numbers is shown as sent.
+// Fixed refusals the server sends as `detail`, so they read in the UI language (spec 19 section 15).
 export const SERVER_TEXT = [
   N_("the server has no model configured; ask an administrator to check its settings"),
   N_("days is 7, 30 or 90"),
@@ -55,10 +54,74 @@ export const SERVER_TEXT = [
   N_("upload a .txt, .md, .docx, .pdf or .xlsx file; a text file needs a plain name"),
   N_("upload an .xlsx workbook"),
   N_("upload an intake first and name it"),
+  N_("you cannot disable yourself"),
   N_("you cannot remove yourself"),
+  N_("you cannot sign out yourself"),
   N_("you cannot take away your own admin role"),
   N_("your role may not do this"),
 ];
+
+// Refusals that carry ids, names or numbers. The whole detail must match; `{name}` matches any
+// text, which is passed to t() as a variable. More specific templates come first.
+export const SERVER_PATTERNS = [
+  N_("{docs}; approve the {phase} phase first: {command} --by NAME"),
+  N_("{docs}; only a phase in review can be approved or rejected"),
+  N_("{doc} already exists; changing a document goes through a Decision Record"),
+  N_("{doc} does not exist; run the {stage} stage first"),
+  N_("{project} is taken; choose another project id"),
+  N_("{id} is taken; choose another id"),
+  N_("a job is already running for {project}"),
+  N_("answer or withdraw blocker questions first: {ids}"),
+  N_("resume {run} after answering blocker questions: {ids}"),
+  N_("only approved records can be propagated: {ids}"),
+  N_("{ids} are not active items of the {stage} phase"),
+  N_("the comments reach {ids} outside the phase"),
+  N_("{ids} are documents; name a requirement or an item"),
+  N_("{dr} is {status}; only a {wanted} DR can {action}"),
+  N_("{run} is {status}; only an escalated run needs a DR"),
+  N_("{id} is not a QA objection; only those can be waived"),
+  N_("an answer has at most {limit} characters"),
+  N_("an answer may not contain a secret ({kind})"),
+  N_("longer than {limit} characters"),
+  N_("a password needs at least {limit} characters"),
+  N_("a title has at most {limit} characters"),
+  N_("role must be one of {roles}"),
+  N_("a member role is one of {roles}"),
+  N_("{name} is not a member of {project}"),
+  N_("{name} owns {project}"),
+  N_("no such user: {names}"),
+  N_("user {name} does not exist"),
+  N_("user {name} already exists"),
+  N_("project {project} already exists"),
+  N_("template set {set} already exists"),
+  N_("no template set {set}"),
+  N_("{file}: the same content is already stored as {twin}"),
+  N_("{file}: same content as {twin}"),
+  N_("{id} does not exist"),
+  N_("{id} already exists"),
+];
+
+const ESCAPE = /[.*+?^${}()|[\]\\]/g;
+const COMPILED = SERVER_PATTERNS.map((template) => {
+  const names = [];
+  const source = template.split(/(\{\w+\})/).map((part) => {
+    const name = /^\{(\w+)\}$/.exec(part);
+    if (!name) return part.replace(ESCAPE, "\\$&");
+    names.push(name[1]);
+    return "(.+?)";
+  }).join("");
+  return { template, names, regex: new RegExp(`^${source}$`, "s") };
+});
+
+// A server `detail` in the UI language: a fixed text, a matching template, or as sent.
+export function serverText(detail) {
+  if (SERVER_TEXT.includes(detail)) return t(detail);
+  for (const { template, names, regex } of COMPILED) {
+    const found = regex.exec(detail);
+    if (found) return t(template, Object.fromEntries(names.map((name, i) => [name, found[i + 1]])));
+  }
+  return t(detail);
+}
 
 async function request(method, path, { json, form } = {}) {
   const headers = { "X-MasterBA": "1" };
@@ -75,7 +138,7 @@ async function request(method, path, { json, form } = {}) {
     let data = null;
     try {
       const body = await response.json();
-      if (typeof body.detail === "string") detail = t(body.detail);
+      if (typeof body.detail === "string") detail = serverText(body.detail);
       else if (body.detail?.code === "usage_limit") {
         data = body.detail;
         detail = usageLimitText(body.detail);
