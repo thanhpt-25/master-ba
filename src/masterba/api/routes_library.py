@@ -1,8 +1,8 @@
 """Template sets: the register, sharing, clone, and a project's set (spec 29 section 6.1)."""
 
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from masterba import library
@@ -11,12 +11,10 @@ from masterba.api.deps import (
     AppState,
     audit,
     checked,
-    current_user,
     project_role,
-    project_store,
-    require_role,
     state_of,
 )
+from masterba.api.roles import AdminUser, Me, Signed, Store, ViewerUser
 from masterba.api.schemas import CloneBody, ProjectTemplateBody, TitleBody, VisibilityBody
 from masterba.library.switch import ISSUED
 from masterba.rendering import render_bytes
@@ -27,11 +25,6 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 BUILTIN_TITLE = "MasterBA standard"
 
 router = APIRouter(prefix="/api")
-Me = Annotated[User, Depends(current_user)]
-Store = Annotated[ProjectStore, Depends(project_store)]
-ProjectViewer = Annotated[User, Depends(require_role("viewer"))]
-ProjectApprover = Annotated[User, Depends(require_role("approver"))]
-ProjectAdmin = Annotated[User, Depends(require_role("admin"))]
 
 
 def set_json(app: AppState, set_id: str, user: User) -> dict[str, Any]:
@@ -145,9 +138,7 @@ def _documents(store: ProjectStore) -> list[dict[str, Any]]:
 
 
 @router.get("/projects/{pid}/template")
-def project_template(
-    request: Request, pid: str, store: Store, user: ProjectViewer
-) -> dict[str, Any]:
+def project_template(request: Request, pid: str, store: Store, user: ViewerUser) -> dict[str, Any]:
     app = state_of(request)
     current = get_config(store).company_id
     options = [set_json(app, s, user) for s in app.templates.visible(user)]
@@ -163,9 +154,7 @@ def project_template(
 
 
 @router.get("/projects/{pid}/template/coverage")
-def project_coverage(
-    request: Request, store: Store, user: ProjectViewer, set: str
-) -> dict[str, Any]:
+def project_coverage(request: Request, store: Store, user: ViewerUser, set: str) -> dict[str, Any]:
     app = state_of(request)
     visible_set(app, set, user)
     return library.project_coverage(store, app.settings.templates, set).to_json()
@@ -173,7 +162,7 @@ def project_coverage(
 
 @router.get("/projects/{pid}/template/preview/{doc_id}.xlsx")
 def preview_document(
-    request: Request, store: Store, doc_id: str, user: ProjectViewer, set: str
+    request: Request, store: Store, doc_id: str, user: ViewerUser, set: str
 ) -> Response:
     app = state_of(request)
     visible_set(app, set, user)
@@ -188,7 +177,7 @@ def preview_document(
 
 @router.put("/projects/{pid}/template", response_model=None)
 def switch(
-    request: Request, store: Store, body: ProjectTemplateBody, user: ProjectAdmin
+    request: Request, store: Store, body: ProjectTemplateBody, user: AdminUser
 ) -> dict[str, Any] | JSONResponse:
     app = state_of(request)
     visible_set(app, body.set, user)
@@ -212,7 +201,7 @@ def switch(
 
 @router.post("/projects/{pid}/documents/{doc_id}/reissue")
 def reissue_document(
-    request: Request, store: Store, doc_id: str, user: ProjectApprover, version: int | None = None
+    request: Request, store: Store, doc_id: str, user: Signed, version: int | None = None
 ) -> dict[str, Any]:
     app = state_of(request)
     checked("doc", doc_id)

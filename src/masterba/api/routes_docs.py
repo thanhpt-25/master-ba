@@ -5,10 +5,11 @@ import subprocess
 from typing import Annotated, Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 
-from masterba.api.deps import checked, project_store, require_role, state_of
+from masterba.api.deps import checked, state_of
+from masterba.api.roles import Store, Viewer
 from masterba.change import rows
 from masterba.change.diffview import diff_versions
 from masterba.diff import Classification
@@ -34,8 +35,6 @@ from masterba.trace_store import (
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 router = APIRouter(prefix="/api/projects/{pid}")
-Store = Annotated[ProjectStore, Depends(project_store)]
-Viewer = Depends(require_role("viewer"))
 
 
 def run_summaries(store: ProjectStore, busy: bool = False) -> list[dict[str, Any]]:

@@ -1,11 +1,11 @@
 """Requirements, the traceability matrix and impact queries (spec 08 section 3)."""
 
 import re
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 
-from masterba.api.deps import project_store, require_role
+from masterba.api.roles import Store, Viewer
 from masterba.models import (
     BasicDesignItem,
     BrdItem,
@@ -26,8 +26,6 @@ from masterba.trace_store import (
 )
 
 router = APIRouter(prefix="/api/projects/{pid}")
-Store = Annotated[ProjectStore, Depends(project_store)]
-Viewer = Depends(require_role("viewer"))
 _NODE = re.compile(NODE_ID_PATTERN)
 _REQ = re.compile(REQ_ID_PATTERN)
 

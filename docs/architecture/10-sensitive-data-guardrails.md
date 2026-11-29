@@ -22,7 +22,7 @@ template set ──clean_workbook──► shell; findings? stays private
 |---|---|---|
 | Model request | `Masker.mask` replaces secrets, personal data and the project's terms by tokens like `⟦EMAIL-1⟧`; the answer is restored before any gate | `guard/mask.py`, `team/workspace.py` `RecordingLLM`, `calibration/suggest.py` |
 | Prompt injection | `number_lines` turns a tag start `<x` into `‹x`, so the intake cannot close `<intake>` | `agents/requirements_analyst.py` |
-| Upload | A secret refuses an intake, a knowledge file, a question answer and a BRD run; personal data is reported on intake upload | `guard/upload.py`, `api/routes_projects.py`, `knowledge/store.py`, `questions/answer.py`, `pipeline/brd.py` |
+| Upload | A secret refuses an intake, a knowledge file, a question answer and a BRD run; personal data is reported on intake upload | `guard/upload.py`, `api/routes_stages.py`, `knowledge/store.py`, `questions/answer.py`, `pipeline/brd.py` |
 | Transcripts | `Team.log` writes `redact`ed text; files older than `MASTERBA_TRANSCRIPT_DAYS` (30) are deleted at server start and by `masterba guard prune` | `guard/retention.py` |
 | Errors | `scrub` removes findings, URL credentials and auth headers from escalation reasons and job errors and logs | `guard/scrub.py`, `team/loop.py`, `api/jobs.py` |
 | Template sets | The shell loses comments, descriptive properties and every cell with a finding; the customer sample is never committed or cloned; a set with findings cannot be shared and is made private at server start | `guard/templates.py`, `calibration/build.py`, `library/access.py` |

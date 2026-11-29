@@ -21,6 +21,7 @@ from masterba.agents import QaOutputInvalidError
 from masterba.api import (
     routes_accounts,
     routes_admin,
+    routes_auth,
     routes_docs,
     routes_drs,
     routes_knowledge,
@@ -28,6 +29,7 @@ from masterba.api import (
     routes_projects,
     routes_questions,
     routes_reviews,
+    routes_stages,
     routes_templates,
     routes_trace,
 )
@@ -184,7 +186,9 @@ def create_app(settings: Settings, frontend_dir: Path | None = None) -> FastAPI:
     for module in (
         routes_accounts,
         routes_admin,
+        routes_auth,
         routes_projects,
+        routes_stages,
         routes_docs,
         routes_trace,
         routes_drs,

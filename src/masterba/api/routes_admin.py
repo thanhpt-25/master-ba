@@ -3,18 +3,18 @@
 import time
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 
 from masterba.accounts import AuditFilter, PriceTable
 from masterba.api.admin_dashboard import DAY, dashboard, project_rows
 from masterba.api.auth import User
-from masterba.api.deps import audit, require_role, state_of
+from masterba.api.deps import audit, state_of
+from masterba.api.roles import AdminUser
 from masterba.api.routes_accounts import _known, _user_json
 from masterba.api.schemas import PricesBody
 
 router = APIRouter(prefix="/api/admin")
-AdminUser = Annotated[User, Depends(require_role("admin"))]
 PERIODS = (7, 30, 90)
 
 

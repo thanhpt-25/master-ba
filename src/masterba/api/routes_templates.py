@@ -9,12 +9,13 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
+from fastapi import APIRouter, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
 from masterba import calibration
-from masterba.api.auth import RANK, User
-from masterba.api.deps import current_user, state_of
+from masterba.api.auth import RANK
+from masterba.api.deps import state_of
+from masterba.api.roles import Me
 from masterba.api.routes_library import managed_set, visible_set
 from masterba.api.schemas import SetColumnBody
 from masterba.calibration.profile import MAX_BYTES
@@ -22,7 +23,6 @@ from masterba.calibration.store import paths_for
 from masterba.models.enums import DocType
 
 router = APIRouter(prefix="/api/templates")
-Signed = Depends(current_user)
 
 
 def _doc_type(value: str) -> DocType:
@@ -44,7 +44,7 @@ def _summary(root: Path, company: str, doc_type: DocType) -> dict[str, Any]:
 
 
 @router.get("")
-def list_templates(request: Request, user: User = Signed) -> list[dict[str, str]]:
+def list_templates(request: Request, user: Me) -> list[dict[str, str]]:
     app = state_of(request)
     rows = calibration.list_templates(app.settings.root)
     return [r for r in rows if app.templates.sees(r["company"], user)]
@@ -56,8 +56,8 @@ async def calibrate(
     company: str,
     doc_type: str,
     file: UploadFile,
+    user: Me,
     replace: bool = False,
-    user: User = Signed,
 ) -> dict[str, Any]:
     kind = _doc_type(doc_type)
     app = state_of(request)
@@ -83,9 +83,7 @@ async def calibrate(
 
 
 @router.get("/{company}/{doc_type}")
-def read_template(
-    request: Request, company: str, doc_type: str, user: User = Signed
-) -> dict[str, Any]:
+def read_template(request: Request, company: str, doc_type: str, user: Me) -> dict[str, Any]:
     app = state_of(request)
     visible_set(app, company, user)
     return _summary(app.settings.root, company, _doc_type(doc_type))
@@ -93,7 +91,7 @@ def read_template(
 
 @router.put("/{company}/{doc_type}/mapping")
 def set_column(
-    request: Request, company: str, doc_type: str, body: SetColumnBody, user: User = Signed
+    request: Request, company: str, doc_type: str, body: SetColumnBody, user: Me
 ) -> dict[str, Any]:
     managed_set(state_of(request), company, user)
     root = state_of(request).settings.root
@@ -103,16 +101,14 @@ def set_column(
 
 
 @router.post("/{company}/{doc_type}/preview")
-def preview(request: Request, company: str, doc_type: str, user: User = Signed) -> dict[str, Any]:
+def preview(request: Request, company: str, doc_type: str, user: Me) -> dict[str, Any]:
     managed_set(state_of(request), company, user)
     shown = calibration.preview(state_of(request).settings.root, company, _doc_type(doc_type))
     return {"differences": list(shown.differences)}
 
 
 @router.get("/{company}/{doc_type}/preview.xlsx")
-def preview_file(
-    request: Request, company: str, doc_type: str, user: User = Signed
-) -> FileResponse:
+def preview_file(request: Request, company: str, doc_type: str, user: Me) -> FileResponse:
     managed_set(state_of(request), company, user)
     kind = _doc_type(doc_type)
     root = state_of(request).settings.root
@@ -127,7 +123,7 @@ def preview_file(
 
 
 @router.post("/{company}/{doc_type}/confirm")
-def confirm(request: Request, company: str, doc_type: str, user: User = Signed) -> dict[str, Any]:
+def confirm(request: Request, company: str, doc_type: str, user: Me) -> dict[str, Any]:
     managed_set(state_of(request), company, user)
     root = state_of(request).settings.root
     kind = _doc_type(doc_type)
@@ -136,7 +132,7 @@ def confirm(request: Request, company: str, doc_type: str, user: User = Signed) 
 
 
 @router.post("/{company}/{doc_type}/unconfirm")
-def unconfirm(request: Request, company: str, doc_type: str, user: User = Signed) -> dict[str, Any]:
+def unconfirm(request: Request, company: str, doc_type: str, user: Me) -> dict[str, Any]:
     managed_set(state_of(request), company, user)
     root = state_of(request).settings.root
     kind = _doc_type(doc_type)
