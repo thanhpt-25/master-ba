@@ -2,7 +2,6 @@
 
 from collections.abc import Sequence
 from copy import copy
-from datetime import datetime
 from enum import Enum
 from typing import Any
 
@@ -33,12 +32,9 @@ from masterba.rendering.bindings import (
 from masterba.rendering.codes import display_code
 from masterba.rendering.context import EMPTY_CONTEXT, RenderContext
 from masterba.rendering.errors import InvalidTemplateError, RenderValidationError
-from masterba.rendering.finish import finish_workbook
+from masterba.rendering.finish import release_workbook
 from masterba.rendering.formatting import CellValue, format_value
 from masterba.rendering.template import ResolvedTemplate
-
-CREATOR = "MasterBA"
-FIXED_TIME = datetime(2000, 1, 1)
 
 
 def _put(ws: Worksheet, ref: str, value: CellValue) -> None:
@@ -264,8 +260,4 @@ def render_document(
             raise RenderValidationError(f"a cell has {longest} characters; limit is {rule.limit}")
         if isinstance(rule, NonEmptyTable) and counts.get(rule.table, 0) == 0:
             raise RenderValidationError(f"table {rule.table!r} has no rows")
-    wb.properties.creator = CREATOR
-    wb.properties.lastModifiedBy = CREATOR
-    wb.properties.created = FIXED_TIME
-    wb.properties.modified = FIXED_TIME
-    return finish_workbook(wb)
+    return release_workbook(wb)

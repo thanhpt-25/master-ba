@@ -4,12 +4,16 @@ Sheets show and print on white (no gridlines), and a sheet whose template set no
 gets A4 landscape, one page wide, with the file name and page number in the footer.
 """
 
+from datetime import datetime
 from typing import Any
 
 from openpyxl import Workbook
 from openpyxl.worksheet.properties import PageSetupProperties
 from openpyxl.worksheet.worksheet import Worksheet
 
+# Fixed properties, so rendering unchanged content gives the same bytes (no new commit).
+CREATOR = "MasterBA"
+FIXED_TIME = datetime(2000, 1, 1)
 FOOTER_LEFT = "&F"
 FOOTER_RIGHT = "ページ &P / &N"
 FOOTER_SIZE = 8
@@ -42,3 +46,12 @@ def finish_workbook(wb: Workbook) -> Workbook:
     for ws in wb.worksheets:
         finish_sheet(ws)
     return wb
+
+
+def release_workbook(wb: Workbook) -> Workbook:
+    """Fixed author and dates, then the finishing pass: every workbook handed to a user."""
+    wb.properties.creator = CREATOR
+    wb.properties.lastModifiedBy = CREATOR
+    wb.properties.created = FIXED_TIME
+    wb.properties.modified = FIXED_TIME
+    return finish_workbook(wb)

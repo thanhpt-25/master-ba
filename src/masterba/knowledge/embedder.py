@@ -13,7 +13,7 @@ import math
 import multiprocessing
 import os
 import queue
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -36,9 +36,6 @@ class Embedder(Protocol):
     def embed_passages(self, texts: Sequence[str]) -> list[list[float]]: ...
 
     def embed_query(self, text: str) -> list[float]: ...
-
-
-EmbedderFactory = Callable[[], "Embedder | None"]
 
 
 class RagUnavailableError(Exception):
@@ -130,14 +127,6 @@ def load_embedder(name: str) -> Embedder:
     from sentence_transformers import SentenceTransformer
 
     return SentenceTransformerEmbedder(name, SentenceTransformer(name, local_files_only=True))
-
-
-def default_factory() -> Embedder | None:
-    """The configured embedder when the extra and the model are present, else None."""
-    name = configured_model()
-    if not model_present(name):
-        return None
-    return load_embedder(name)
 
 
 def _classify(text: str) -> SetupCause:
