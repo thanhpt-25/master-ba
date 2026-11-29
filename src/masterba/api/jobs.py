@@ -17,6 +17,7 @@ from typing import Any
 
 from masterba.guard.scrub import scrub
 from masterba.team import PROGRESS
+from masterba.trace_store.git import acting_as
 
 logger = logging.getLogger(__name__)
 MAX_LOG_LINES = 200
@@ -135,7 +136,8 @@ class JobManager:
         self._save(job)
         token = PROGRESS.set(lambda line: self._log(job, line))
         try:
-            result = work()
+            with acting_as(job.user):  # spec 23 section 10: the job's commits name its user
+                result = work()
             job.result = result
             result_status = result.get("status")
             job.status = (

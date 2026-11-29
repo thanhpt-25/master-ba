@@ -5,9 +5,29 @@ import os
 import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from masterba.trace_store.errors import GitError
+
+# Spec 23 section 10: the person a commit is made for; the committer stays the server identity.
+_AUTHOR: ContextVar[str | None] = ContextVar("masterba_commit_author", default=None)
+
+
+def author_line(name: str) -> str:
+    """`Name <email>` for a signed-in user; `.invalid` says the address is not a mailbox."""
+    clean = "".join(ch for ch in name if ch.isprintable() and ch not in "<>\n")
+    return f"{clean} <{clean}@masterba.invalid>"
+
+
+@contextmanager
+def acting_as(name: str | None) -> Iterator[None]:
+    """Commits made inside the block have `name` as author (no change when `name` is None)."""
+    token = _AUTHOR.set(author_line(name) if name else None)
+    try:
+        yield
+    finally:
+        _AUTHOR.reset(token)
 
 
 def _run(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -46,7 +66,9 @@ def commit_paths(cwd: Path, paths: list[Path], message: str) -> bool:
             return False
         if staged.returncode != 1:
             raise GitError(staged.stderr.strip())
-        committed = _run(["commit", "-q", "-m", message, "--", *rels], cwd)
+        author = _AUTHOR.get()
+        extra = [f"--author={author}"] if author else []
+        committed = _run(["commit", "-q", *extra, "-m", message, "--", *rels], cwd)
         if committed.returncode != 0:
             raise GitError(committed.stderr.strip() or committed.stdout.strip())
         return True

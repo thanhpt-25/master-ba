@@ -34,7 +34,7 @@ from masterba.api import (
     routes_trace,
 )
 from masterba.api.auth import AuthError, LoginThrottle, SessionSigner, UserStore
-from masterba.api.deps import AppState
+from masterba.api.deps import COOKIE, AppState
 from masterba.api.jobs import Job, JobManager
 from masterba.api.settings import Settings
 from masterba.calibration import CalibrationError
@@ -53,6 +53,7 @@ from masterba.llm import LLMError
 from masterba.rendering import RenderError
 from masterba.review import ReviewError
 from masterba.trace_store import NotFoundError, TraceStoreError
+from masterba.trace_store.git import acting_as
 
 logger = logging.getLogger(__name__)
 FRONTEND = Path(__file__).resolve().parents[3] / "frontend"
@@ -128,7 +129,12 @@ def create_app(settings: Settings, frontend_dir: Path | None = None) -> FastAPI:
                 {"detail": "missing X-MasterBA header"}, status_code=403
             )
         else:
-            response = await call_next(request)
+            # Spec 23 section 10: commits made for this request name the signed-in user. A
+            # cookie that is not valid gives no name; the route then refuses the request.
+            token = request.cookies.get(COOKIE)
+            session = app.state.masterba.signer.session(token) if token else None
+            with acting_as(session.name if session else None):
+                response = await call_next(request)
         for name, value in SECURITY_HEADERS.items():
             response.headers[name] = value
         return response

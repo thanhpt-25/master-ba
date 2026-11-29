@@ -44,6 +44,8 @@ The existing single-workspace install (one admin, `PRJ-001` under `./work`) keep
 
 9. **What the admin sees.** *Users* (ユーザー管理), admin only: every user with role, usage of both windows and limits; add a user, change role, reset a password, set or clear their own limits, reset their current windows, remove the user; and the default limits for everyone. The same actions exist in the CLI: `masterba user role|password|limit|usage`, `masterba access show|owner|share|unshare`.
 
+10. **Commits name the person.** Every commit made for a signed-in user, from a request or from a job that user started, has that user as git **author** (`<name> <name@masterba.invalid>`; the `.invalid` domain says it is no mail address), while the committer stays the server identity (git config or `GIT_*` variables, spec 11). History, the activity list and a record's history therefore show who did what, and `git log --format=%cn` still shows which server wrote it. The signed-in name is taken from the session cookie by a middleware and held in a context variable (`trace_store.git.acting_as`), so no store function takes a new argument; a job sets it from `Job.user` in its own thread. The CLI keeps the author of the person at the terminal (git config). The workbook's 作成者 stays `MasterBA` (spec 19 section 5).
+
 ## API
 
 | Method and path | Role | Purpose |
@@ -72,6 +74,7 @@ The existing single-workspace install (one admin, `PRJ-001` under `./work`) keep
 - With a limit reached, starting a job answers 429 with the reset time; a limit reached during a run escalates it with a checkpoint; after the reset the run resumes.
 - The session window resets 5 hours after its first call and the weekly window 7 days after its first call.
 - The admin can add, change and remove users, set per-user and default limits and reset usage; non-admins get 403.
+- A commit made through the API or by a job has the signed-in user as author and the server as committer.
 - The dashboard shows usage, the warning banner, the admin Users page and the project Members page, in Japanese and English.
 
 ## Non-goals

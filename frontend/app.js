@@ -322,8 +322,11 @@ function shell(params, content) {
         )
       : null,
   );
-  loadProjects(params.name === "projects").then(() => fillRail(rail, params.pid));
-  if (params.pid) fillCounts(sidebar, params.pid);
+  loadProjects(params.name === "projects").then((projects) => {
+    fillRail(rail, params.pid);
+    // Only a project this user may open; the page itself explains a project that is not shared.
+    if (params.pid && projects.some((p) => p.project_id === params.pid)) fillCounts(sidebar, params.pid);
+  });
   const search = h("button", { class: "top-search", type: "button", onClick: showPalette, "aria-keyshortcuts": "Meta+K Control+K" },
     icon("search", 15), h("span", {}, t("Search or run a command…")), h("kbd", {}, isMac() ? "⌘K" : "Ctrl K"));
   return [
@@ -385,6 +388,8 @@ async function route() {
   }
   if (!state.me && params.name !== "login") return go("#/login");
   if (state.me && params.name === "login") return go("#/projects");
+  // Administration pages are for global admins; anyone else lands on the project list.
+  if (state.me && !params.pid && ADMIN_PAGES.includes(params.name) && state.me.role !== "admin") return go("#/projects");
   const main = h("div", { class: "view" });
   clear(app);
   if (params.name === "login") {

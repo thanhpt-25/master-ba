@@ -44,16 +44,16 @@ def admin_projects(request: Request, _: AdminUser) -> dict[str, Any]:
 # -- account life cycle -----------------------------------------------------------
 
 
-def _not_yourself(name: str, admin: User, what: str) -> None:
+def _not_yourself(name: str, admin: User, refusal: str) -> None:
     if name == admin.name:
-        raise HTTPException(status_code=400, detail=f"you cannot {what} yourself")
+        raise HTTPException(status_code=400, detail=refusal)
 
 
 @router.post("/users/{name}/disable")
 def disable_user(request: Request, name: str, admin: AdminUser) -> dict[str, Any]:
     app = state_of(request)
     _known(app, name)
-    _not_yourself(name, admin, "disable")
+    _not_yourself(name, admin, "you cannot disable yourself")
     user = app.users.set_disabled(name, True)
     audit(request, admin.name, "user.disable", target=name)
     return _user_json(app, user)
@@ -72,7 +72,7 @@ def enable_user(request: Request, name: str, admin: AdminUser) -> dict[str, Any]
 def sign_out_user(request: Request, name: str, admin: AdminUser) -> dict[str, Any]:
     app = state_of(request)
     _known(app, name)
-    _not_yourself(name, admin, "sign out")
+    _not_yourself(name, admin, "you cannot sign out yourself")
     user = app.users.end_sessions(name)
     audit(request, admin.name, "user.signout", target=name)
     return _user_json(app, user)
