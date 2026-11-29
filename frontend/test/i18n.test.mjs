@@ -51,3 +51,11 @@ test("no source shadows the translator t", () => {
   }
   assert.deepEqual(offenders, []);
 });
+
+// A repeated key in the object literal silently keeps only the last translation.
+test("the Japanese catalog names each key once", () => {
+  const text = readFileSync(join(ROOT, "i18n-ja.js"), "utf8");
+  const keys = [...text.matchAll(/^\s*("(?:[^"\\]|\\.)*")\s*:/gm)].map((m) => JSON.parse(m[1]));
+  const repeated = keys.filter((k, i) => keys.indexOf(k) !== i);
+  assert.deepEqual(repeated, []);
+});

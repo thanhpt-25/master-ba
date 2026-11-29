@@ -25,6 +25,18 @@ jobs:
       - run: uv run mypy src tests
       - run: uv run pytest -m "not slow and not live" --no-cov
 
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Unit tests of the web app (node:test, no dependencies)
+        working-directory: frontend
+        run: node --test
+
   full:
     if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest

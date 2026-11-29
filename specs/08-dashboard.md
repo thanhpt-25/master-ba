@@ -43,7 +43,7 @@ Approving a DR records the signed-in user's name as `approver`; the browser cann
 
 ## 3. API (JSON under `/api`)
 
-Errors: `{"detail": "..."}` with 400 (invalid input or domain rule broken, including lifecycle errors), 401 (not signed in), 403 (role too low), 404 (unknown project, document, DR, job), 409 (a job is already running for the project), 422 (schema validation), never a stack trace. Ids in paths are validated against the id patterns before any file is touched, so a path can never leave `DIR/projects`.
+Errors: `{"detail": "..."}` with 400 (invalid input or domain rule broken, including lifecycle errors), 401 (not signed in), 403 (role too low), 404 (unknown project, document, DR, job), 409 (a job is already running for the project), 422 (schema validation), 503 (a model job while the server has no model configured; checked before the job is queued), never a stack trace. Ids in paths are validated against the id patterns before any file is touched, so a path can never leave `DIR/projects`.
 
 | Method and path | Role | Purpose |
 |---|---|---|
@@ -51,7 +51,7 @@ Errors: `{"detail": "..."}` with 400 (invalid input or domain rule broken, inclu
 | `GET /projects`, `POST /projects` | viewer, admin | list; create (`project_id`, `company_id`, `document_language`, `team_max_rounds`, `team_token_budget`) |
 | `GET /projects/{pid}` | viewer | overview: config; for every stage its document ids, latest version, status, latest run; counts of requirements, links, open DRs; the running job if any |
 | `POST /projects/{pid}/intake` | approver | multipart upload of a `.txt` or `.md` file (max 200,000 characters, UTF-8), kept in `DIR/.masterba/uploads/{pid}/`, not committed; returns its name |
-| `POST /projects/{pid}/stages/{brd,srs,basic,detail}/run` | approver | starts a job (body: `intake` name for `brd`, optional `reuse_intake`); 409 if one is running; the stage precondition errors of the CLI become 400 |
+| `POST /projects/{pid}/stages/{brd,srs,basic,detail}/run` | approver | starts a job (body: `intake` name for `brd`, optional `reuse_intake`); 409 if one is running; the stage precondition errors of the CLI (documents exist, input missing, previous phase in review) become 400 before any job is queued |
 | `GET /projects/{pid}/jobs`, `GET /jobs/{id}` | viewer | job state: `queued`, `running`, `done`, `escalated`, `failed`; start and end time; the result summary (the same JSON the CLI prints) or the error; the last 200 log lines |
 | `GET /projects/{pid}/documents` | viewer | latest version of each document with all version numbers |
 | `GET /projects/{pid}/documents/{doc_id}?version=` | viewer | the document and its content |

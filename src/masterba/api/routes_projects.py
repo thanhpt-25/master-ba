@@ -15,6 +15,7 @@ from masterba.api.deps import (
     current_user,
     metered,
     project_store,
+    require_model,
     require_quota,
     require_role,
     state_of,
@@ -45,10 +46,11 @@ from masterba.pipeline import (
     run_srs,
     stage_summary,
 )
-from masterba.review import blocking_phase, phase_state
+from masterba.review import ReviewError, blocking_phase, check_stage_start, phase_state
 from masterba.trace_store import (
     DuplicateIdError,
     InvalidDocumentError,
+    NotFoundError,
     ProjectStore,
     create_project,
     document_versions,
@@ -406,7 +408,17 @@ def run_stage(
                 status_code=409,
                 detail=f"resume {waiting['run_id']} after answering blocker questions: {ids}",
             )
+    busy = app.jobs.running(store.project_id)
+    if busy is not None:  # the running job may change what the checks below see
+        raise HTTPException(
+            status_code=409, detail=f"a job is already running for {busy.project_id}"
+        )
+    try:  # refused at once rather than as a failed job (spec 08 section 3)
+        check_stage_start(store, ReviewStage(stage))
+    except (DuplicateIdError, NotFoundError, ReviewError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     require_quota(app, user)
+    require_model(app)
     work = _stage_work(app, user, store, stage, body)
     try:
         job = app.jobs.submit(store.project_id, f"stage:{stage}", work, user.name)

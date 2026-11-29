@@ -6,7 +6,14 @@ Spec 15 sections 1 to 3. Imported by the pipelines, so it depends on `models` an
 
 from masterba.models import Document
 from masterba.models.enums import DocStatus, ReviewStage
-from masterba.trace_store import ProjectStore, document_versions, get_config, get_document
+from masterba.trace_store import (
+    DuplicateIdError,
+    NotFoundError,
+    ProjectStore,
+    document_versions,
+    get_config,
+    get_document,
+)
 
 STAGE_DOCS: dict[ReviewStage, tuple[str, ...]] = {
     ReviewStage.BRD: ("DOC-BRD-0001",),
@@ -77,3 +84,22 @@ def require_reviewed(store: ProjectStore, stage: ReviewStage) -> None:
         "; ".join(waiting) + f"; approve the {previous.value} phase first: masterba review approve "
         f"--project {store.project_id} --stage {previous.value} --by NAME"
     )
+
+
+def check_stage_start(store: ProjectStore, stage: ReviewStage) -> None:
+    """Refuse a stage whose documents exist, whose input is missing or whose input is in review.
+
+    The pipelines call this before their team opens and the API calls it before a job is
+    queued, so a refused start is answered at once instead of as a failed job.
+    """
+    for doc_id in STAGE_DOCS[stage]:
+        if document_versions(store, doc_id):
+            raise DuplicateIdError(
+                f"{doc_id} already exists; changing a document goes through a Decision Record"
+            )
+    previous = PREVIOUS.get(stage)
+    if previous is not None:
+        upstream = STAGE_DOCS[previous][0]
+        if not document_versions(store, upstream):
+            raise NotFoundError(f"{upstream} does not exist; run the {previous.value} stage first")
+    require_reviewed(store, stage)
