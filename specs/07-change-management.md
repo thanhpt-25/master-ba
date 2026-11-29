@@ -70,6 +70,7 @@ class PatchOp(FrozenModel):
     item_id: ItemRef | None = None  # required for update and remove
     fields: dict[str, Any] = {}  # update: only the changed fields; add: all fields
     reason: str
+    drops: list[str] = []  # deletions on purpose: dropped sentences, or the removed item id
 
 
 class RevisionPatch(FrozenModel):
@@ -89,6 +90,15 @@ Rules applied by code (`masterba.change.patch`):
 ### 4.1 Trace links of a revised document
 
 `links_for_document(doc_type, content)` derives the links a document implies, with the same rules the stage pipelines use (BRD: `REQ -> item realizes`; SRS: each cited `REQ -> item realizes`; Basic and Detail Design: each `realizes`/`refines` ref `-> item realizes`; test documents: each `verifies` target `-> TC tests`). After a revision the missing links are added; **no link is ever deleted** (links to a removed item stay as history).
+
+### 4.2 Content a patch drops (`masterba.change.losses`)
+
+A patch may only delete what the DR requires. Seen live (2026-11-29): a DR changing 3秒 to 2秒 made the reviser rewrite two Basic Design items without their 50名 concurrency criteria and remove the concurrency test case, and a weaker QA model accepted it. A deletion is now never silent:
+
+- **Dropped sentences.** For every `update`, each text field (and each string of a list field; reference fields such as `realizes` or `verifies` are not text) is split into sentences (after 。！？, after `.`, `!` or `?` followed by a space, and at line breaks; whitespace collapsed; sentences under 6 characters ignored). An old sentence is *kept* when it occurs in the new value of that field, or a sentence of the new value is at least 60 % similar to it (`difflib` ratio), so editing a figure inside a sentence keeps it. Every other old sentence is *dropped*.
+- **Removed items.** Every `remove` drops the whole item.
+- **Declaring.** A dropped sentence is declared when one of the operation's `drops` entries contains it or is contained in it (6 characters or more); a `remove` is declared when `drops` names its `item_id`. Undeclared drops are gate errors (`change.losses.undeclared_drops`, part of `validate_patch`), sent back to the reviser with the sentence: keep it, or quote it in `drops` if the DR requires the deletion.
+- **QA sees them.** `patch_view` adds `drops (declared): "..."` to an `UPDATE` line and prints a removed item in full on its `REMOVE` line, so the reviewer judges each deletion against the DR. The reviser prompt says the same: never drop a sentence, condition, figure or test case the DR does not make obsolete.
 
 ## 5. Propagation (`masterba.change.propagate`)
 
@@ -179,6 +189,7 @@ tests/change/  tests/test_cli_dr.py
 - [x] A live attempt (CLI with a key) is made on a demo project that has at least a BRD and SRS and is recorded in section 9.
 - [x] `uv run pytest` (coverage >= 80%), `ruff` and `mypy --strict` pass; `RevisionPatch` schema generated and drift-tested.
 - [x] Batch propagation (section 5.2): DRs run in id order; a stopped DR skips only later DRs that share a document; a failing DR is reported and the batch goes on; the stop hook skips the rest; CLI exit code 3 when a DR is not propagated; the API refuses unknown or not approved ids and runs one `propagate:` job.
+- [x] Content a patch drops (section 4.2): an update that drops a sentence, or a remove, without declaring it in `drops` is refused by the gate; editing a figure inside a sentence is not a drop; declared drops reach QA in the patch view.
 - [x] One DR at a time per document (section 5.3): a DR is refused while an older approved DR on a shared document is not propagated, on the single, batch and automatic paths; a phase rejection is refused up front in that case.
 
 ## 9. Manual review record
