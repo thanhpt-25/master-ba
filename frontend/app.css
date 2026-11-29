@@ -1019,6 +1019,9 @@ a.vd-card:hover { border-color: var(--line-strong); box-shadow: var(--shadow-flo
 .activity-subject { font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .activity-subject code { color: var(--ink-2); }
 .activity-copy .sub { margin: 0; color: var(--ink-3); font-size: var(--fs-xs); }
+.question-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin-bottom: var(--s3); }
+.question-tools input[type="search"] { flex: 1 1 220px; max-width: 360px; min-height: 32px; font-size: var(--fs-sm); }
+.question-cards .show-more { justify-content: center; margin-top: var(--s2); }
 .question-list { margin: 0; padding: 0; list-style: none; }
 .question-list li { margin: 0; padding: var(--s2) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
 .question-list li:last-child { border-bottom: 0; }
