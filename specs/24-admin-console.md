@@ -45,6 +45,7 @@ Spec 23 let several people share one server. This spec gives the administrator t
    - *全プロジェクト* (`#/admin-projects`): the table of decision 6 with search, hand-over (choose a user) and a link to the Members tab.
    - *監査ログ* (`#/audit`): filters by actor, action group, target and period, paging, and a CSV download.
    - The sidebar gets a *管理* section with these pages and Templates.
+   - Only a global admin opens these pages: anyone else who follows a link to `#/admin`, `#/admin-projects`, `#/audit` or `#/users` lands on the project list, and the sidebar reads a project's counts only when the project is one the user may open.
 
 ## API
 
