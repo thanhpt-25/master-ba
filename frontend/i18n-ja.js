@@ -855,6 +855,7 @@ export const JA = {
   "Filter by id, kind or text": "ID・区分・内容で絞り込み",
   "All": "すべて",
   "No record matches the filter.": "条件に合う変更管理票はありません。",
+  "No question matches the filter.": "条件に合う質問はありません。",
   "Filter by status": "状態で絞り込み",
   "Every change request as a form: its impact, how it was carried into the documents, and its history.": "変更要求を変更管理票として、影響分析・反映結果・履歴とともに表示します。",
   "Records": "一覧",

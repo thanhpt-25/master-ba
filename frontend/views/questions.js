@@ -13,6 +13,21 @@ export const STAGE_NAMES = {
   TEST_UAT: N_("UAT"),
 };
 
+const STATUSES = { open: N_("Open"), answered: N_("Answered"), withdrawn: N_("Withdrawn") };
+
+// Counts per status for the filter chips; "all" counts every question.
+export function questionCounts(questions) {
+  const counts = { all: questions.length };
+  for (const s of Object.keys(STATUSES)) counts[s] = questions.filter((q) => q.status === s).length;
+  return counts;
+}
+
+// The questions shown for a filter: open ones first, then the rest, in ledger order.
+export function filterQuestions(questions, status = "all") {
+  const shown = questions.filter((q) => status === "all" || q.status === status);
+  return [...shown.filter((q) => q.status === "open"), ...shown.filter((q) => q.status !== "open")];
+}
+
 function refLink(pid, ref) {
   const chip = h("code", { class: "chip" }, ref);
   if (/^REQ-\d{4}$/.test(ref)) return h("a", { href: `#/p/${pid}/trace/${ref}` }, chip);
@@ -104,16 +119,36 @@ export async function render({ main, api, params, me, toast }) {
     );
   }
 
+  // null until the first draw: then open questions when there are any, so the page stays short.
+  let status = null;
+
   async function draw() {
     const all = await api.get(`/projects/${pid}/questions`);
-    const open = all.filter((q) => q.status === "open");
-    const closed = all.filter((q) => q.status !== "open");
+    const counts = questionCounts(all);
+    if (status === null) status = counts.open ? "open" : "all";
+    const listHost = h("div", {});
+    const drawList = () => {
+      const shown = filterQuestions(all, status);
+      clear(listHost).append(...(shown.length ? shown.map(card) : [empty(all.length ? t("No question matches the filter.") : t("No questions yet."))]));
+    };
+    const chips = ["all", ...Object.keys(STATUSES)].map((key) =>
+      h("button", { type: "button", class: "filter-chip", "data-status": key, "aria-pressed": String(key === status) },
+        key === "all" ? t("All") : t(STATUSES[key]), h("span", { class: "count" }, String(counts[key]))));
+    for (const chip of chips) {
+      chip.addEventListener("click", () => {
+        status = chip.dataset.status;
+        for (const c of chips) c.setAttribute("aria-pressed", String(c === chip));
+        drawList();
+      });
+    }
     clear(main).append(
-      pageHeader(t("Questions for the customer"), t("{open} open, {closed} closed. A QA blocker pauses its run until you answer or withdraw it; other questions remain informational.", { open: open.length, closed: closed.length }),
+      pageHeader(t("Questions for the customer"), t("{open} open, {closed} closed. A QA blocker pauses its run until you answer or withdraw it; other questions remain informational.", { open: counts.open, closed: counts.all - counts.open }),
         // QA管理表 (spec 27): printed on demand from the question ledger, never committed.
         h("a", { class: "button", href: api.url(`/projects/${pid}/registers/questions.xlsx`), download: "" }, icon("download", 15), t("QA register (Excel)"))),
-      ...(all.length ? [...open, ...closed].map(card) : [empty(t("No questions yet."))]),
+      all.length ? h("div", { class: "filter-chips", role: "group", "aria-label": t("Filter by status") }, chips) : null,
+      listHost,
     );
+    drawList();
   }
 
   await draw();
