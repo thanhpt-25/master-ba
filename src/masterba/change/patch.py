@@ -110,6 +110,136 @@ def _next_test_number(items: list[PayloadItem]) -> int:
     return max(numbers, default=0) + 1
 
 
+_SYSTEM_FIELDS = {"item_id", "status", "test_id", "level", "kb_citations"}
+
+
+class _Applier:
+    """The running state of one `apply_patch` call; each operation is one method."""
+
+    def __init__(
+        self,
+        content: Payload,
+        ctx: PatchContext,
+        requirements: Mapping[str, RequirementItem],
+    ) -> None:
+        self.ctx = ctx
+        self.requirements = requirements
+        self.cls = item_class(ctx.doc_type)
+        self.allowed = set(self.cls.model_fields) - IDENTITY_FIELDS
+        self.items: list[PayloadItem] = list(payload_items(content))
+        self.index = {i.item_id: n for n, i in enumerate(self.items)}
+        self.errors: list[str] = []
+        self.changes: list[ChangedItem] = []
+        self.new_reqs: list[RequirementItem] = []
+        self.updated_reqs: dict[str, RequirementItem] = {}
+        self.touched: set[str] = set()
+        self.next_number = max_item_number(content) + 1
+        self.next_req = ctx.next_req_number
+
+    def add(self, label: str, op: PatchOp) -> None:
+        bad = sorted(set(op.fields) & _SYSTEM_FIELDS)
+        if bad:
+            self.errors.append(f"{label}: fields {bad} are assigned by the system")
+            return
+        ctx = self.ctx
+        item_id = f"{ctx.doc_id}#item.{self.next_number}"
+        data: dict[str, Any] = {k: v for k, v in op.fields.items() if k != "category"}
+        data["item_id"] = item_id
+        category = op.fields.get("category", ReqCategory.FUNCTIONAL.value)
+        if ctx.doc_type is DocType.BRD:
+            data["requirement_id"] = f"REQ-{self.next_req:04d}"
+            data.setdefault("source_ref", ctx.dr_id)
+        if ctx.doc_type in LEVEL_BY_TEST_TYPE:
+            level = LEVEL_BY_TEST_TYPE[ctx.doc_type]
+            data["level"] = level.value
+            data["test_id"] = f"TC-{level.value}-{_next_test_number(self.items):04d}"
+        try:
+            created = self.cls.model_validate(data)
+            if isinstance(created, BrdItem):
+                self.new_reqs.append(
+                    RequirementItem(
+                        id=created.requirement_id,
+                        source_ref=created.source_ref,
+                        text=created.description,
+                        category=ReqCategory(category),
+                    )
+                )
+                self.next_req += 1
+        except (ValidationError, ValueError) as exc:
+            self.errors.append(f"{label}: {exc}")
+            return
+        self.items.append(created)
+        self.index[item_id] = len(self.items) - 1
+        self.next_number += 1
+        self.changes.append(ChangedItem(item_id, "add", op.reason, None, created))
+        self.touched.add(item_id)
+
+    def _target(self, label: str, op: PatchOp) -> PayloadItem | None:
+        """The active item an update or remove names, or None after recording why not."""
+        target = op.item_id
+        if target is None or target not in self.index:
+            self.errors.append(f"{label}: {target} is not an item of {self.ctx.doc_id}")
+            return None
+        if target in self.touched:
+            self.errors.append(f"{label}: {target} is changed twice in one patch")
+            return None
+        before = self.items[self.index[target]]
+        if before.status is not ItemStatus.ACTIVE:
+            self.errors.append(f"{label}: {target} is not active")
+            return None
+        self.touched.add(target)
+        return before
+
+    def _updated(self, label: str, op: PatchOp, before: PayloadItem) -> PayloadItem | None:
+        unknown = sorted(set(op.fields) - self.allowed)
+        if unknown or not op.fields:
+            self.errors.append(
+                f"{label}: cannot change {unknown or 'nothing'}; allowed: {sorted(self.allowed)}"
+            )
+            return None
+        try:
+            return self.cls.model_validate({**before.model_dump(mode="json"), **op.fields})
+        except (ValidationError, ValueError) as exc:
+            self.errors.append(f"{label}: {exc}")
+            return None
+
+    def change(self, label: str, op: PatchOp) -> None:
+        before = self._target(label, op)
+        if before is None:
+            return
+        if op.op == "remove":
+            after: PayloadItem | None = before.model_copy(update={"status": ItemStatus.REMOVED})
+        else:
+            after = self._updated(label, op, before)
+        if after is None:
+            return
+        self.items[self.index[before.item_id]] = after
+        self.changes.append(ChangedItem(before.item_id, op.op, op.reason, before, after))
+        if isinstance(before, BrdItem) and isinstance(after, BrdItem):
+            self._sync_requirement(op, before, after)
+
+    def _sync_requirement(self, op: PatchOp, before: BrdItem, after: BrdItem) -> None:
+        """A BRD item's requirement follows its removal or new description."""
+        req = self.requirements.get(before.requirement_id)
+        if req is None:
+            return
+        if op.op == "remove":
+            self.updated_reqs[req.id] = req.model_copy(update={"status": ItemStatus.REMOVED})
+        elif after.description != before.description:
+            self.updated_reqs[req.id] = req.model_copy(update={"text": after.description})
+
+    def check_references(self) -> None:
+        """Every active changed item may refer only to active nodes or items of this patch."""
+        own = {c.item_id for c in self.changes if c.after is not None}
+        for change in self.changes:
+            final = change.after
+            if final is None or final.status is not ItemStatus.ACTIVE:
+                continue
+            for ref in refs_of(final):
+                if ref not in self.ctx.active_nodes and ref not in own:
+                    self.errors.append(f"{change.item_id}: reference {ref} is not an active node")
+
+
 def apply_patch(
     content: Payload,
     patch: RevisionPatch,
@@ -117,107 +247,21 @@ def apply_patch(
     requirements: Mapping[str, RequirementItem],
 ) -> PatchResult:
     """Apply `patch` to `content`; raises `PatchError` listing every problem found."""
-    cls = item_class(ctx.doc_type)
-    allowed = set(cls.model_fields) - IDENTITY_FIELDS
-    items: list[PayloadItem] = list(payload_items(content))
-    index = {i.item_id: n for n, i in enumerate(items)}
-    errors: list[str] = []
-    changes: list[ChangedItem] = []
-    new_reqs: list[RequirementItem] = []
-    updated_reqs: dict[str, RequirementItem] = {}
-    touched: set[str] = set()
-    next_number = max_item_number(content) + 1
-    next_req = ctx.next_req_number
-
+    run = _Applier(content, ctx, requirements)
     for n, op in enumerate(patch.operations, start=1):
         label = f"operation {n} ({op.op})"
         if op.op == "add":
-            bad = sorted(set(op.fields) & {"item_id", "status", "test_id", "level", "kb_citations"})
-            if bad:
-                errors.append(f"{label}: fields {bad} are assigned by the system")
-                continue
-            item_id = f"{ctx.doc_id}#item.{next_number}"
-            data: dict[str, Any] = {k: v for k, v in op.fields.items() if k != "category"}
-            data["item_id"] = item_id
-            category = op.fields.get("category", ReqCategory.FUNCTIONAL.value)
-            if ctx.doc_type is DocType.BRD:
-                data["requirement_id"] = f"REQ-{next_req:04d}"
-                data.setdefault("source_ref", ctx.dr_id)
-            if ctx.doc_type in LEVEL_BY_TEST_TYPE:
-                level = LEVEL_BY_TEST_TYPE[ctx.doc_type]
-                data["level"] = level.value
-                data["test_id"] = f"TC-{level.value}-{_next_test_number(items):04d}"
-            try:
-                created = cls.model_validate(data)
-                if isinstance(created, BrdItem):
-                    new_reqs.append(
-                        RequirementItem(
-                            id=created.requirement_id,
-                            source_ref=created.source_ref,
-                            text=created.description,
-                            category=ReqCategory(category),
-                        )
-                    )
-                    next_req += 1
-            except (ValidationError, ValueError) as exc:
-                errors.append(f"{label}: {exc}")
-                continue
-            items.append(created)
-            index[item_id] = len(items) - 1
-            next_number += 1
-            changes.append(ChangedItem(item_id, "add", op.reason, None, created))
-            touched.add(item_id)
-            continue
-
-        target = op.item_id
-        if target is None or target not in index:
-            errors.append(f"{label}: {target} is not an item of {ctx.doc_id}")
-            continue
-        if target in touched:
-            errors.append(f"{label}: {target} is changed twice in one patch")
-            continue
-        before = items[index[target]]
-        if before.status is not ItemStatus.ACTIVE:
-            errors.append(f"{label}: {target} is not active")
-            continue
-        touched.add(target)
-        if op.op == "remove":
-            after = before.model_copy(update={"status": ItemStatus.REMOVED})
+            run.add(label, op)
         else:
-            unknown = sorted(set(op.fields) - allowed)
-            if unknown or not op.fields:
-                errors.append(
-                    f"{label}: cannot change {unknown or 'nothing'}; allowed: {sorted(allowed)}"
-                )
-                continue
-            try:
-                after = cls.model_validate({**before.model_dump(mode="json"), **op.fields})
-            except (ValidationError, ValueError) as exc:
-                errors.append(f"{label}: {exc}")
-                continue
-        items[index[target]] = after
-        changes.append(ChangedItem(target, op.op, op.reason, before, after))
-        if isinstance(before, BrdItem) and isinstance(after, BrdItem):
-            req = requirements.get(before.requirement_id)
-            if req is not None:
-                if op.op == "remove":
-                    updated_reqs[req.id] = req.model_copy(update={"status": ItemStatus.REMOVED})
-                elif after.description != before.description:
-                    updated_reqs[req.id] = req.model_copy(update={"text": after.description})
-
-    own = {c.item_id for c in changes if c.after is not None}
-    for change in changes:
-        final = change.after
-        if final is None or final.status is not ItemStatus.ACTIVE:
-            continue
-        for ref in refs_of(final):
-            if ref not in ctx.active_nodes and ref not in own:
-                errors.append(f"{change.item_id}: reference {ref} is not an active node")
-    if errors:
-        raise PatchError(errors)
-    new_content = content.model_copy(update={"items": items})
+            run.change(label, op)
+    run.check_references()
+    if run.errors:
+        raise PatchError(run.errors)
+    new_content = content.model_copy(update={"items": run.items})
     assert isinstance(new_content, PAYLOAD_BY_TYPE[ctx.doc_type])
-    return PatchResult(new_content, tuple(changes), tuple(new_reqs), tuple(updated_reqs.values()))
+    return PatchResult(
+        new_content, tuple(run.changes), tuple(run.new_reqs), tuple(run.updated_reqs.values())
+    )
 
 
 def validate_patch(

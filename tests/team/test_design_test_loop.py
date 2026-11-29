@@ -442,3 +442,49 @@ def test_a_later_clean_draft_withdraws_the_tidy_questions(team: Team) -> None:
     assert calls == [1, 2]
     assert team.collected_questions() == []
     assert team.advisory == ["note"]
+
+
+def test_a_failed_designer_request_escalates_before_any_test_is_written(team: Team) -> None:
+    class DesignerDown(Script):
+        def write_design(
+            self, previous: Design | None, feedback: Sequence[str]
+        ) -> LLMResult[Design]:
+            raise LLMError("model request failed: APIConnectionError")
+
+    script = DesignerDown()
+    assert run(team, script) is None
+    assert team.escalations[0].startswith("model request failed in designer: ")
+    assert script.test_calls == []
+
+
+@pytest.mark.parametrize("step", ["design", "tests"])
+def test_a_failed_qa_request_escalates_with_the_role_named(team: Team, step: str) -> None:
+    class QaDown(Script):
+        def review_design(self, design: Design) -> QaReview:
+            if step == "design":
+                raise LLMError("model request failed: overloaded")
+            return super().review_design(design)
+
+        def review_tests(self, design: Design, tests: Tests) -> QaReview:
+            raise LLMError("model request failed: overloaded")
+
+    assert run(team, QaDown()) is None
+    assert team.escalations[0].startswith("model request failed in qa: ")
+    assert team.finish(TeamRunStatus.ESCALATED).status is TeamRunStatus.ESCALATED
+
+
+@pytest.mark.parametrize("role", ["tester", "qa"])
+def test_a_configuration_error_of_any_role_raises(team: Team, role: str) -> None:
+    class Unconfigured(Script):
+        def write_tests(
+            self, design: Design, previous: Tests | None, feedback: Sequence[str]
+        ) -> LLMResult[Tests]:
+            if role == "tester":
+                raise LLMConfigError("ANTHROPIC_API_KEY is not set")
+            return super().write_tests(design, previous, feedback)
+
+        def review_design(self, design: Design) -> QaReview:
+            raise LLMConfigError("ANTHROPIC_API_KEY is not set")
+
+    with pytest.raises(LLMConfigError):
+        run(team, Unconfigured())

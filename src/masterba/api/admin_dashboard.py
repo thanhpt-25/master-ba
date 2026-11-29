@@ -185,41 +185,54 @@ def _delivery(projects: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def dashboard(app: AppState, days: int, tz_offset_minutes: int) -> dict[str, Any]:
-    now = time.time()
-    since, dates = period(days, tz_offset_minutes, now)
-    previous_since = since - days * DAY
-    rows = app.usage.call_rows(since, None, tz_offset_minutes)
-    previous = app.usage.call_rows(previous_since, since, tz_offset_minutes)
-    costing = Costing(app)
-
-    # Tokens per day: every day present, zero when nothing was called.
+def _daily(rows: list[dict[str, Any]], dates: list[str]) -> list[dict[str, Any]]:
+    """Tokens per day: every day present, zero when nothing was called."""
     per_day: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
         per_day[row["day"]].append(row)
-    daily = []
-    for date in dates:
-        members = per_day.get(date, [])
-        daily.append({"date": date, **_sum(members), "users": len({r["user"] for r in members})})
+    return [
+        {
+            "date": d,
+            **_sum(per_day.get(d, [])),
+            "users": len({r["user"] for r in per_day.get(d, [])}),
+        }
+        for d in dates
+    ]
 
+
+def _near_limit(app: AppState) -> list[dict[str, Any]]:
+    """Usage windows at 80 % or more, fullest first."""
+    windows = (
+        {"name": u.name, **w.to_json()}
+        for u in app.users.list()
+        for w in app.usage.status(u.name)
+        if w.percent is not None and w.percent >= 80
+    )
+    return sorted(windows, key=lambda w: -int(w["percent"] or 0))
+
+
+def _user_kpis(app: AppState, rows: list[dict[str, Any]], since: float) -> dict[str, int]:
+    users = app.users.list()
+    active = {r["user"] for r in rows} | app.audit.actors("auth.login", since)
+    return {
+        "total": len(users),
+        "active": len(active),
+        "disabled": sum(1 for u in users if u.disabled),
+        "admins": sum(1 for u in users if u.role == "admin"),
+    }
+
+
+def dashboard(app: AppState, days: int, tz_offset_minutes: int) -> dict[str, Any]:
+    now = time.time()
+    since, dates = period(days, tz_offset_minutes, now)
+    rows = app.usage.call_rows(since, None, tz_offset_minutes)
+    previous = app.usage.call_rows(since - days * DAY, since, tz_offset_minutes)
+    costing = Costing(app)
     totals = _sum(rows)
     cost, unpriced = costing.of(rows)
-    previous_totals = _sum(previous)
     previous_cost, _ = costing.of(previous)
 
-    users = app.users.list()
-    signed_in = app.audit.actors("auth.login", since)
-    callers = {r["user"] for r in rows}
-    windows = {u.name: app.usage.status(u.name) for u in users}
-    near = sorted(
-        (
-            {"name": name, **w.to_json()}
-            for name, status in windows.items()
-            for w in status
-            if w.percent is not None and w.percent >= 80
-        ),
-        key=lambda w: -int(w["percent"] or 0),
-    )
+    near = _near_limit(app)
     at_limit = {w["name"] for w in near if w["reached"]}
     hits = app.usage.limit_events(since)
 
@@ -236,17 +249,12 @@ def dashboard(app: AppState, days: int, tz_offset_minutes: int) -> dict[str, Any
         "period": {"days": days, "since": iso(since), "until": iso(now)},
         "generated": iso(now),
         "kpis": {
-            "users": {
-                "total": len(users),
-                "active": len(callers | signed_in),
-                "disabled": sum(1 for u in users if u.disabled),
-                "admins": sum(1 for u in users if u.role == "admin"),
-            },
+            "users": _user_kpis(app, rows, since),
             "projects": {
                 "total": len(projects),
                 "active": len(active_projects & {p["project_id"] for p in projects}),
             },
-            "tokens": {**totals, "previous": previous_totals["tokens"]},
+            "tokens": {**totals, "previous": _sum(previous)["tokens"]},
             "cost": {
                 "total": cost,
                 "previous": previous_cost,
@@ -261,7 +269,7 @@ def dashboard(app: AppState, days: int, tz_offset_minutes: int) -> dict[str, Any
                 "failed": events.get("auth.login_failed", 0),
             },
         },
-        "daily": daily,
+        "daily": _daily(rows, dates),
         "top_users": _renamed(_grouped(rows, "user", costing), "user", "name"),
         "top_projects": _renamed(_grouped(rows, "project", costing), "project", "project_id"),
         "models": _grouped(rows, "model", costing, None),
