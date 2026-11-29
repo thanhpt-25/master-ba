@@ -1,4 +1,4 @@
-import { badge, clear, confirmDialog, empty, field, h, icon, pageHeader } from "../dom.js";
+import { badge, clear, confirmDialog, empty, field, h, icon, pageHeader, statusLabel } from "../dom.js";
 import { N_, t } from "../i18n.js";
 
 const ORIGIN = { agent: N_("Question"), qa_blocker: N_("QA objection") };
@@ -12,6 +12,44 @@ export const STAGE_NAMES = {
   TEST_UT: N_("Unit tests (UT)"),
   TEST_UAT: N_("UAT"),
 };
+
+export const QUESTION_STATUSES = ["open", "answered", "withdrawn"];
+// Cards drawn at once; "Show more" adds the next batch so a long ledger stays a short page.
+export const PAGE_SIZE = 20;
+
+// Counts per status for the filter chips; "all" counts every question.
+export function questionCounts(questions) {
+  const counts = { all: questions.length };
+  for (const s of QUESTION_STATUSES) counts[s] = questions.filter((q) => q.status === s).length;
+  return counts;
+}
+
+// The questions a reader sees: one status or all, a text filter over id, text, answer and refs,
+// open ones first, then by id.
+export function filterQuestions(questions, status = "all", query = "") {
+  const needle = String(query).trim().toLowerCase();
+  const rank = (q) => (q.status === "open" ? 0 : 1);
+  return questions
+    .filter((q) => status === "all" || q.status === status)
+    .filter((q) => !needle || [q.id, q.text, q.answer, q.source, ...(q.refs ?? [])].filter(Boolean).join(" ").toLowerCase().includes(needle))
+    .sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
+}
+
+// The filter a page starts with: the one the reader picked last, else the open questions
+// while there are any, else all of them.
+export function initialStatus(saved, counts) {
+  if (saved === "all" || QUESTION_STATUSES.includes(saved)) return saved;
+  return counts.open ? "open" : "all";
+}
+
+const FILTER_KEY = "masterba-question-filter";
+function savedFilter() {
+  try {
+    return localStorage.getItem(FILTER_KEY);
+  } catch {
+    return null;
+  }
+}
 
 function refLink(pid, ref) {
   const chip = h("code", { class: "chip" }, ref);
@@ -104,17 +142,55 @@ export async function render({ main, api, params, me, toast }) {
     );
   }
 
+  let status = null;
+  let query = "";
+  let limit = PAGE_SIZE;
+
   async function draw() {
     const all = await api.get(`/projects/${pid}/questions`);
-    const open = all.filter((q) => q.status === "open");
-    const closed = all.filter((q) => q.status !== "open");
+    const counts = questionCounts(all);
+    status ??= initialStatus(savedFilter(), counts);
+    const listHost = h("div", { class: "question-cards", id: "question-cards", "aria-live": "polite" });
+    const search = h("input", { type: "search", id: "question-filter", value: query, placeholder: t("Filter by id, text or answer"), "aria-label": t("Filter by id, text or answer"), autocomplete: "off" });
+    const chips = ["all", ...QUESTION_STATUSES].map((key) =>
+      h("button", { type: "button", class: "filter-chip", "data-status": key, "aria-pressed": String(key === status), "aria-controls": "question-cards" },
+        key === "all" ? t("All") : statusLabel(key), h("span", { class: "count" }, String(counts[key]))));
+    const drawList = () => {
+      const shown = filterQuestions(all, status, query);
+      const page = shown.slice(0, limit);
+      const rest = shown.length - page.length;
+      const none = all.length
+        ? empty(status === "open" && !query ? t("No open questions. Every question has been answered or withdrawn.") : t("No question matches the filter."))
+        : empty(t("No questions yet."));
+      clear(listHost).append(
+        ...(page.length ? page.map(card) : [none]),
+        ...(rest > 0
+          ? [h("div", { class: "toolbar show-more" },
+              h("button", { type: "button", onClick: () => { limit += PAGE_SIZE; drawList(); } }, rest > PAGE_SIZE ? t("Show {n} more ({rest} left)", { n: PAGE_SIZE, rest }) : t("Show the remaining {rest}", { rest })))]
+          : []),
+      );
+    };
+    for (const chip of chips) {
+      chip.addEventListener("click", () => {
+        status = chip.dataset.status;
+        limit = PAGE_SIZE;
+        for (const c of chips) c.setAttribute("aria-pressed", String(c === chip));
+        try { localStorage.setItem(FILTER_KEY, status); } catch { /* kept for this page only */ }
+        drawList();
+      });
+    }
+    search.addEventListener("input", () => { query = search.value; limit = PAGE_SIZE; drawList(); });
+    const closed = all.length - counts.open;
     clear(main).append(
-      pageHeader(t("Questions for the customer"), t("{open} open, {closed} closed. A QA blocker pauses its run until you answer or withdraw it; other questions remain informational.", { open: open.length, closed: closed.length }),
+      pageHeader(t("Questions for the customer"), t("{open} open, {closed} closed. A QA blocker pauses its run until you answer or withdraw it; other questions remain informational.", { open: counts.open, closed }),
         // QA管理表 (spec 27): printed on demand from the question ledger, never committed.
         h("a", { class: "button", href: api.url(`/projects/${pid}/registers/questions.xlsx`), download: "" }, icon("download", 15), t("QA register (Excel)"))),
-      ...(all.length ? [...open, ...closed].map(card) : [empty(t("No questions yet."))]),
+      ...(all.length
+        ? [h("div", { class: "question-tools" }, h("div", { class: "filter-chips", role: "group", "aria-label": t("Filter by status") }, chips), search)]
+        : []),
+      listHost,
     );
+    drawList();
   }
-
   await draw();
 }
