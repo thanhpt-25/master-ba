@@ -406,6 +406,11 @@ export const JA = {
   "Questions for the customer": "顧客確認事項",
   "{open} open, {closed} closed. A QA blocker pauses its run until you answer or withdraw it; other questions remain informational.": "未回答 {open} 件、完了 {closed} 件。QA 指摘は回答または取り下げまで実行を止めます。そのほかの確認事項は参考情報です。",
   "No questions yet.": "確認事項はまだありません。",
+  "Filter by id, text or answer": "ID・内容・回答で絞り込み",
+  "No open questions. Every question has been answered or withdrawn.": "未回答の確認事項はありません。すべて回答済みまたは取り下げ済みです。",
+  "No question matches the filter.": "条件に合う確認事項はありません。",
+  "Show {n} more ({rest} left)": "さらに {n} 件表示（残り {rest} 件）",
+  "Show the remaining {rest}": "残り {rest} 件を表示",
 
   // Review box
   "Comments for rejecting {phase}, one per line": "{phase}の差し戻しコメント（1 行に 1 件）",
