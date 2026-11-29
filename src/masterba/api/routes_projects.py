@@ -408,6 +408,11 @@ def run_stage(
                 status_code=409,
                 detail=f"resume {waiting['run_id']} after answering blocker questions: {ids}",
             )
+    busy = app.jobs.running(store.project_id)
+    if busy is not None:  # the running job may change what the checks below see
+        raise HTTPException(
+            status_code=409, detail=f"a job is already running for {busy.project_id}"
+        )
     try:  # refused at once rather than as a failed job (spec 08 section 3)
         check_stage_start(store, ReviewStage(stage))
     except (DuplicateIdError, NotFoundError, ReviewError) as exc:
