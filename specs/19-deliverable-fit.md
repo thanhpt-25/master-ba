@@ -226,7 +226,8 @@ Blockers are shown where they block: a stage card names its open customer questi
 
 - `frontend/i18n.js` holds `t(text, vars)`; the English text is the key and `frontend/i18n-ja.js` maps it to Japanese, so English needs no second catalog. Every view takes its words from `t()` (or marks a static label with `N_()`). A missing entry falls back to English, and a test fails when a string passed to `t()` has no Japanese entry or an entry is unused.
 - The language is chosen in the header (日本語 / English) and kept per user in the browser (`masterba-lang:<user>`); the default is Japanese. `<html lang>` follows the choice.
-- Status words (badges) and phase names come from the catalog; ids, enum values in code and API error texts are not translated.
+- Status words (badges) and phase names come from the catalog; ids and enum values in code are not translated.
+- API refusals are translated too. A fixed `detail` is a catalog key (`api.js` `SERVER_TEXT`); a `detail` that carries ids, names or numbers is matched against templates in `SERVER_PATTERNS` (the whole detail must match; `{name}` matches any text and the rest is literal), and the parts it matched are passed to `t()` as variables, so `PRJ-002 is taken; choose another project id` prints as `PRJ-002 は使用済みです…`. A detail that matches nothing is shown as sent. The server keeps one English sentence per refusal; the catalog test fails when a template has no Japanese entry.
 - Dates use `Intl` with the chosen language.
 
 ## 16. Acceptance criteria (part 3)
