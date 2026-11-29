@@ -18,7 +18,6 @@ from masterba.models.enums import (
     QuestionOrigin,
     QuestionStatus,
     ReqCategory,
-    Role,
     TeamRunStatus,
     TemplateSource,
 )
@@ -165,9 +164,6 @@ class ProjectConfig(FrozenModel):
         default_factory=dict
     )
     team_token_budget: int | None = Field(default=100_000, ge=1)
-    dashboard_roles: list[Role] = Field(
-        default_factory=lambda: [Role.ADMIN, Role.APPROVER, Role.VIEWER]
-    )
     # Spec 15: false for project.json files written before review gates, so they run as before;
     # init-project and the dashboard write true unless asked not to.
     review_gates: bool = False
@@ -177,6 +173,14 @@ class ProjectConfig(FrozenModel):
     masking_terms: list[Annotated[str, Field(min_length=2, max_length=80)]] = Field(
         default_factory=list, max_length=200
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_retired(cls, data: Any) -> Any:
+        """An old project.json may still hold `dashboard_roles` (spec 01); it is ignored."""
+        if isinstance(data, dict) and "dashboard_roles" in data:
+            return {k: v for k, v in data.items() if k != "dashboard_roles"}
+        return data
 
     def max_rounds_for(self, stage: DocType) -> int:
         """The round limit of one stage: its own entry, else `team_max_rounds` (spec 11 2.1)."""

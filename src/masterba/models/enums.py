@@ -79,12 +79,6 @@ class PropagationMode(StrEnum):
     AUTO = "auto"
 
 
-class Role(StrEnum):
-    ADMIN = "admin"
-    APPROVER = "approver"
-    VIEWER = "viewer"
-
-
 class TeamRunStatus(StrEnum):
     RUNNING = "running"
     DONE = "done"

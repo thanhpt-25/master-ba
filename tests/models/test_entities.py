@@ -113,6 +113,14 @@ def test_project_config_without_language_loads_as_japanese() -> None:
     assert ProjectConfig.model_validate(data).document_language is DocLanguage.JA
 
 
+def test_an_old_project_config_with_dashboard_roles_still_loads() -> None:
+    data = {**make_config().model_dump(mode="json"), "dashboard_roles": ["admin", "viewer"]}
+    cfg = ProjectConfig.model_validate(data)
+    assert "dashboard_roles" not in cfg.model_dump()
+    with pytest.raises(ValidationError):  # other unknown fields are still refused
+        ProjectConfig.model_validate({**data, "dashbord": 1})
+
+
 def test_a_stage_round_limit_overrides_the_default() -> None:
     cfg = ProjectConfig.model_validate(
         {
