@@ -72,7 +72,7 @@ def test_drs_run_oldest_first_and_all_end_propagated(chain: ProjectStore) -> Non
 
 
 def test_a_stopped_dr_skips_only_later_drs_on_the_same_documents(chain: ProjectStore) -> None:
-    stuck, same, other = only(chain, UT), approved(chain), only(chain, IT)
+    stuck, same, other = only(chain, UT), only(chain, UT), only(chain, IT)
     llm = FakeLLM([bad_patch()] * 3 + [EMPTY])
     result = propagate_many(chain, TEMPLATES, [stuck.id, same.id, other.id], llm)
 
@@ -101,7 +101,7 @@ def test_a_dr_that_is_not_approved_fails_alone(chain: ProjectStore) -> None:
 def test_an_unexpected_error_is_reported_and_holds_back_the_same_documents(
     chain: ProjectStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    broken, same, other = only(chain, UT), approved(chain), only(chain, IT)
+    broken, same, other = only(chain, UT), only(chain, UT), only(chain, IT)
     real = getattr(batch, "propagate_dr")  # noqa: B009
 
     def flaky(store: ProjectStore, root: Path, dr_id: str, llm: LLM, **kw: Any) -> Any:

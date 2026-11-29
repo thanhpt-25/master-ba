@@ -22,10 +22,12 @@ from masterba.change import (
     approve_dr,
     approved_dr_ids,
     auto_propagates,
+    check_order,
     close_dr,
     dr_diff,
     dr_from_run,
     new_dr,
+    order_problem,
     propagate_dr,
     propagate_many,
     reject_dr,
@@ -126,8 +128,12 @@ def auto_propagation(
     request: Request, store: ProjectStore, dr_id: str, user: User
 ) -> dict[str, Any]:
     """Extra response fields after an approval: the job, or why none was started (spec 07 5.1)."""
-    if not auto_propagates(store, get_decision_record(store, dr_id)):
+    dr = get_decision_record(store, dr_id)
+    if not auto_propagates(store, dr):
         return {}
+    waiting = order_problem(store, dr)
+    if waiting is not None:
+        return {"propagation_note": waiting}
     limit = limit_detail(state_of(request), user)
     if limit is not None:
         return {"propagation_note": f"{limit['message']}; press Propagate after the reset"}
@@ -187,7 +193,7 @@ def propagate_batch(
 @router.post("/{dr_id}/propagate", status_code=202)
 def propagate(request: Request, store: Store, dr_id: str, user: Signed) -> dict[str, Any]:
     checked("dr", dr_id)
-    get_decision_record(store, dr_id)
+    check_order(store, get_decision_record(store, dr_id))
     require_quota(state_of(request), user)
     require_model(state_of(request))
     try:

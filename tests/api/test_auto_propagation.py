@@ -31,10 +31,10 @@ def set_auto(root: Path) -> None:
     set_config(store, mode)
 
 
-def new_dr(client: object) -> str:
+def new_dr(client: object, item: str = "REQ-0002") -> str:
     created = client.post(  # type: ignore[attr-defined]
         f"{P}/drs",
-        json={"trigger": "requirement_change", "description": "SMS too.", "items": ["REQ-0002"]},
+        json={"trigger": "requirement_change", "description": "SMS too.", "items": [item]},
     )
     return str(created.json()["id"])
 
@@ -88,7 +88,8 @@ def test_a_busy_project_keeps_the_approval_and_explains(seeded_root: Path, front
     script.factory = lambda model: blocker  # type: ignore[method-assign]
     app = make_app(seeded_root, script, frontend)
     approver = clients(app)("approver")
-    first, second = new_dr(approver), new_dr(approver)
+    first = new_dr(approver, "DOC-TEST_UT-0001#item.1")
+    second = new_dr(approver, "DOC-TEST_IT-0001#item.1")
     started = approver.post(f"{P}/drs/{first}/approve", json={"decision": "Go"}).json()
     assert blocker.started.wait(10)
     busy = approver.post(f"{P}/drs/{second}/approve", json={"decision": "Go"})
@@ -97,6 +98,22 @@ def test_a_busy_project_keeps_the_approval_and_explains(seeded_root: Path, front
     assert "press Propagate" in busy.json()["propagation_note"]
     blocker.release.set()
     wait_for(app, approver, started["job"]["id"])
+
+
+def test_auto_mode_waits_for_an_older_dr_on_the_same_documents(
+    seeded_root: Path, seeded_app: FastAPI
+) -> None:
+    approver = clients(seeded_app)("approver")
+    older = new_dr(approver)
+    assert approver.post(f"{P}/drs/{older}/approve", json={"decision": "Go"}).status_code == 200
+    set_auto(seeded_root)
+    later = new_dr(approver)
+    body = approver.post(f"{P}/drs/{later}/approve", json={"decision": "Go"}).json()
+    assert "job" not in body
+    assert body["propagation_note"].startswith(f"{later} waits for {older}")
+    refused = approver.post(f"{P}/drs/{later}/propagate")
+    assert refused.status_code == 400 and f"propagate {older} first" in refused.json()["detail"]
+    assert approver.get(f"{P}/drs/{later}").json()["dr"]["status"] == "approved"
 
 
 def test_only_an_admin_changes_the_propagation_mode(seeded_client: ClientFor) -> None:

@@ -9,7 +9,14 @@ import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from masterba.change import PropagationResult, analyse_impact, approve_dr, new_dr, propagate_dr
+from masterba.change import (
+    PropagationResult,
+    analyse_impact,
+    approve_dr,
+    new_dr,
+    propagate_dr,
+    unsettled_before,
+)
 from masterba.llm import LLM
 from masterba.models import Document, Review, ReviewComment, ReviewedDocument, payload_items
 from masterba.models.enums import (
@@ -140,6 +147,13 @@ def check_rejection(
     )
     if outside:
         raise ReviewError(f"the comments reach {', '.join(sorted(outside))} outside the phase")
+    waiting = unsettled_before(store, [d.id for d in docs])
+    if waiting:
+        first, shared = waiting[0]
+        raise ReviewError(
+            f"{first} is approved but not yet propagated and changes {', '.join(shared)}; "
+            f"propagate {first} before rejecting the phase"
+        )
     return docs, impacted
 
 

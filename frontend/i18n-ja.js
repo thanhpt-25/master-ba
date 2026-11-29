@@ -1017,6 +1017,8 @@ export const JA = {
   "answer or withdraw blocker questions first: {ids}": "先に未決事項に回答するか取り下げてください: {ids}",
   "resume {run} after answering blocker questions: {ids}": "未決事項に回答してから {run} を再開してください: {ids}",
   "only approved records can be propagated: {ids}": "反映できるのは承認済みの変更管理票だけです: {ids}",
+  "{dr} waits for {older}, which is approved but not yet propagated and also changes {docs}; propagate {older} first": "{dr} は {older} の反映待ちです。承認済みで未反映の {older} が同じ成果物 ({docs}) を変更します。先にそちらを反映してください",
+  "{older} is approved but not yet propagated and changes {docs}; propagate {older} before rejecting the phase": "{older} は承認済みですがまだ反映されておらず、{docs} を変更します。差し戻す前に {older} を反映してください",
   "{ids} are not active items of the {stage} phase": "{ids} は {stage} フェーズの有効な項目ではありません。",
   "the comments reach {ids} outside the phase": "指摘が対象フェーズ外の {ids} に及んでいます。",
   "{ids} are documents; name a requirement or an item": "{ids} は成果物です。要件または項目を指定してください。",
