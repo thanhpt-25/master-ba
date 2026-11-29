@@ -85,17 +85,26 @@ def full_script() -> list[BaseModel | Exception]:
         qa_pass(),
         patch(
             update(
-                "DOC-BASIC_DESIGN-0001#item.3", description="Sends a reset link by email or SMS."
+                "DOC-BASIC_DESIGN-0001#item.3",
+                description="Sends a reset link by email or SMS and stores the new password.",
             )
         ),
         qa_pass(),
-        patch(update("DOC-TEST_IT-0001#item.3", expected="A reset link is sent by email or SMS.")),
+        patch(
+            update(
+                "DOC-TEST_IT-0001#item.3",
+                expected="The result is shown. A reset link is sent by email or SMS.",
+            )
+        ),
         qa_pass(),
         EMPTY,
         patch(
             update(
                 "DOC-DETAIL_DESIGN-0001#item.3",
-                spec="requestReset(contact) sends a link by email or SMS.",
+                spec=(
+                    "Operation requestReset(contact) sends a link by email or SMS; "
+                    "operation setPassword(token, value)."
+                ),
             )
         ),
         qa_pass(),
@@ -266,7 +275,7 @@ def test_qa_feedback_on_a_patch_sends_the_reviser_back(chain: ProjectStore) -> N
     dr = approved(chain)
     blocked = qa_block("BRD-06", BRD2, "Contradicts item 3.")
     script = [
-        patch(update(BRD2, description="x" * 30)),
+        patch(update(BRD2, description="Password reset: must be able to reset it by fax")),
         blocked,
         patch(update(BRD2, description=SMS)),
         qa_pass(),

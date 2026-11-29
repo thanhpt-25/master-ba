@@ -99,7 +99,9 @@ def test_the_patch_view_names_real_item_ids_and_counts_unchanged_items() -> None
     assert "[before, no longer in the document] " in lines[1]
     assert lines[1].endswith('[after, now in the document] "New."')
     assert " -> " not in lines[1]
-    assert lines[2] == f"{SRS}#item.4 REMOVE (obsolete)"
+    # A removed item is shown in full, so QA sees what the document loses.
+    assert lines[2].startswith(f"{SRS}#item.4 REMOVE (obsolete), the whole item is dropped: {{")
+    assert "order history" in lines[2]
     assert lines[3].startswith(f"{SRS}#item.5 ADD (new): ")
     assert lines[4] == "Unchanged items: 2"
 

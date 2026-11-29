@@ -165,9 +165,9 @@ operations:
 
 | `op` | Fields | Effect |
 |---|---|---|
-| `update` | `item_id`, `fields`, `reason` | change named fields of an existing active item |
+| `update` | `item_id`, `fields`, `reason`, `drops` | change named fields of an existing active item |
 | `add` | `fields`, `reason` | append a new item; its number is the next free one in that document |
-| `remove` | `item_id`, `reason` | set the item's `status` to `removed`; it is not deleted |
+| `remove` | `item_id`, `reason`, `drops` | set the item's `status` to `removed`; it is not deleted |
 
 The patch gate, `validate_patch`, runs `apply_patch` in memory and reports every problem at once:
 
@@ -180,6 +180,12 @@ The patch gate, `validate_patch`, runs `apply_patch` in memory and reports every
   (or at an item the same patch adds).
 - **Items the patch does not touch stay identical,** so the structural diff between versions shows
   exactly what the DR changed and the ID Stability Rule holds.
+- **Nothing is dropped silently** (spec 07 section 4.2, `change/losses.py`). Every sentence an
+  `update` deletes from a text field (one kept with a changed figure or a few changed words
+  counts as kept: 70 % of its characters survive in order) must be quoted in that operation's
+  `drops`, and a `remove` must name its item in `drops`; otherwise the gate sends the sentence
+  back. Declared drops and the full removed item appear in the QA view. Seen live: a 3秒 to 2秒
+  change lost the 50名 concurrency criteria and a test case, and a weak QA model let it through.
 - **An empty patch is a valid answer.** The document is then recorded as `unchanged`, with no new
   version, and QA is not called.
 

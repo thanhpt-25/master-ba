@@ -61,12 +61,14 @@ VIEW_NOTE = (
 )
 
 
-def _changed_line(change: ChangedItem) -> str:
+def _changed_line(change: ChangedItem, drops: Sequence[str] = ()) -> str:
     if change.op == "add" and change.after is not None:
         body = json.dumps(change.after.model_dump(mode="json"), ensure_ascii=False)
         return f"{change.item_id} ADD ({change.reason}): {body}"
     if change.op == "remove":
-        return f"{change.item_id} REMOVE ({change.reason})"
+        assert change.before is not None
+        body = json.dumps(change.before.model_dump(mode="json"), ensure_ascii=False)
+        return f"{change.item_id} REMOVE ({change.reason}), the whole item is dropped: {body}"
     assert change.before is not None and change.after is not None
     old, new = change.before.model_dump(mode="json"), change.after.model_dump(mode="json")
     fields = [
@@ -75,14 +77,19 @@ def _changed_line(change: ChangedItem) -> str:
         for k in new
         if new[k] != old[k]
     ]
+    if drops:
+        fields.append(
+            "drops (declared): " + ", ".join(json.dumps(d, ensure_ascii=False) for d in drops)
+        )
     return f"{change.item_id} UPDATE ({change.reason}): " + "; ".join(fields)
 
 
-def patch_view(result: PatchResult, content: Payload) -> str:
+def patch_view(result: PatchResult, content: Payload, patch: RevisionPatch | None = None) -> str:
     """What the reviewer reads: every change with its real item id, then the unchanged count."""
     touched = {c.item_id for c in result.changes}
     untouched = sum(1 for i in payload_items(content) if i.item_id not in touched)
-    lines = [VIEW_NOTE, *(_changed_line(c) for c in result.changes)]
+    drops = {op.item_id: op.drops for op in (patch.operations if patch else []) if op.item_id}
+    lines = [VIEW_NOTE, *(_changed_line(c, drops.get(c.item_id, ())) for c in result.changes)]
     lines.append(f"Unchanged items: {untouched}")
     return "\n".join(lines)
 
