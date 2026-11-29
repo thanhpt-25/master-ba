@@ -160,10 +160,6 @@ def record_revision(store: ProjectStore, review: Review, result: PropagationResu
     return updated
 
 
-def review_of_dr(store: ProjectStore, dr_id: str) -> Review | None:
-    return next((r for r in list_reviews(store) if r.dr_id == dr_id), None)
-
-
 def reject_phase(
     store: ProjectStore,
     templates_root: Path,

@@ -88,7 +88,7 @@ class JobManager:
             loaded.sort(key=lambda pair: (pair[0].started, pair[0].id), reverse=True)
             for _, path in loaded[KEEP_PER_PROJECT:]:
                 path.unlink(missing_ok=True)
-            for job, _ in loaded[:KEEP_PER_PROJECT]:
+            for job, _ in reversed(loaded[:KEEP_PER_PROJECT]):  # oldest first, as submitted
                 if job.status in {"queued", "running"}:
                     job.status = "interrupted"
                     job.finished = job.finished or _now()
@@ -154,6 +154,20 @@ class JobManager:
             self._save(job)
             with self._lock:
                 self._busy.discard(job.project_id)
+                self._prune(job.project_id)
+
+    def _prune(self, project_id: str) -> None:
+        """Keep the newest KEEP_PER_PROJECT jobs of a project in memory and on disk.
+
+        Newest by arrival (the dict keeps insertion order), since `started` has whole seconds.
+        """
+        mine = [j for j in self._jobs.values() if j.project_id == project_id]
+        for old in mine[: max(0, len(mine) - KEEP_PER_PROJECT)]:
+            if old.status in {"queued", "running"}:
+                continue
+            del self._jobs[old.id]
+            if self._folder is not None:
+                (self._folder / project_id / f"{old.id}.json").unlink(missing_ok=True)
 
     def get(self, job_id: str) -> Job | None:
         return self._jobs.get(job_id)

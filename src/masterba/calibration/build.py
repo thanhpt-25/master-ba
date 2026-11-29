@@ -1,7 +1,6 @@
 """Turn a validated mapping and the sample into a template definition and a clean shell."""
 
 from dataclasses import dataclass
-from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -22,8 +21,7 @@ from masterba.rendering.bindings import (
     TableBinding,
 )
 from masterba.rendering.catalog import VALUE_MAPS
-from masterba.rendering.engine import CREATOR, FIXED_TIME
-from masterba.rendering.finish import finish_workbook
+from masterba.rendering.finish import release_workbook
 from masterba.rendering.xlsxio import workbook_bytes
 
 DEFAULT_VALUE_MAPS: dict[str, dict[str, str]] = {
@@ -130,26 +128,9 @@ def _shell(draft: MappingDraft, sample: Path) -> tuple[bytes, list[str]]:
     wb._external_links = []
     # Spec 30 section 5: comments, descriptive properties and cells with a finding go too.
     emptied = clean_workbook(wb)
-    wb.properties.creator = CREATOR
-    wb.properties.lastModifiedBy = CREATOR
-    wb.properties.created = FIXED_TIME
-    wb.properties.modified = FIXED_TIME
-    return workbook_bytes(finish_workbook(wb)), emptied
+    return workbook_bytes(release_workbook(wb)), emptied
 
 
 def build_template(draft: MappingDraft, sample: Path, company_id: str) -> BuiltTemplate:
     shell, emptied = _shell(draft, sample)
     return BuiltTemplate(build_definition(draft, company_id), shell, tuple(emptied))
-
-
-def shell_headers(shell: bytes, draft: MappingDraft) -> dict[str, list[str]]:
-    """Header texts per table sheet of a shell (used by the layout comparison tests)."""
-    wb = load_workbook(BytesIO(shell))
-    out: dict[str, list[str]] = {}
-    for table in draft.tables:
-        ws = wb[table.sheet]
-        out[table.sheet] = [
-            str(ws.cell(row=table.header_row, column=c).value or "")
-            for c in range(1, ws.max_column + 1)
-        ]
-    return out

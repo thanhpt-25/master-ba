@@ -63,7 +63,6 @@ LIST_FIELDS: dict[str, frozenset[str]] = {
 # Derived item fields a table column may bind (spec 27 section 2).
 CODE_FIELD = "$code"
 VERIFIES_NAME_FIELD = "$verifies_name"
-VIRTUAL_FIELDS = frozenset({CODE_FIELD, VERIFIES_NAME_FIELD})
 
 _CELL = r"^[A-Z]{1,3}[1-9][0-9]*$"
 _COLUMN = r"^[A-Z]{1,3}$"

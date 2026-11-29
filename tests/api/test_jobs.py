@@ -62,3 +62,15 @@ def test_only_the_newest_jobs_are_kept(tmp_path: Path) -> None:
     assert len(jobs.for_project("PRJ-001")) == KEEP_PER_PROJECT
     assert not (folder / "j000.json").exists()
     assert (folder / f"j{KEEP_PER_PROJECT + 2:03d}.json").exists()
+
+
+def test_a_long_running_server_keeps_only_the_newest_jobs(tmp_path: Path) -> None:
+    jobs = JobManager(tmp_path)
+    ids = [
+        jobs.wait(jobs.submit("PRJ-001", "stage:srs", lambda: {"status": "done"}).id).id
+        for _ in range(KEEP_PER_PROJECT + 2)
+    ]
+    kept = jobs.for_project("PRJ-001")
+    assert len(kept) == KEEP_PER_PROJECT
+    assert ids[-1] in {j.id for j in kept}
+    assert len(list((tmp_path / "PRJ-001").glob("*.json"))) == KEEP_PER_PROJECT

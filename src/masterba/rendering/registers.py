@@ -17,8 +17,7 @@ from masterba.models.enums import DrStatus, QuestionOrigin
 from masterba.rendering.catalog import VALUE_MAPS
 from masterba.rendering.codes import display_code
 from masterba.rendering.context import DOC_TITLES
-from masterba.rendering.engine import CREATOR, FIXED_TIME
-from masterba.rendering.finish import finish_workbook, print_setup
+from masterba.rendering.finish import print_setup, release_workbook
 from masterba.rendering.history import TRIGGER_LABELS
 from masterba.rendering.xlsxio import workbook_bytes
 from masterba.trace_store import (
@@ -259,11 +258,7 @@ def questions_workbook(store: ProjectStore) -> Workbook:
 
 
 def _fixed(wb: Workbook) -> Workbook:
-    wb.properties.creator = CREATOR
-    wb.properties.lastModifiedBy = CREATOR
-    wb.properties.created = FIXED_TIME
-    wb.properties.modified = FIXED_TIME
-    return finish_workbook(wb)
+    return release_workbook(wb)
 
 
 def register_bytes(store: ProjectStore, register: Register) -> bytes:

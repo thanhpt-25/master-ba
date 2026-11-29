@@ -1,26 +1,21 @@
 """Usage, user administration, limits and project sharing (spec 23)."""
 
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 
 from masterba.accounts import Limits
 from masterba.api.auth import User
 from masterba.api.deps import (
     AppState,
     audit,
-    current_user,
     project_role,
-    require_role,
     state_of,
 )
+from masterba.api.roles import AdminUser, Me, ViewerUser
 from masterba.api.schemas import LimitsBody, MemberBody, NewUserBody, OwnerBody, UserChangeBody
 
 router = APIRouter(prefix="/api")
-Me = Annotated[User, Depends(current_user)]
-AdminUser = Annotated[User, Depends(require_role("admin"))]
-ProjectViewer = Annotated[User, Depends(require_role("viewer"))]
-ProjectAdmin = Annotated[User, Depends(require_role("admin"))]
 
 
 def _limits(body: LimitsBody) -> Limits:
@@ -168,12 +163,12 @@ def _access_json(app: AppState, request: Request, pid: str, user: User) -> dict[
 
 
 @router.get("/projects/{pid}/access")
-def project_access(request: Request, pid: str, user: ProjectViewer) -> dict[str, Any]:
+def project_access(request: Request, pid: str, user: ViewerUser) -> dict[str, Any]:
     return _access_json(state_of(request), request, pid, user)
 
 
 @router.post("/projects/{pid}/members")
-def add_member(request: Request, pid: str, body: MemberBody, user: ProjectAdmin) -> dict[str, Any]:
+def add_member(request: Request, pid: str, body: MemberBody, user: AdminUser) -> dict[str, Any]:
     app = state_of(request)
     app.access.set_member(pid, body.name, body.role)
     audit(request, user.name, "project.member_set", target=body.name, project=pid, role=body.role)
@@ -181,7 +176,7 @@ def add_member(request: Request, pid: str, body: MemberBody, user: ProjectAdmin)
 
 
 @router.delete("/projects/{pid}/members/{name}")
-def remove_member(request: Request, pid: str, name: str, user: ProjectAdmin) -> dict[str, Any]:
+def remove_member(request: Request, pid: str, name: str, user: AdminUser) -> dict[str, Any]:
     app = state_of(request)
     app.access.remove_member(pid, name)
     audit(request, user.name, "project.member_remove", target=name, project=pid)
@@ -189,7 +184,7 @@ def remove_member(request: Request, pid: str, name: str, user: ProjectAdmin) -> 
 
 
 @router.post("/projects/{pid}/owner")
-def hand_over(request: Request, pid: str, body: OwnerBody, user: ProjectAdmin) -> dict[str, Any]:
+def hand_over(request: Request, pid: str, body: OwnerBody, user: AdminUser) -> dict[str, Any]:
     app = state_of(request)
     previous = (app.access.entry(pid) or {}).get("owner")
     app.access.set_owner(pid, body.name)

@@ -92,8 +92,10 @@ Design requirements: the UI must look purpose-built for a document-driven V-mode
 
 ```
 src/masterba/api/
-  __init__.py  app.py  auth.py  deps.py  jobs.py  routes_projects.py  routes_docs.py
-  routes_drs.py  routes_trace.py  settings.py  schemas.py
+  __init__.py  app.py  auth.py  deps.py  roles.py  jobs.py  settings.py  schemas.py
+  routes_auth.py  routes_projects.py  routes_stages.py  routes_docs.py  routes_drs.py
+  routes_trace.py  (and the routers later specs add)
+  roles.py holds the shared route dependencies (Store, Viewer/Approver/Admin, Me, Signed)
 src/masterba/cli.py            (serve, user add|list|remove)
 frontend/  index.html  app.css  app.js  api.js  views/*.js
 tests/api/  tests/test_cli_serve.py

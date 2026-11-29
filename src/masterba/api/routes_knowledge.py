@@ -2,22 +2,18 @@
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
+from fastapi import APIRouter, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
-from masterba.api.auth import User
-from masterba.api.deps import checked, project_store, require_role
+from masterba.api.deps import checked
+from masterba.api.roles import Signed, Store, Viewer
 from masterba.knowledge import HybridRetriever, IncomingFile, add_sources, list_sources
 from masterba.knowledge.proposal import remove_with_proposal, replace_with_proposal
 from masterba.knowledge.retriever import DEFAULT_K
 from masterba.knowledge.safety import MAX_FILE_BYTES
 from masterba.knowledge.store import SourceView
-from masterba.trace_store import ProjectStore
 
 router = APIRouter(prefix="/api/projects/{pid}/knowledge")
-Store = Annotated[ProjectStore, Depends(project_store)]
-Viewer = Depends(require_role("viewer"))
-Signed = Annotated[User, Depends(require_role("approver"))]
 
 
 def _source(view: SourceView) -> dict[str, Any]:

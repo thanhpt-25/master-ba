@@ -90,7 +90,9 @@ effect at once without signing out. There are two of them:
   owner and global admins are `admin` in the project, a member is `viewer` or `approver`. Every
   route under `/api/projects/{pid}` checks the project role; a user with none gets `404`, so other
   people's projects are not revealed, and `GET /projects` lists only the user's own and shared
-  projects. `GET /jobs/{id}` checks the job's project the same way.
+  projects. `GET /jobs/{id}` checks the job's project the same way. Routes take these checks from
+  `api/roles.py` (`Viewer`, `Approver`, `Admin` as dependencies; `Me`, `ViewerUser`, `Signed`,
+  `AdminUser` when the route needs the user).
 
 | Project role | May |
 |---|---|

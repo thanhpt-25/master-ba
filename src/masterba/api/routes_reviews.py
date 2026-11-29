@@ -1,29 +1,24 @@
 """Phase reviews: list, approve, reject (spec 15 section 7)."""
 
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 
-from masterba.api.auth import User
 from masterba.api.deps import (
     metered,
-    project_store,
     require_model,
     require_quota,
-    require_role,
     state_of,
 )
 from masterba.api.jobs import JobBusyError
+from masterba.api.roles import Signed, Store, Viewer
 from masterba.api.schemas import RejectBody
 from masterba.models.enums import ReviewStage
 from masterba.review import STAGE_DOCS, phase_state
 from masterba.review.actions import approve_phase, check_rejection, reject_phase
-from masterba.trace_store import ProjectStore, get_config, get_question, list_reviews
+from masterba.trace_store import get_config, get_question, list_reviews
 
 router = APIRouter(prefix="/api/projects/{pid}")
-Store = Annotated[ProjectStore, Depends(project_store)]
-Viewer = Depends(require_role("viewer"))
-Signed = Annotated[User, Depends(require_role("approver"))]
 
 
 def _stage(stage: str) -> ReviewStage:

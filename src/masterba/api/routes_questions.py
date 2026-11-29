@@ -2,10 +2,10 @@
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Query, Request
 
-from masterba.api.auth import User
-from masterba.api.deps import checked, project_store, require_role
+from masterba.api.deps import checked
+from masterba.api.roles import Approver, Signed, Store, Viewer
 from masterba.api.routes_drs import auto_propagation
 from masterba.api.schemas import AnswerBody
 from masterba.models import Question
@@ -14,10 +14,6 @@ from masterba.questions.answer import answer_question, withdraw_question
 from masterba.trace_store import ProjectStore, get_decision_record, get_question, list_questions
 
 router = APIRouter(prefix="/api/projects/{pid}/questions")
-Store = Annotated[ProjectStore, Depends(project_store)]
-Viewer = Depends(require_role("viewer"))
-Approver = Depends(require_role("approver"))
-Signed = Annotated[User, Depends(require_role("approver"))]
 
 
 def _view(store: ProjectStore, question: Question) -> dict[str, Any]:

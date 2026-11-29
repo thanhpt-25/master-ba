@@ -1,9 +1,9 @@
 """Decision Records: list, create, approve, reject, propagate, close, diff (spec 08 section 3)."""
 
 import subprocess
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 
 from masterba.api.auth import User
 from masterba.api.deps import (
@@ -11,13 +11,12 @@ from masterba.api.deps import (
     limit_detail,
     metered,
     model_problem,
-    project_store,
     require_model,
     require_quota,
-    require_role,
     state_of,
 )
 from masterba.api.jobs import Job, JobBusyError
+from masterba.api.roles import Approver, Signed, Store, Viewer
 from masterba.api.schemas import BatchPropagateBody, DecisionBody, FromRunBody, NewDrBody
 from masterba.change import (
     approve_dr,
@@ -43,10 +42,6 @@ from masterba.trace_store import (
 )
 
 router = APIRouter(prefix="/api/projects/{pid}/drs")
-Store = Annotated[ProjectStore, Depends(project_store)]
-Viewer = Depends(require_role("viewer"))
-Approver = Depends(require_role("approver"))
-Signed = Annotated[User, Depends(require_role("approver"))]
 
 
 def _shown(store: ProjectStore, dr: DecisionRecord) -> dict[str, Any]:
