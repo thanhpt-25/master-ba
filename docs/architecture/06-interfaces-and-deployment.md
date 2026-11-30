@@ -313,6 +313,13 @@ flowchart LR
   bare label/value header pair is framed. `GET .../documents/{id}/xlsx` renders the stored version
   on request (`render_bytes`, nothing written or committed), so trace links and approvals added
   after the stage ran are current; the committed file is only a fallback.
+- **Markdown (spec 31 part A).** `rendering/markdown.py` turns the same `preview_sheets` into
+  GitHub-flavoured Markdown (front matter, cover table, one `##` per sheet, escaped cells) and
+  ends トレーサビリティ with a Mermaid `flowchart LR` of the trace link ends (上流, the document,
+  下流; display codes from `RenderContext.codes`; left out above 200 edges). It follows the
+  default layout whatever the project's template, is rendered on request and never committed:
+  `masterba export document --project P --doc ID [--version N] [--format md|xlsx]`,
+  `GET .../documents/{id}/markdown`, and the Markdown button next to Excel in Documents.
 - **Bindings are parsed into typed models when a template is loaded,** so a malformed template fails
   at load, not halfway through a render. Templates also carry a `max_cell_length` validation rule at
   Excel's cell limit.

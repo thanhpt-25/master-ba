@@ -269,6 +269,7 @@ function docPreview(pid, node, file, folderLabel, overview, context) {
   const versionSelect = h("select", { id: "doc-version", "aria-label": t("Version") }, [...versions].reverse().map((v) => h("option", { value: v, selected: v === version }, `v${v}`)));
   versionSelect.addEventListener("change", () => context.openKey(`${file.id}/v${versionSelect.value}`));
   const download = h("a", { class: "button", href: api.url(`/projects/${pid}/documents/${file.id}/xlsx?version=${version}`), download: "" }, icon("download", 15), t("Excel"));
+  const markdown = h("a", { class: "button", href: api.url(`/projects/${pid}/documents/${file.id}/markdown?version=${version}`), download: "", title: t("Markdown with a Mermaid trace diagram") }, icon("download", 15), t("Markdown"));
   const compare = versions.length > 1
     ? h("button", { type: "button", onClick: () => diffDialog(pid, file.id, versions, version, context) }, icon("diff", 15), t("Compare"))
     : null;
@@ -290,7 +291,7 @@ function docPreview(pid, node, file, folderLabel, overview, context) {
       h("span", { class: "preview-icon", "aria-hidden": "true" }, icon("sheet", 22)),
       h("div", { class: "preview-title" }, h("h2", {}, file.label), h("p", { class: "muted" }, h("code", {}, file.id), ` · v${version}`, version !== file.version ? ` · ${t("Latest")} v${file.version}` : "")),
       status,
-      h("div", { class: "preview-actions" }, h("label", { class: "sr-only", for: "doc-version" }, t("Version")), versionSelect, compare, download),
+      h("div", { class: "preview-actions" }, h("label", { class: "sr-only", for: "doc-version" }, t("Version")), versionSelect, compare, download, markdown),
     ),
     relatedRecords(pid, file.id, context.drs ?? []),
     reviewBand(pid, file.id, overview, context),

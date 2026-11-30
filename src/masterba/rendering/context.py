@@ -77,6 +77,7 @@ class RenderContext:
     trace: tuple[TraceRow, ...] = ()
     questions: tuple[QuestionRow, ...] = ()
     names: Mapping[str, str] = field(default_factory=dict)  # item ref or REQ id to its name
+    codes: Mapping[str, str] = field(default_factory=dict)  # item ref to its display code
 
     def revision(self, version: int) -> Revision | None:
         return next((r for r in self.revisions if r.version == version), None)

@@ -211,6 +211,15 @@ def open_question_rows(store: ProjectStore, doc: Document) -> tuple[QuestionRow,
     )
 
 
+def item_codes(store: ProjectStore) -> dict[str, str]:
+    """Item ref to its display code (REQ id, test case id, `SCR-0012`) over the latest docs."""
+    return {
+        item.item_id: display_code(item)
+        for _, content in latest_documents(store)
+        for item in payload_items(content)
+    }
+
+
 def item_names(store: ProjectStore) -> dict[str, str]:
     """Item ref and REQ id to the name printed for it, over the latest stored documents."""
     names: dict[str, str] = {}
@@ -236,4 +245,5 @@ def build_context(
         trace=trace_rows(store, content),
         questions=open_question_rows(store, doc),
         names=item_names(store),
+        codes=item_codes(store),
     )
