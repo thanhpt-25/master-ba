@@ -59,7 +59,7 @@ Every value is text: `<` and `>` become `&lt;` and `&gt;`, so stored content nev
 ## 4. Library
 
 - **Set listing:** each set lists `markdown`: the types it has a Markdown template for.
-- **Coverage:** `coverage_report(..., fmt="md")` compares a set's Markdown template with the built-in one by data kind: `header:<source>`, `field:<name>`, `list:<source>`, `section:<key>` (as for Excel), plus `diagram:<kind>` and `trace_diagram`. A type without a Markdown template in the set is `fallback`. The project settings show the Markdown report under the Excel one; a switch with Markdown gaps needs the same `accept_gaps` confirmation.
+- **Coverage:** `library.coverage` also reports `markdown`: per type it compares a set's Markdown template with the built-in one by data kind: `header:<source>`, `field:<name>`, `list:<source>`, `section:<key>` (as for Excel), plus `diagram:<kind>` and `trace_diagram`. A type without a Markdown template in the set is `fallback`. The project settings show the Markdown report under the Excel one; a switch with Markdown gaps needs the same `accept_gaps` confirmation.
 - **Preview:** `GET /api/projects/{pid}/template/preview/{doc_id}.md?set=<set>` renders a project document with a visible set and writes nothing.
 - **Issued versions:** `render_to_project` writes `md/<type>/<DOC_ID>.v<n>.md` next to the workbook in the same commit. The Markdown download serves the committed file for an `approved` or `superseded` version, so a template switch never changes an issued document (spec 29 section 5.1); a re-issue renders both formats again. Draft and in-review versions render on request, as before.
 
