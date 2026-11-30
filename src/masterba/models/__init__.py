@@ -28,6 +28,7 @@ from masterba.models.payloads import (
     BrdItem,
     DetailDesignContent,
     DetailDesignItem,
+    DocumentDiagram,
     DocumentSection,
     Payload,
     PayloadItem,
@@ -36,6 +37,7 @@ from masterba.models.payloads import (
     TestCaseItem,
     TestExclusion,
     TestSpecContent,
+    payload_diagrams,
     payload_items,
     payload_sections,
 )
@@ -51,6 +53,7 @@ __all__ = [
     "DecisionRecord",
     "DetailDesignContent",
     "DetailDesignItem",
+    "DocumentDiagram",
     "DocumentSection",
     "Document",
     "KbCitation",
@@ -77,5 +80,6 @@ __all__ = [
     "TestSpecContent",
     "TraceLink",
     "payload_items",
+    "payload_diagrams",
     "payload_sections",
 ]

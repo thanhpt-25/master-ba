@@ -45,11 +45,25 @@ function sectionSheet(sheet) {
   );
 }
 
+// A diagram the designer drew (spec 31 section 6.4), shown as its source: the browser loads no
+// diagram script; the Markdown download draws it.
+function diagramBlock(diagram) {
+  return h(
+    "figure",
+    { class: "diagram" },
+    h("figcaption", {}, h("strong", {}, `${diagram.kind_label}: ${diagram.title}`), h("span", { class: "muted" }, ` · ${t("Draws")} ${diagram.refs.join(", ")}`)),
+    h("pre", { class: "diagram-source" }, h("code", {}, diagram.source)),
+  );
+}
+
 function sheetBody(sheet) {
-  if (sheet.kind === "cover") return coverSheet(sheet);
-  if (sheet.kind === "section") return sectionSheet(sheet);
-  if (sheet.kind === "note") return h("p", { class: "muted sheet-empty" }, sheet.note);
-  return tableSheet(sheet);
+  const diagrams = (sheet.diagrams ?? []).map(diagramBlock);
+  if (sheet.kind === "note" && diagrams.length) return h("div", {}, diagrams);
+  const body = sheet.kind === "cover" ? coverSheet(sheet)
+    : sheet.kind === "section" ? sectionSheet(sheet)
+    : sheet.kind === "note" ? h("p", { class: "muted sheet-empty" }, sheet.note)
+    : tableSheet(sheet);
+  return diagrams.length ? h("div", {}, body, diagrams) : body;
 }
 
 function sheetCount(sheet) {

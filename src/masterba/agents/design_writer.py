@@ -4,6 +4,7 @@ from collections.abc import Sequence
 
 from pydantic import Field
 
+from masterba.agents.diagrams import DraftDiagram, diagrams_view
 from masterba.agents.requirements_analyst import (
     REPO_ROOT,
     language_problem,
@@ -20,9 +21,10 @@ from masterba.models.knowledge import KbCitation
 PROMPT_PATH = REPO_ROOT / "agents" / "basic-design.md"
 TOOL_NAME = "submit_basic_design"
 _LANGUAGE_INSTRUCTION = {
-    DocLanguage.JA: "Write every `name`, `description`, section body and answer text in Japanese "
-    "(日本語), in the plain である style.",
-    DocLanguage.EN: "Write every `name`, `description`, section body and answer text in English.",
+    DocLanguage.JA: "Write every `name`, `description`, section body, diagram title and answer "
+    "text in Japanese (日本語), in the plain である style.",
+    DocLanguage.EN: "Write every `name`, `description`, section body, diagram title and answer "
+    "text in English.",
 }
 
 
@@ -45,6 +47,7 @@ class BasicDesignDraft(FrozenModel):
     items: list[DraftDesignItem] = Field(min_length=1)
     answers: list[DesignAnswer] = Field(default_factory=list)
     sections: list[DraftSection] = Field(default_factory=list)
+    diagrams: list[DraftDiagram] = Field(default_factory=list)
 
 
 def active_srs_items(content: SrsContent) -> list[SrsItem]:
@@ -74,6 +77,8 @@ def design_view(draft: BasicDesignDraft, doc_id: str) -> str:
         lines.extend(f"- {a.ref}: {a.text}" for a in draft.answers)
     if draft.sections:
         lines.append(sections_view(draft.sections))
+    if draft.diagrams:
+        lines.append(diagrams_view(draft.diagrams))
     return "\n".join(lines)
 
 

@@ -1,6 +1,6 @@
 # Spec 31 — Markdown documents
 
-Status: v0.1 (2026-11-30), part A implemented. Sources: [02-excel-rendering.md](02-excel-rendering.md), [27-sier-default-templates.md](27-sier-default-templates.md), [28-print-ready-workbooks.md](28-print-ready-workbooks.md).
+Status: v0.2 (2026-11-30), part A implemented, part B implemented. Sources: [02-excel-rendering.md](02-excel-rendering.md), [27-sier-default-templates.md](27-sier-default-templates.md), [28-print-ready-workbooks.md](28-print-ready-workbooks.md).
 
 ## Goal
 
@@ -9,7 +9,7 @@ Every stored document can also be read and handed over as Markdown, next to the 
 The work is split like spec 27:
 
 - **Part A (this version):** a deterministic Markdown rendering of the existing content, with a Mermaid trace diagram built from the stored trace links. No LLM, no new payload data.
-- **Part B (later):** the design agents write diagrams themselves (section 6).
+- **Part B:** the design agents write diagrams themselves (section 6). The owner chose to do it in a second PR (2026-11-30).
 
 ## Non-goals (part A)
 
@@ -64,10 +64,58 @@ The トレーサビリティ section ends with a fenced `mermaid` block, `flowch
 
 The Markdown holds the same text as the workbook, so spec 30 applies unchanged (stored content is checked when it enters the system, not at export).
 
-## 6. Part B (proposed, needs the owner's go-ahead)
+## 6. Part B: diagrams written by the design agents
 
-- New payload data: `diagrams: list[DocumentDiagram]` on Basic and Detail Design (`kind`: `sequence`, `screen_flow`, `er`, `system`, `flow`; `title`; `mermaid` source; `refs` to the items it draws; `sources`).
-- Writer prompts ask for a sequence diagram per interface / API, a screen flow over the screens, an ER diagram over the entities; a deterministic gate checks the Mermaid header and that every node naming an item ref exists.
-- Screen prototypes as Markdown wireframes (a fenced block per screen with its fields and buttons), referenced from 画面一覧.
-- The Markdown places each diagram in its sheet (画面遷移図, システム構成図・業務フロー, 処理一覧); the workbook prints the Mermaid source with a "see the Markdown version" note.
-- DR propagation revises diagrams like items (a diagram that names a changed item is in the impact).
+### 6.1 Data (`models/payloads.py`)
+
+```python
+class DiagramKind(StrEnum):  # models/enums.py
+    SEQUENCE = "sequence"  # シーケンス図 (Mermaid sequenceDiagram)
+    SCREEN_FLOW = "screen_flow"  # 画面遷移図 (Mermaid stateDiagram-v2 or flowchart)
+    ER = "er"  # ER図 (Mermaid erDiagram)
+    SYSTEM = "system"  # システム構成図 / 業務フロー (Mermaid flowchart)
+    FLOW = "flow"  # 処理フロー (Mermaid flowchart)
+    WIREFRAME = "wireframe"  # 画面イメージ: a plain-text screen layout, not Mermaid
+
+
+class DocumentDiagram(FrozenModel):
+    kind: DiagramKind
+    title: str  # min length 1
+    source: str  # Mermaid source, or the text layout of a wireframe
+    refs: list[ItemRef]  # min length 1: items of this document the diagram draws
+```
+
+`BasicDesignContent.diagrams` and `DetailDesignContent.diagrams` (default empty, so stored documents stay valid). Kinds per document (`DIAGRAMS_BY_TYPE`): Basic Design `screen_flow`, `sequence`, `er`, `system`, `wireframe`; Detail Design `sequence`, `flow`, `er`. Diagrams are not items: no id, no trace link, no ID Stability Rule.
+
+### 6.2 Drafts and gate (`agents/diagrams.py`, no LLM)
+
+`BasicDesignDraft.diagrams` and `DetailDesignDraft.diagrams` hold `DraftDiagram`s with the same fields; `refs` use the draft's item numbering (`DOC-BASIC_DESIGN-0001#item.3`), which is the numbering the pipeline stores. `validate_diagrams` sends a draft back when:
+
+- the kind is not allowed for the document, or there are more than 20 diagrams, or two share a title;
+- a ref is not an item of the draft, or a `screen_flow` / `wireframe` refers to no `screen` item (Basic Design);
+- the source is longer than 6,000 characters, holds a code fence, or (Mermaid kinds) its first line that is not a `%%` comment does not start with the kind's header: `sequenceDiagram`; `stateDiagram-v2` or `flowchart` for `screen_flow`; `erDiagram`; `flowchart` or `graph` for `system` and `flow`;
+- the source carries a Mermaid directive (`%%{`), an interaction line (`click `) or `<script` (a diagram is data, never behaviour);
+- the title is not in the document language.
+
+A missing diagram is allowed, as for sections: better none than an invented one. The designer and QA see the diagrams in the draft view (`diagrams_view`), so QA can raise issues about them under the existing checklists.
+
+### 6.3 Prompts
+
+`agents/basic-design.md`: one `screen_flow` over the screens when there are at least two, one `sequence` per interface (and per function that calls one), an `er` when there are at least two data entities and the SRS states how they relate, and one `wireframe` per screen (fields as `[ name ]`, buttons as `( label )`, one line per row). `agents/detail-design.md`: a `sequence` per API and a `flow` per processing step whose spec has branches, an `er` over the db tables. Both: draw only elements and messages the items state, label participants with the item names, refs list every item drawn.
+
+### 6.4 Output
+
+- Markdown (and the preview JSON, `sheets[].diagrams`): each diagram under the sheet of its kind, as `### <title>`, a 対象 line with the display codes of its refs, then a `mermaid` fence (`text` for a wireframe). Basic Design: `screen_flow` → 画面遷移図, `wireframe` → 画面一覧, `sequence` / `er` / `system` → システム構成図・業務フロー. Detail Design: `sequence` / `flow` → 処理一覧, `er` → テーブル定義. A note sheet that has diagrams no longer prints its "attached separately" note.
+- Dashboard: the preview shows each diagram's title, refs and source as code (no Mermaid script in the browser; the CSP stays as it is).
+- Excel: a document with diagrams gets a last sheet 図一覧 (No., 種類, 図名, 対象, 記述) holding the source, with the note that the diagrams are drawn in the Markdown version. A document without diagrams renders byte-identical to before.
+
+### 6.5 Change propagation
+
+A revision patch changes items only; diagrams are kept as they are, like sections (spec 19 part 2). A diagram whose refs include a removed item still prints; redrawing diagrams on a DR is left for later.
+
+### 6.6 Acceptance criteria (part B)
+
+1. A Basic Design draft with a valid sequence, screen flow and wireframe is stored with its diagrams; the Markdown prints them in 画面一覧, 画面遷移図 and システム構成図・業務フロー.
+2. Each gate rule of 6.2 sends a draft back with a reason naming the diagram.
+3. Stored documents without `diagrams` load, render and print as before (byte-identical workbook).
+4. A workbook with diagrams ends with 図一覧 holding each source.
