@@ -59,7 +59,7 @@ An `LLMOutputError` from a writer, designer or tester call (dry-run 4: a design 
 
 A model request that fails (timeout, connection, gateway error, `LLMError` other than `LLMOutputError`) ends the run as `escalated` with the reason `model request failed in <role>: <error>`, instead of raising out of the loop. The summary, tasks and mailbox are committed as for any escalation and the last validated drafts stay in the checkpoint, so `--resume` continues the run. Before this change such a run left a run folder with no summary and could not be resumed (2026-11-03: the tester call of a 67-item Basic Design timed out). A configuration error (`LLMConfigError`, for example a missing key) still raises before any call.
 
-Request limits are set in the environment of the server or the CLI: `MASTERBA_REQUEST_TIMEOUT` (seconds per request, default 180) and `MASTERBA_MAX_TOKENS` (output tokens per call, default 16000). A large intake needs higher values for the Basic and Detail Design tester calls.
+Request limits are set in the environment of the server or the CLI: `MASTERBA_REQUEST_TIMEOUT` (seconds per request, default 600 since spec 33) and `MASTERBA_MAX_TOKENS` (output tokens per call, default 32000 since spec 33). A large intake needs higher values for the Basic and Detail Design tester calls.
 
 ## 2. Convergence on ordinary models
 
