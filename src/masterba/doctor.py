@@ -11,6 +11,7 @@ from masterba.guard.scan import scan_project
 from masterba.knowledge.paths import KNOWLEDGE_IGNORES
 from masterba.library.sets import sync_builtin
 from masterba.models.enums import DocType
+from masterba.rendering.diagram_images import BROWSER_ENV, find_browser
 from masterba.rendering.errors import InvalidTemplateError
 from masterba.rendering.template import load_template
 from masterba.trace_store.errors import GitError
@@ -136,6 +137,18 @@ def _check_model() -> Check:
     return Check("model", False, f"no model key; {fix}", False)
 
 
+def _check_diagrams() -> Check:
+    """Spec 34 section 4: the browser that draws diagrams into workbooks, if any."""
+    browser = find_browser()
+    if browser is not None:
+        return Check("diagrams", True, f"drawn with {browser}", False)
+    fix = (
+        "install Chromium (apt install chromium fonts-noto-cjk) or Google Chrome, "
+        f"or set {BROWSER_ENV}=/path/to/chrome; workbooks list the diagram source only"
+    )
+    return Check("diagrams", False, f"no browser to draw diagrams; {fix}", False)
+
+
 def _check_guard(root: Path) -> Check:
     """Spec 30 section 6: a warning when a project stores a secret."""
     found = [
@@ -158,4 +171,4 @@ def run_checks(root: Path) -> list[Check]:
             _check_ignores(root),
             _check_guard(root),
         ]
-    return [*checks, _check_model()]
+    return [*checks, _check_model(), _check_diagrams()]

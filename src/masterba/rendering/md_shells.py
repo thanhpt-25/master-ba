@@ -17,8 +17,8 @@ from masterba.rendering.catalog import (
     SheetSpec,
     doc_spec,
 )
+from masterba.rendering.context import DIAGRAM_SHEETS
 from masterba.rendering.md_template import CASES_COUNT, ITEMS
-from masterba.rendering.preview import DIAGRAM_SHEETS
 
 NO_ROWS = "（該当する項目はありません。）"
 COVER_HEADERS = ("項目", "内容")

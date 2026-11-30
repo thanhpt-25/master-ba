@@ -12,6 +12,7 @@ services:
         UID: "${UID:-1000}"
         GID: "${GID:-1000}"
         EXTRAS: "${EXTRAS:-}"
+        DIAGRAMS: "${DIAGRAMS:-1}"
     command: ["serve", "--host", "0.0.0.0", "--port", "8000"]
     ports: ["127.0.0.1:8000:8000"]
     env_file:

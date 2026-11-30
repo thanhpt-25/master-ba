@@ -1,9 +1,13 @@
 """Diagrams drawn by the design agents, stored and printed (spec 31 part B)."""
 
 import re
+import subprocess
+import zipfile
+from io import BytesIO
 from pathlib import Path
 from typing import TypeVar
 
+import pytest
 from openpyxl import load_workbook
 
 from factories import (
@@ -17,6 +21,7 @@ from factories import (
     login_test_draft,
     login_unit_draft,
     qa_pass,
+    tiny_png,
 )
 from masterba.agents import BasicDesignDraft, DetailDesignDraft
 from masterba.agents.diagrams import DraftDiagram
@@ -24,7 +29,8 @@ from masterba.llm import FakeLLM
 from masterba.models import BasicDesignContent, DetailDesignContent
 from masterba.models.enums import DiagramKind, TeamRunStatus
 from masterba.pipeline import run_basic_design, run_brd, run_detail_design, run_srs
-from masterba.rendering import render_bytes, render_markdown
+from masterba.rendering import project, render_bytes, render_markdown, render_to_project
+from masterba.rendering.diagram_images import CACHE_DIR
 from masterba.rendering.engine import DIAGRAM_SHEET
 from masterba.trace_store import ProjectStore, get_document
 
@@ -143,3 +149,37 @@ def test_the_workbook_lists_the_diagram_sources(store: ProjectStore) -> None:
     plain = store.root.parent / "ut.xlsx"
     plain.write_bytes(render_bytes(store, "DOC-TEST_UT-0001", TEMPLATES))
     assert DIAGRAM_SHEET not in load_workbook(plain).sheetnames
+
+
+class _Drawer:
+    """A renderer that draws every source as the same small PNG (spec 34)."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def render(self, source: str) -> bytes | None:
+        self.calls += 1
+        return tiny_png()
+
+
+def test_rendering_commits_the_pictures_and_reuses_them(
+    store: ProjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    build(store)
+    cache = store.path / CACHE_DIR
+    assert not cache.exists()  # no browser while the stages ran
+    drawer = _Drawer()
+    monkeypatch.setattr(project, "default_renderer", lambda: drawer)
+    first = render_bytes(store, BASIC, TEMPLATES)
+    assert drawer.calls == 2 and not cache.exists()  # a download writes nothing
+    assert sum(n.startswith("xl/media/") for n in zipfile.ZipFile(BytesIO(first)).namelist()) == 2
+    render_to_project(store, BASIC, TEMPLATES)
+    pngs = sorted(p.name for p in cache.iterdir())
+    assert len(pngs) == 2
+    tracked = subprocess.run(
+        ["git", "ls-files", str(cache)], cwd=store.root.parent, capture_output=True, text=True
+    ).stdout.split()
+    assert sorted(Path(t).name for t in tracked) == pngs
+    drawer.calls = 0
+    assert render_bytes(store, BASIC, TEMPLATES) == first
+    assert drawer.calls == 0  # every picture came from the cache

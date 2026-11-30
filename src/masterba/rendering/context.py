@@ -28,6 +28,22 @@ DIAGRAM_TITLES: dict[DiagramKind, str] = {
     DiagramKind.WIREFRAME: "画面イメージ",
 }
 
+# The sheet a diagram is printed under (spec 31 section 6.4).
+DIAGRAM_SHEETS: dict[DocType, dict[DiagramKind, str]] = {
+    DocType.BASIC_DESIGN: {
+        DiagramKind.SCREEN_FLOW: "screen_flow",
+        DiagramKind.WIREFRAME: "screens",
+        DiagramKind.SEQUENCE: "diagrams",
+        DiagramKind.ER: "diagrams",
+        DiagramKind.SYSTEM: "diagrams",
+    },
+    DocType.DETAIL_DESIGN: {
+        DiagramKind.SEQUENCE: "steps",
+        DiagramKind.FLOW: "steps",
+        DiagramKind.ER: "db",
+    },
+}
+
 AUTHOR = "MasterBA"
 PUBLISHER = "MasterBA"
 CLASSIFICATION = "社外秘"
@@ -79,6 +95,15 @@ class QuestionRow:
 
 
 @dataclass(frozen=True)
+class DiagramImage:
+    """A diagram drawn as a PNG (spec 34); `width` and `height` are the PNG's pixels."""
+
+    png: bytes
+    width: int
+    height: int
+
+
+@dataclass(frozen=True)
 class RenderContext:
     company: str | None = None
     author: str = AUTHOR
@@ -87,6 +112,7 @@ class RenderContext:
     questions: tuple[QuestionRow, ...] = ()
     names: Mapping[str, str] = field(default_factory=dict)  # item ref or REQ id to its name
     codes: Mapping[str, str] = field(default_factory=dict)  # item ref to its display code
+    images: Mapping[str, DiagramImage] = field(default_factory=dict)  # diagram key, spec 34
 
     def revision(self, version: int) -> Revision | None:
         return next((r for r in self.revisions if r.version == version), None)
