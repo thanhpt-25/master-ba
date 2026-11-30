@@ -70,18 +70,19 @@ The Markdown holds the same text as the workbook, so spec 30 applies unchanged (
 
 ```python
 class DiagramKind(StrEnum):  # models/enums.py
-    SEQUENCE = "sequence"        # シーケンス図 (Mermaid sequenceDiagram)
+    SEQUENCE = "sequence"  # シーケンス図 (Mermaid sequenceDiagram)
     SCREEN_FLOW = "screen_flow"  # 画面遷移図 (Mermaid stateDiagram-v2 or flowchart)
-    ER = "er"                    # ER図 (Mermaid erDiagram)
-    SYSTEM = "system"            # システム構成図 / 業務フロー (Mermaid flowchart)
-    FLOW = "flow"                # 処理フロー (Mermaid flowchart)
-    WIREFRAME = "wireframe"      # 画面イメージ: a plain-text screen layout, not Mermaid
+    ER = "er"  # ER図 (Mermaid erDiagram)
+    SYSTEM = "system"  # システム構成図 / 業務フロー (Mermaid flowchart)
+    FLOW = "flow"  # 処理フロー (Mermaid flowchart)
+    WIREFRAME = "wireframe"  # 画面イメージ: a plain-text screen layout, not Mermaid
+
 
 class DocumentDiagram(FrozenModel):
     kind: DiagramKind
-    title: str                   # min length 1
-    source: str                  # Mermaid source, or the text layout of a wireframe
-    refs: list[ItemRef]          # min length 1: items of this document the diagram draws
+    title: str  # min length 1
+    source: str  # Mermaid source, or the text layout of a wireframe
+    refs: list[ItemRef]  # min length 1: items of this document the diagram draws
 ```
 
 `BasicDesignContent.diagrams` and `DetailDesignContent.diagrams` (default empty, so stored documents stay valid). Kinds per document (`DIAGRAMS_BY_TYPE`): Basic Design `screen_flow`, `sequence`, `er`, `system`, `wireframe`; Detail Design `sequence`, `flow`, `er`. Diagrams are not items: no id, no trace link, no ID Stability Rule.
