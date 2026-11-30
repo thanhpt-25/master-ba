@@ -157,15 +157,18 @@ export async function render({ main, api, params, me, toast, go }) {
   let timer = null;
   let stopped = false;
 
-  const drs = await api.get(`/projects/${pid}/drs`);
+  // The list, its chip counts and the batch button follow every change of state: an action on
+  // the selected record reloads them, so a record that leaves the active filter leaves the list.
+  let drs = await api.get(`/projects/${pid}/drs`);
   let status = savedFilter();
-  const counts = statusCounts(drs);
   const listHost = h("ul", { class: "record-list" });
   const search = h("input", { type: "search", id: "dr-filter", placeholder: t("Filter by id, kind or text"), "aria-label": t("Filter by id, kind or text"), autocomplete: "off" });
   const chips = ["all", ...DR_STATUSES].map((key) =>
     h("button", { type: "button", class: "filter-chip", "data-status": key, "aria-pressed": String(key === status) },
-      key === "all" ? t("All") : statusLabel(key), h("span", { class: "count" }, String(counts[key]))));
+      key === "all" ? t("All") : statusLabel(key), h("span", { class: "count" }, "")));
   const drawList = () => {
+    const counts = statusCounts(drs);
+    for (const chip of chips) chip.querySelector(".count").textContent = String(counts[chip.getAttribute("data-status")]);
     const shown = filterRecords(drs, status, search.value);
     const rows = shown.length
         ? shown.map((d) =>
@@ -186,6 +189,12 @@ export async function render({ main, api, params, me, toast, go }) {
   }
   search.addEventListener("input", drawList);
   drawList();
+  const reloadList = async () => {
+    if (stopped) return;
+    drs = await api.get(`/projects/${pid}/drs`);
+    drawList();
+    drawBatch();
+  };
 
   // Proposing a change is an occasional action: a dialog from the page header, not a form in the list.
   const openCreate = () => modal((close) => {
@@ -229,7 +238,13 @@ export async function render({ main, api, params, me, toast, go }) {
   }, { labelledBy: "dr-create-title" });
 
   // Several approved records in one job, so nobody has to propagate them one by one (spec 07 s. 5.2).
-  const candidates = batchCandidates(drs);
+  let candidates = batchCandidates(drs);
+  const batchHost = h("span", { class: "batch-host" });
+  const drawBatch = () => {
+    candidates = batchCandidates(drs);
+    clear(batchHost);
+    if (canAct && candidates.length) batchHost.append(h("button", { type: "button", onClick: openBatch }, t("Propagate approved ({n})", { n: candidates.length })));
+  };
   const openBatch = () => modal((close) => {
     const boxes = candidates.map((d) => h("input", { type: "checkbox", value: d.id, checked: true }));
     const submit = h("button", { type: "submit", class: "primary" }, t("Propagate"));
@@ -279,12 +294,11 @@ export async function render({ main, api, params, me, toast, go }) {
     pageHeader(t("Decision Records"), t("Every change request as a form: its impact, how it was carried into the documents, and its history."),
       // 変更管理台帳 (spec 27): printed on demand from the records, never committed.
       h("a", { class: "button", href: api.url(`/projects/${pid}/registers/changes.xlsx`), download: "" }, icon("download", 15), t("Change register (Excel)")),
-      canAct && candidates.length
-        ? h("button", { type: "button", onClick: openBatch }, t("Propagate approved ({n})", { n: candidates.length }))
-        : null,
+      batchHost,
       canAct ? h("button", { class: "primary", type: "button", onClick: openCreate }, icon("plus", 16), t("Propose a change")) : null),
     explorer,
   );
+  drawBatch();
   if (!drId) {
     detail.append(drs.length
       ? empty(t("Select a record to see its impact and decide."))
@@ -308,7 +322,7 @@ export async function render({ main, api, params, me, toast, go }) {
       try {
         const done = await api.post(`/projects/${pid}/drs/${drId}/${path}`, body);
         if (done?.propagation_note) toast(serverText(done.propagation_note), "error");
-        await draw();
+        await Promise.all([draw(), reloadList()]);
         if (done?.job) poll().catch((e) => toast(e.message, "error"));
       } catch (error) {
         toast(error.message, "error");
@@ -437,7 +451,7 @@ export async function render({ main, api, params, me, toast, go }) {
       const followed = polling;  // the job ran while this page watched it
       polling = false;
       lastJob = null;
-      await draw();
+      await Promise.all([draw(), followed ? reloadList() : null]);
       const results = job?.result?.results;
       if (Array.isArray(results)) {
         // A batch (spec 07 section 5.2): one summary, only when this page saw it finish.

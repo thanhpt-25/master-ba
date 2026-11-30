@@ -105,3 +105,49 @@ test("a record page follows a single or a batch propagation job", () => {
   assert.equal(jobCovers("stage:srs", "DR-0002"), false);
   assert.equal(jobCovers(undefined, "DR-0002"), false);
 });
+
+// The bug behind this test: approving a record kept it under the "Proposed" chip, with stale
+// counts, until the page was reloaded.
+test("a decided record leaves the active filter and the counts follow, without a reload", async () => {
+  const store = [dr("DR-0001", "closed"), dr("DR-0002", "proposed"), dr("DR-0003", "proposed")];
+  const api = {
+    url: (p) => p,
+    get: async (path) => {
+      if (path.endsWith("/drs")) return structuredClone(store);
+      if (path.endsWith("/history")) return [];
+      if (path.endsWith("/jobs")) return [];
+      const one = store.find((d) => path.endsWith(`/drs/${d.id}`));
+      return { dr: structuredClone(one), impact: null, propagation: null };
+    },
+    post: async (path, body) => {
+      const one = store.find((d) => path.includes(`/drs/${d.id}/`));
+      Object.assign(one, { status: "approved", decision: body.decision, approver: "neo" });
+      return {};
+    },
+  };
+  const { render } = await import("../views/drs.js");
+  const main = document.createElement("main");
+  globalThis.localStorage = { getItem: () => "proposed", setItem: () => {} };
+  try {
+    const stop = await render({ main, api, params: { pid: "PRJ-001", rest: ["DR-0003"] }, me: { role: "approver" }, toast: () => {}, go: () => {} });
+    const listed = () => main.querySelectorAll(".record-list code").map((c) => c.textContent);
+    const count = (key) => main.querySelector(`.filter-chip[data-status="${key}"] .count`).textContent;
+    assert.deepEqual(listed(), ["DR-0003", "DR-0002"]);
+    assert.equal(count("proposed"), "2");
+    assert.equal(main.querySelector(".batch-host").textContent, "");
+
+    main.querySelector("#decision").value = "Go";
+    const approve = main.querySelectorAll(".band-actions button").find((b) => b.textContent === "Approve");
+    approve.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.deepEqual(listed(), ["DR-0002"]);
+    assert.equal(count("proposed"), "1");
+    assert.equal(count("approved"), "1");
+    assert.equal(count("all"), "3");
+    assert.match(main.querySelector(".batch-host").textContent, /\(1\)/);
+    stop();
+  } finally {
+    delete globalThis.localStorage;
+  }
+});
