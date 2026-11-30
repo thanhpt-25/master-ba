@@ -58,6 +58,7 @@ A document without diagrams renders byte-identical to before. A document with di
 ## 4. Degrading
 
 - No browser, `MASTERBA_CHROMIUM=off`, a timeout, a Mermaid syntax error or a drawing larger than 4,000 × 4,000 CSS pixels: that diagram has no picture and stays on 図一覧 only. A log line says why; the render does not fail.
+- The browser runs with its sandbox, except as root or in the container (`MASTERBA_IN_CONTAINER`), where Chromium cannot create one. When a sandboxed run exits with an error (Ubuntu 24.04 refuses the user namespaces the sandbox needs, so Chrome aborts), the same page is run once more without the sandbox: the page is local and loads nothing else.
 - `masterba doctor` prints a non-required check `diagrams`: the browser it found, or how to install one (`apt install chromium fonts-noto-cjk`, Google Chrome on macOS, or `MASTERBA_CHROMIUM=/path/to/chrome`).
 - Docker: the image installs `chromium` and `fonts-noto-cjk` unless built with `--build-arg DIAGRAMS=0` (about 350 MB smaller, no pictures).
 - Tests set `MASTERBA_CHROMIUM=off` by default, so the suite never starts a browser; one test marked `slow` draws a real diagram when a browser is present.
