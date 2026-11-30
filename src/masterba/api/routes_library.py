@@ -17,7 +17,7 @@ from masterba.api.deps import (
 from masterba.api.roles import AdminUser, Me, Signed, Store, ViewerUser
 from masterba.api.schemas import CloneBody, ProjectTemplateBody, TitleBody, VisibilityBody
 from masterba.library.switch import ISSUED
-from masterba.rendering import render_bytes
+from masterba.rendering import render_bytes, render_markdown
 from masterba.rendering.template import DEFAULT_COMPANY
 from masterba.trace_store import ProjectStore, get_config, get_document, latest_documents
 
@@ -38,6 +38,7 @@ def set_json(app: AppState, set_id: str, user: User) -> dict[str, Any]:
             "builtin": True,
             "can_manage": False,
             "types": library.set_types(root, set_id),
+            "markdown": library.markdown_types(root, set_id),
         }
     entry = app.templates.entry(set_id) or {}
     manages = app.templates.manages(set_id, user)
@@ -49,6 +50,7 @@ def set_json(app: AppState, set_id: str, user: User) -> dict[str, Any]:
         "builtin": False,
         "can_manage": manages,
         "types": library.set_types(root, set_id),
+        "markdown": library.markdown_types(root, set_id),
     }
     if manages:
         shown["shared_with"] = list(entry.get("shared_with", []))
@@ -172,6 +174,24 @@ def preview_document(
     name = f"{doc_id}.v{doc.version}.{set}.preview.xlsx"
     return Response(
         data, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{name}"'}
+    )
+
+
+@router.get("/projects/{pid}/template/preview/{doc_id}.md")
+def preview_markdown(
+    request: Request, store: Store, doc_id: str, user: ViewerUser, set: str
+) -> Response:
+    """A project document rendered with a set's Markdown template; writes nothing (spec 32)."""
+    app = state_of(request)
+    visible_set(app, set, user)
+    checked("doc", doc_id)
+    doc, _ = get_document(store, doc_id)
+    text = render_markdown(store, doc_id, templates_root=app.settings.templates, company_id=set)
+    name = f"{doc_id}.v{doc.version}.{set}.preview.md"
+    return Response(
+        text.encode("utf-8"),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
     )
 
 

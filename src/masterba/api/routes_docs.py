@@ -19,6 +19,7 @@ from masterba.models.enums import QuestionOrigin, QuestionStatus
 from masterba.rendering import RenderError, markdown_filename, render_bytes, render_markdown
 from masterba.rendering.history import build_context
 from masterba.rendering.preview import preview_sheets
+from masterba.rendering.project import markdown_path
 from masterba.rendering.registers import Register, register_bytes, register_filename
 from masterba.trace_store import (
     InvalidDocumentError,
@@ -147,13 +148,25 @@ def download_xlsx(
 
 
 @router.get("/documents/{doc_id}/markdown", dependencies=[Viewer])
-def download_markdown(store: Store, doc_id: str, version: int | None = None) -> Response:
-    """The document as Markdown with a Mermaid trace diagram (spec 31); writes nothing."""
+def download_markdown(
+    request: Request, store: Store, doc_id: str, version: int | None = None
+) -> Response:
+    """The document as Markdown through the project's template (spec 31, spec 32); writes nothing.
+
+    An approved or superseded version is the issued file: its committed Markdown is served, so
+    a template switch never changes it (spec 32 section 4).
+    """
     checked("doc", doc_id)
     chosen = _version(store, doc_id, version)
     doc, _ = get_document(store, doc_id, chosen)
+    path = markdown_path(store, doc)
+    if doc.status in ISSUED and path.exists():
+        data = path.read_bytes()
+    else:
+        templates = state_of(request).settings.templates
+        data = render_markdown(store, doc_id, chosen, templates_root=templates).encode("utf-8")
     return Response(
-        render_markdown(store, doc_id, chosen).encode("utf-8"),
+        data,
         media_type="text/markdown; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{markdown_filename(doc)}"'},
     )

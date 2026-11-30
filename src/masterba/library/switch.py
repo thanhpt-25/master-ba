@@ -5,13 +5,9 @@ from pathlib import Path
 from typing import Any
 
 from masterba.library.coverage import Coverage, coverage
-from masterba.models import Document, Payload
 from masterba.models.enums import DocStatus, DocType
-from masterba.rendering.engine import render_document
-from masterba.rendering.history import build_context
-from masterba.rendering.project import xlsx_path
-from masterba.rendering.template import DEFAULT_COMPANY, resolve_template
-from masterba.rendering.xlsxio import workbook_bytes
+from masterba.rendering.project import write_rendered
+from masterba.rendering.template import DEFAULT_COMPANY
 from masterba.trace_store import ProjectStore, get_config, get_document, latest_documents
 from masterba.trace_store.git import commit_paths
 from masterba.trace_store.store import write_config
@@ -67,18 +63,6 @@ def project_coverage(store: ProjectStore, templates_root: Path, set_id: str) -> 
     return coverage(templates_root, set_id, project_types(store))
 
 
-def _write(
-    store: ProjectStore, templates_root: Path, set_id: str, doc: Document, content: Payload
-) -> Path:
-    """Render one version with `set_id` into its committed place (no commit)."""
-    template = resolve_template(templates_root, set_id, doc.type)
-    context = build_context(store, doc, content)
-    path = xlsx_path(store, doc)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(workbook_bytes(render_document(doc, content, template, context)))
-    return path
-
-
 def switch_template(
     store: ProjectStore, templates_root: Path, set_id: str, *, accept_gaps: bool = False
 ) -> SwitchResult:
@@ -94,7 +78,7 @@ def switch_template(
         if doc.status in ISSUED:
             kept.append(f"{doc.id} v{doc.version}")
             continue
-        paths.append(_write(store, templates_root, set_id, doc, content))
+        paths += write_rendered(store, templates_root, set_id, doc, content)
         rendered.append(f"{doc.id} v{doc.version}")
     commit_paths(store.root, paths, f"project({store.project_id}): template {set_id}")
     return SwitchResult(set_id, report, tuple(rendered), tuple(kept))
@@ -106,10 +90,10 @@ def reissue(
     """Render an issued version again with the project's current set and commit it."""
     doc, content = get_document(store, doc_id, version)
     set_id = get_config(store).company_id
-    path = _write(store, templates_root, set_id, doc, content)
+    paths = write_rendered(store, templates_root, set_id, doc, content)
     commit_paths(
         store.root,
-        [path],
+        paths,
         f"render({store.project_id}): reissue {doc.id} v{doc.version} ({set_id})",
     )
-    return path
+    return paths[0]

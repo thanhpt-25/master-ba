@@ -3,6 +3,7 @@ import { t } from "../i18n.js";
 import { setLabel, VISIBILITY } from "./library.js";
 
 const DOC_TYPES = ["BRD", "SRS", "BASIC_DESIGN", "DETAIL_DESIGN", "TEST_IT", "TEST_ST", "TEST_UT"];
+const MARKDOWN_TYPES = [...DOC_TYPES, "TEST_UAT"];
 const STATE_BADGE = { confirmed: "approved", draft: "proposed" };
 
 function mappingTables(data, onSet) {
@@ -87,6 +88,74 @@ function setRegister({ api, toast, me }, onChange) {
           mayClone && !s.builtin ? cloneCell(s) : "",
         ]),
         t("Template sets"),
+        { dense: true, stickyFirst: true },
+      ),
+    );
+  };
+  load();
+  return host;
+}
+
+// Markdown templates of a set (spec 32 section 5): one cell per type, own or standard.
+export function markdownCell(set, type) {
+  return !set.builtin && (set.markdown ?? []).includes(type) ? "own" : "standard";
+}
+
+function saveText(name, text) {
+  const link = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/markdown" })), download: name });
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
+function markdownTemplates({ api, toast }) {
+  const host = h("section", { class: "panel" }, spinner(t("Loading templates…")));
+  let chosen = null;
+
+  const load = async () => {
+    let sets;
+    try {
+      sets = await api.get("/template-sets");
+    } catch (error) {
+      clear(host).append(loadError(error, load));
+      return;
+    }
+    const set = sets.find((s) => s.id === chosen) ?? sets[0];
+    chosen = set.id;
+    const pick = h("select", { "aria-label": t("Template set"), onChange: () => { chosen = pick.value; load(); } },
+      sets.map((s) => h("option", { value: s.id, selected: s.id === chosen }, setLabel(s))));
+    const path = (type) => `/templates/${encodeURIComponent(set.id)}/${type}/markdown`;
+    const act = async (action, done) => {
+      try {
+        await action();
+        toast(done, "info");
+        await load();
+      } catch (error) { toast(error.message, "error"); }
+    };
+    const download = async (type) => {
+      try {
+        const data = await api.get(path(type));
+        saveText(`${set.id}-${type}.md`, data.text);
+      } catch (error) { toast(error.message, "error"); }
+    };
+    const actions = (type) => {
+      const own = markdownCell(set, type) === "own";
+      const file = h("input", { type: "file", accept: ".md", "aria-label": t("Markdown template for {type}", { type }), onChange: () => {
+        if (file.files[0]) act(() => api.upload(path(type), file.files[0], "PUT"), t("Markdown template saved."));
+      } });
+      return h("span", { class: "row" },
+        h("button", { type: "button", class: "link", onClick: () => download(type) }, t("Download")),
+        set.can_manage ? file : null,
+        set.can_manage && own ? h("button", { type: "button", class: "link", onClick: () => act(() => api.del(path(type)), t("The standard Markdown template is used again.")) }, t("Use standard")) : null);
+    };
+    clear(host).append(
+      h("h2", {}, t("Markdown templates")),
+      h("p", { class: "muted" }, t("A Markdown template is checked when it is uploaded and needs no confirmation. Download the standard one to start.")),
+      field(t("Template set"), pick),
+      table(
+        [t("Type"), t("Template"), ""],
+        MARKDOWN_TYPES.map((type) => [type, markdownCell(set, type) === "own" ? h("strong", {}, t("Own")) : t("Standard"), actions(type)]),
+        t("Markdown templates"),
         { dense: true, stickyFirst: true },
       ),
     );
@@ -197,6 +266,7 @@ export async function render({ main, api, toast, me }) {
   append(clear(main), [
     pageHeader(t("Templates"), t("A calibrated template is used for rendering only after its owner confirms it.")),
     setRegister({ api, toast, me }, () => refresh()),
+    markdownTemplates({ api, toast }),
     uploads
       ? h("section", { class: "panel" }, h("h2", {}, t("Calibrate from a sample")), field(t("Company"), company), field(t("Document type"), docType), field(t("Sample workbook (.xlsx, up to 5 MB)"), sample), h("button", { class: "primary", onClick: upload }, t("Calibrate from sample")))
       : null,

@@ -1,4 +1,4 @@
-"""What a template set prints compared with the built-in set (spec 29 section 2). No LLM."""
+"""What a template set prints compared with the built-in set (spec 29 section 2, spec 32)."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -6,6 +6,7 @@ from typing import Any
 
 from masterba.models.enums import DocType
 from masterba.rendering.bindings import Bindings
+from masterba.rendering.md_template import MarkdownTemplate, resolve_markdown_template
 from masterba.rendering.template import DEFAULT_COMPANY, resolve_template
 
 
@@ -21,7 +22,7 @@ class CoverageRow:
 @dataclass(frozen=True)
 class TypeCoverage:
     doc_type: DocType
-    state: str  # "calibrated" or "fallback" (the built-in template is used)
+    state: str  # "calibrated" / "custom" (Markdown) or "fallback" (the built-in one is used)
     rows: tuple[CoverageRow, ...]
 
     @property
@@ -41,16 +42,18 @@ class TypeCoverage:
 class Coverage:
     set_id: str
     types: tuple[TypeCoverage, ...]
+    markdown: tuple[TypeCoverage, ...] = ()  # the Markdown templates (spec 32 section 4)
 
     @property
     def gaps(self) -> int:
-        return sum(len(t.dropped) for t in self.types)
+        return sum(len(t.dropped) for t in (*self.types, *self.markdown))
 
     def to_json(self) -> dict[str, Any]:
         return {
             "set": self.set_id,
             "gaps": self.gaps,
             "types": [t.to_json() for t in self.types],
+            "markdown": [t.to_json() for t in self.markdown],
         }
 
 
@@ -79,5 +82,29 @@ def type_coverage(templates_root: Path, set_id: str, doc_type: DocType) -> TypeC
     return TypeCoverage(doc_type, "calibrated", rows)
 
 
+def markdown_kinds(template: MarkdownTemplate) -> list[str]:
+    return list(dict.fromkeys(_same(k) for k in template.data_kinds()))
+
+
+def _same(kind: str) -> str:
+    head, _, source = kind.partition(":")
+    return f"header:{SAME_VALUE.get(source, source)}" if head == "header" else kind
+
+
+def markdown_coverage(templates_root: Path, set_id: str, doc_type: DocType) -> TypeCoverage:
+    """The set's Markdown template against the built-in one (spec 32 section 4)."""
+    builtin = resolve_markdown_template(templates_root, DEFAULT_COMPANY, doc_type)
+    used = resolve_markdown_template(templates_root, set_id, doc_type)
+    expected = markdown_kinds(builtin)
+    if used.path == builtin.path:
+        return TypeCoverage(doc_type, "fallback", tuple(CoverageRow(k, True) for k in expected))
+    printed = set(markdown_kinds(used))
+    return TypeCoverage(doc_type, "custom", tuple(CoverageRow(k, k in printed) for k in expected))
+
+
 def coverage(templates_root: Path, set_id: str, doc_types: list[DocType]) -> Coverage:
-    return Coverage(set_id, tuple(type_coverage(templates_root, set_id, t) for t in doc_types))
+    return Coverage(
+        set_id,
+        tuple(type_coverage(templates_root, set_id, t) for t in doc_types),
+        tuple(markdown_coverage(templates_root, set_id, t) for t in doc_types),
+    )
