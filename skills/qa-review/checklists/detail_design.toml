@@ -3,7 +3,7 @@ stage = "DETAIL_DESIGN"
 [[checks]]
 id = "DD-01"
 severity = "blocking"
-text = "Every Basic Design item is refined by at least one detail item and every detail item names the Basic Design items it refines; nothing is designed that no Basic Design item calls for."
+text = "Every Basic Design item is refined by at least one detail item and every detail item names the Basic Design items it refines; nothing is designed that neither a Basic Design item nor a confirmed fact (the `<confirmed>` block) calls for."
 
 [[checks]]
 id = "DD-02"
@@ -13,7 +13,7 @@ text = "Each item satisfies the content rule of its kind: a module states respon
 [[checks]]
 id = "DD-03"
 severity = "blocking"
-text = "A limit or format that the Basic Design does not give is marked open, not invented."
+text = "A limit or format that neither the Basic Design nor a confirmed fact (the `<confirmed>` block) gives is marked open, not invented. A detail that a confirmed fact gives is properly based even when the item does not name the DR id or the Basic Design does not state it; do not raise it, and do not ask for the DR id to be added."
 
 [[checks]]
 id = "DD-04"
