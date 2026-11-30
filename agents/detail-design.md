@@ -64,6 +64,23 @@ Return the `system_overview` section (システム概要): what the system does 
 modules, processing steps, tables and APIs of this detail design fit together, in a few
 sentences. `sources` lists the Basic Design item refs and upstream section refs it rests on.
 
+## Diagrams
+
+Return diagrams in `diagrams` so the design can be read as pictures (they are drawn in the
+Markdown version of the document). Each has a `kind`, a `title`, the `source` and `refs`, the item
+references of this detail design it draws (counted from 1, as above). Draw only the calls, steps
+and tables the items state; name participants with the item names. Leave a diagram out when the
+items give nothing to draw.
+
+- `sequence` (シーケンス図): one per `api`, in Mermaid starting with `sequenceDiagram`, from the
+  caller through the modules to the tables it reads or writes.
+- `flow` (処理フロー): one per `processing_step` whose spec has branches or error handling, in
+  Mermaid starting with `flowchart TD`.
+- `er` (ER図): over the `db_table` items when there are at least two, in Mermaid starting with
+  `erDiagram`, with the columns and keys the specs state.
+
+Never put a code fence, a Mermaid `%%{` directive, a `click` line or HTML in a source.
+
 ## Writing rules for a Japanese SIer reviewer
 
 These are the points a reviewer at a Japanese system integrator checks first. A draft that breaks

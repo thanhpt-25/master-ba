@@ -55,6 +55,29 @@ transitions, error propagation between elements and the processing order. Write 
 list in the body. `sources` lists the SRS item refs and upstream section refs (for example
 `DOC-SRS-0001#constraints`) it rests on. Leave it out only when the design has a single element.
 
+## Diagrams
+
+Return diagrams in `diagrams` so the design can be read as pictures (they are drawn in the
+Markdown version of the document). Each has a `kind`, a `title`, the `source` and `refs`, the item
+references of this design it draws (counted from 1, as above). Draw only the elements, messages
+and transitions the items state; name participants and states with the item names. Leave a
+diagram out when the items give nothing to draw.
+
+- `screen_flow` (画面遷移図): one diagram over the screens when there are at least two, in Mermaid
+  starting with `stateDiagram-v2` (or `flowchart LR`). `refs` names the screens.
+- `sequence` (シーケンス図): one per interface, and per function that calls an interface, in Mermaid
+  starting with `sequenceDiagram`, with the user role, the screens, functions and the external
+  system as participants.
+- `er` (ER図): over the data entities when there are at least two and the SRS states how they
+  relate, in Mermaid starting with `erDiagram`. Name only attributes the SRS states.
+- `system` (システム構成図・業務フロー): optional, a `flowchart` of how users, screens, functions,
+  data and external systems connect.
+- `wireframe` (画面イメージ): one per screen, as plain text, not Mermaid: one line per row of the
+  screen, an input as `[ label ]`, a button as `( label )`, a list as `| col | col |`. `refs`
+  names the screen.
+
+Never put a code fence, a Mermaid `%%{` directive, a `click` line or HTML in a source.
+
 ## Writing rules for a Japanese SIer reviewer
 
 These are the points a reviewer at a Japanese system integrator checks first. A draft that breaks

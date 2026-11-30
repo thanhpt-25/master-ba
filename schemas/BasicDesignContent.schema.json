@@ -59,6 +59,55 @@
       "title": "BasicDesignKind",
       "type": "string"
     },
+    "DiagramKind": {
+      "description": "A diagram a design agent draws (spec 31 section 6).",
+      "enum": [
+        "sequence",
+        "screen_flow",
+        "er",
+        "system",
+        "flow",
+        "wireframe"
+      ],
+      "title": "DiagramKind",
+      "type": "string"
+    },
+    "DocumentDiagram": {
+      "additionalProperties": false,
+      "description": "A diagram of a design document (spec 31 section 6): Mermaid source, or a text wireframe.\n\nLike a section it is not an item: no id, no trace link. `refs` name the items it draws.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/DiagramKind"
+        },
+        "refs": {
+          "items": {
+            "pattern": "^DOC-(?:BRD|SRS|BASIC_DESIGN|DETAIL_DESIGN|TEST_IT|TEST_ST|TEST_UT|TEST_UAT)-\\d{4}#item\\.\\d+$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Refs",
+          "type": "array"
+        },
+        "source": {
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "source",
+        "refs"
+      ],
+      "title": "DocumentDiagram",
+      "type": "object"
+    },
     "DocumentSection": {
       "additionalProperties": false,
       "description": "Document-level prose (背景・目的, 制約事項, ...) with the sources it rests on.\n\nSources are intake citations (`intake/<file>#L<a>-L<b>`) in a BRD and upstream REQ ids or\nitem refs in later documents. Sections are not items: they carry no id and no trace link.",
@@ -137,6 +186,13 @@
   },
   "additionalProperties": false,
   "properties": {
+    "diagrams": {
+      "items": {
+        "$ref": "#/$defs/DocumentDiagram"
+      },
+      "title": "Diagrams",
+      "type": "array"
+    },
     "items": {
       "items": {
         "$ref": "#/$defs/BasicDesignItem"

@@ -320,6 +320,14 @@ flowchart LR
   default layout whatever the project's template, is rendered on request and never committed:
   `masterba export document --project P --doc ID [--version N] [--format md|xlsx]`,
   `GET .../documents/{id}/markdown`, and the Markdown button next to Excel in Documents.
+- **Agent-drawn diagrams (spec 31 part B).** Basic and Detail Design content carries
+  `diagrams` (`DocumentDiagram`: kind, title, Mermaid source or a text wireframe, refs to the
+  document's items), written by the designers and gated by `agents/diagrams.py`
+  `validate_diagrams` (allowed kinds, Mermaid header, refs, no `%%{`, `click` or code fence).
+  The Markdown prints each under the sheet of its kind (画面遷移図, 画面一覧, システム構成図・業務
+  フロー, 処理一覧, テーブル定義), the preview JSON carries them as `sheets[].diagrams` (shown as
+  source), and a workbook with diagrams ends with a 図一覧 sheet holding the sources. Propagation
+  keeps diagrams unchanged.
 - **Bindings are parsed into typed models when a template is loaded,** so a malformed template fails
   at load, not halfway through a render. Templates also carry a `max_cell_length` validation rule at
   Excel's cell limit.

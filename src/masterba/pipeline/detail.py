@@ -12,6 +12,7 @@ from masterba.agents.detail_writer import (
     validate_detail_draft,
     write_detail,
 )
+from masterba.agents.diagrams import item_kinds, to_diagrams, validate_diagrams
 from masterba.agents.sections import (
     section_ref,
     to_content,
@@ -136,7 +137,11 @@ def assign_detail_ids(
     documents: tuple[tuple[Document, DetailDesignContent | TestSpecContent], ...] = (
         (
             make_document(DETAIL_DOC_ID, DocType.DETAIL_DESIGN, project_id),
-            DetailDesignContent(items=items, sections=to_content(detail.sections)),
+            DetailDesignContent(
+                items=items,
+                sections=to_content(detail.sections),
+                diagrams=to_diagrams(detail.diagrams),
+            ),
         ),
         (
             make_document(UT_DOC_ID, DocType.TEST_UT, project_id),
@@ -210,6 +215,13 @@ def run_detail_design(
             *validate_detail_draft(d, basic_items, DETAIL_DOC_ID, language),
             *validate_sections(
                 d.sections, DocType.DETAIL_DESIGN, language=language, known_sources=section_sources
+            ),
+            *validate_diagrams(
+                d.diagrams,
+                DocType.DETAIL_DESIGN,
+                item_kinds(d, DETAIL_DOC_ID),
+                language=language,
+                screen_kind=None,
             ),
             *kb_gate(session, "designer", kb_citations(DETAIL_DOC_ID, d.items)),
         ],

@@ -6,7 +6,7 @@ Pure values only; `rendering/history.py` derives them from the store.
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 
-from masterba.models.enums import DocType
+from masterba.models.enums import DiagramKind, DocType
 
 DOC_TITLES: dict[DocType, str] = {
     DocType.BRD: "業務要件定義書",
@@ -17,6 +17,15 @@ DOC_TITLES: dict[DocType, str] = {
     DocType.TEST_ST: "総合テスト仕様書",
     DocType.TEST_UT: "単体テスト仕様書",
     DocType.TEST_UAT: "受入テスト仕様書",
+}
+
+DIAGRAM_TITLES: dict[DiagramKind, str] = {
+    DiagramKind.SEQUENCE: "シーケンス図",
+    DiagramKind.SCREEN_FLOW: "画面遷移図",
+    DiagramKind.ER: "ER図",
+    DiagramKind.SYSTEM: "システム構成図・業務フロー",
+    DiagramKind.FLOW: "処理フロー",
+    DiagramKind.WIREFRAME: "画面イメージ",
 }
 
 AUTHOR = "MasterBA"

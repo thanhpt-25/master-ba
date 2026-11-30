@@ -1,9 +1,10 @@
-"""A stored document as Markdown with a Mermaid trace diagram (spec 31 part A). No LLM.
+"""A stored document as Markdown with a Mermaid trace diagram (spec 31). No LLM.
 
 Built from `preview_sheets`, so the Markdown, the dashboard preview and the default workbook
 show the same sheets, columns and text.
 """
 
+import re
 from collections.abc import Iterable, Sequence
 from typing import Any
 
@@ -15,6 +16,7 @@ from masterba.trace_store import ProjectStore, get_document
 
 NO_ROWS = "（該当する項目はありません。）"
 SOURCES_LABEL = "出典"
+REFS_LABEL = "対象"
 COVER_HEADERS = ("項目", "内容")
 TRACE_KEY = "trace"
 DIAGRAM_TITLE = "トレース関連図"
@@ -140,14 +142,40 @@ def _sheet(sheet: dict[str, Any], title: str, context: RenderContext) -> list[st
             lines += ["", f"**{SOURCES_LABEL}**", ""]
             lines += [f"- {_cell(source)}" for source in sheet["sources"]]
     elif kind == "note":
-        lines += _quote(sheet["note"] or "")
+        if not sheet.get("diagrams"):
+            lines += _quote(sheet["note"] or "")
     else:
         if sheet.get("note"):
             lines += [*_quote(sheet["note"]), ""]
         lines += _table(sheet["columns"], sheet["rows"])
         if sheet["key"] == TRACE_KEY:
             lines += ["", f"### {DIAGRAM_TITLE}", "", *trace_diagram(title, context.trace, context)]
+    for index, diagram in enumerate(sheet.get("diagrams", [])):
+        if index or kind != "note":
+            lines.append("")
+        lines += diagram_block(diagram)
     return lines
+
+
+def _fence(source: str) -> str:
+    """A backtick fence longer than any backtick run in `source`, at least three."""
+    longest = max((len(run) for run in re.findall(r"`+", source)), default=0)
+    return "`" * max(3, longest + 1)
+
+
+def diagram_block(diagram: dict[str, Any]) -> list[str]:
+    """One agent-drawn diagram (spec 31 section 6.4): heading, 対象 line, fenced source."""
+    fence = _fence(diagram["source"])
+    refs = ", ".join(diagram["refs"])
+    return [
+        f"### {_html_safe(diagram['kind_label'])}: {_html_safe(diagram['title'])}",
+        "",
+        f"{REFS_LABEL}: {_html_safe(refs)}",
+        "",
+        f"{fence}{diagram['language']}",
+        *diagram["source"].replace("\r\n", "\n").rstrip("\n").split("\n"),
+        fence,
+    ]
 
 
 def markdown_document(doc: Document, content: Payload, context: RenderContext) -> str:

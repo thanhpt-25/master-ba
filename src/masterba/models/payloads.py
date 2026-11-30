@@ -8,6 +8,7 @@ from masterba.models.base import FrozenModel
 from masterba.models.enums import (
     BasicDesignKind,
     DetailDesignKind,
+    DiagramKind,
     DocType,
     ItemStatus,
     Level,
@@ -88,6 +89,18 @@ class DocumentSection(FrozenModel):
     sources: list[str] = Field(min_length=1)
 
 
+class DocumentDiagram(FrozenModel):
+    """A diagram of a design document (spec 31 section 6): Mermaid source, or a text wireframe.
+
+    Like a section it is not an item: no id, no trace link. `refs` name the items it draws.
+    """
+
+    kind: DiagramKind
+    title: str = Field(min_length=1)
+    source: str = Field(min_length=1)
+    refs: list[ItemRef] = Field(min_length=1)
+
+
 class BrdContent(FrozenModel):
     items: list[BrdItem]
     sections: list[DocumentSection] = Field(default_factory=list)
@@ -101,11 +114,13 @@ class SrsContent(FrozenModel):
 class BasicDesignContent(FrozenModel):
     items: list[BasicDesignItem]
     sections: list[DocumentSection] = Field(default_factory=list)
+    diagrams: list[DocumentDiagram] = Field(default_factory=list)
 
 
 class DetailDesignContent(FrozenModel):
     items: list[DetailDesignItem]
     sections: list[DocumentSection] = Field(default_factory=list)
+    diagrams: list[DocumentDiagram] = Field(default_factory=list)
 
 
 class TestSpecContent(FrozenModel):
@@ -144,9 +159,25 @@ SECTIONS_BY_TYPE: dict[DocType, tuple[SectionKey, ...]] = {
 }
 
 
+DIAGRAMS_BY_TYPE: dict[DocType, tuple[DiagramKind, ...]] = {
+    DocType.BASIC_DESIGN: (
+        DiagramKind.SCREEN_FLOW,
+        DiagramKind.SEQUENCE,
+        DiagramKind.ER,
+        DiagramKind.SYSTEM,
+        DiagramKind.WIREFRAME,
+    ),
+    DocType.DETAIL_DESIGN: (DiagramKind.SEQUENCE, DiagramKind.FLOW, DiagramKind.ER),
+}
+
+
 def payload_items(payload: Payload) -> Sequence[PayloadItem]:
     return payload.items
 
 
 def payload_sections(payload: Payload) -> Sequence[DocumentSection]:
     return getattr(payload, "sections", ())
+
+
+def payload_diagrams(payload: Payload) -> Sequence[DocumentDiagram]:
+    return getattr(payload, "diagrams", ())

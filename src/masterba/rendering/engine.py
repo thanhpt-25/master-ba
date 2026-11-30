@@ -7,7 +7,7 @@ from typing import Any
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import Cell
-from openpyxl.styles import Alignment, Border, Side
+from openpyxl.styles import Alignment, Border, Font, Side
 from openpyxl.utils.exceptions import IllegalCharacterError
 from openpyxl.worksheet.worksheet import Worksheet
 
@@ -17,6 +17,7 @@ from masterba.models import (
     Payload,
     PayloadItem,
     TestSpecContent,
+    payload_diagrams,
     payload_items,
     payload_sections,
 )
@@ -30,7 +31,7 @@ from masterba.rendering.bindings import (
     TableBinding,
 )
 from masterba.rendering.codes import display_code
-from masterba.rendering.context import EMPTY_CONTEXT, RenderContext
+from masterba.rendering.context import DIAGRAM_TITLES, EMPTY_CONTEXT, RenderContext
 from masterba.rendering.errors import InvalidTemplateError, RenderValidationError
 from masterba.rendering.finish import release_workbook
 from masterba.rendering.formatting import CellValue, format_value
@@ -198,6 +199,48 @@ def _fit_merged(ws: Worksheet, ref: str, text: str | None) -> None:
         ws.row_dimensions[ws[ref].row].height = height
 
 
+DIAGRAM_SHEET = "図一覧"
+DIAGRAM_SHEET_NOTE = (
+    "図は Markdown 版で描画されます（Mermaid 記法）。画面イメージはテキストで記載しています。"
+)
+DIAGRAM_COLUMNS = (("No.", 6), ("種類", 16), ("図名", 28), ("対象", 22), ("記述", 90))
+DIAGRAM_HEADER_ROW = 4
+
+
+def _diagram_sheet(wb: Workbook, content: Payload, context: RenderContext) -> None:
+    """図一覧: the agent-drawn diagrams as source text (spec 31 section 6.4); none, no sheet."""
+    diagrams = payload_diagrams(content)
+    if not diagrams:
+        return
+    ws = wb.create_sheet(DIAGRAM_SHEET)
+    _put(ws, "A1", DIAGRAM_SHEET)
+    ws["A1"].font = Font(bold=True, size=14)
+    _put(ws, "A2", DIAGRAM_SHEET_NOTE)
+    for col, (header, width) in enumerate(DIAGRAM_COLUMNS, start=1):
+        cell: Any = ws.cell(row=DIAGRAM_HEADER_ROW, column=col)
+        _put(ws, cell.coordinate, header)
+        cell.font = Font(bold=True)
+        cell.border = GRID
+        ws.column_dimensions[cell.column_letter].width = width
+    for number, diagram in enumerate(diagrams, start=1):
+        row = DIAGRAM_HEADER_ROW + number
+        refs = "\n".join(context.codes.get(ref, ref) for ref in diagram.refs)
+        values: tuple[CellValue, ...] = (
+            number,
+            DIAGRAM_TITLES[diagram.kind],
+            diagram.title,
+            refs,
+            diagram.source,
+        )
+        for col, value in enumerate(values, start=1):
+            cell = ws.cell(row=row, column=col)
+            _put(ws, cell.coordinate, value)
+            cell.border = GRID
+            cell.alignment = _WRAP_TOP
+        lines = diagram.source.count("\n") + 1
+        ws.row_dimensions[row].height = float(min(MAX_ROW_HEIGHT, lines * LINE_HEIGHT + 6))
+
+
 def render_document(
     doc: Document,
     content: Payload,
@@ -253,6 +296,7 @@ def render_document(
             rows = _list_rows(listed.source, content, ctx)
             _, width = _render_table(wb[names[listed.sheet]], listed, rows, value_maps, ctx)
             longest = max(longest, width)
+        _diagram_sheet(wb, content, ctx)
     except IllegalCharacterError as exc:
         raise RenderValidationError(f"content has a character Excel cannot store: {exc}") from exc
     for rule in template.rules:

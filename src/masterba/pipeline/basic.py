@@ -12,6 +12,7 @@ from masterba.agents.design_writer import (
     validate_design_draft,
     write_design,
 )
+from masterba.agents.diagrams import item_kinds, to_diagrams, validate_diagrams
 from masterba.agents.sections import (
     section_ref,
     to_content,
@@ -149,7 +150,11 @@ def assign_basic_ids(
     documents: tuple[tuple[Document, BasicDesignContent | TestSpecContent], ...] = (
         (
             make_document(DESIGN_DOC_ID, DocType.BASIC_DESIGN, project_id),
-            BasicDesignContent(items=design_items, sections=to_content(design.sections)),
+            BasicDesignContent(
+                items=design_items,
+                sections=to_content(design.sections),
+                diagrams=to_diagrams(design.diagrams),
+            ),
         ),
         (make_document(IT_DOC_ID, DocType.TEST_IT, project_id), contents[Level.IT]),
         (make_document(ST_DOC_ID, DocType.TEST_ST, project_id), contents[Level.ST]),
@@ -222,6 +227,13 @@ def run_basic_design(
             *validate_design_draft(d, srs_items, DESIGN_DOC_ID, language),
             *validate_sections(
                 d.sections, DocType.BASIC_DESIGN, language=language, known_sources=section_sources
+            ),
+            *validate_diagrams(
+                d.diagrams,
+                DocType.BASIC_DESIGN,
+                item_kinds(d, DESIGN_DOC_ID),
+                language=language,
+                screen_kind="screen",
             ),
             *kb_gate(session, "designer", kb_citations(DESIGN_DOC_ID, d.items)),
         ],

@@ -871,6 +871,7 @@ export const JA = {
   "Reject with comments…": "コメントを付けて差し戻す…",
   "Excel": "Excel",
   "Markdown": "Markdown",
+  "Draws": "対象",
   "Markdown with a Mermaid trace diagram": "Markdown（Mermaid のトレース関連図付き）",
   "Compare": "差分",
   "Latest": "最新",

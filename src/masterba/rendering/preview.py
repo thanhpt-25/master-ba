@@ -7,7 +7,15 @@ are hand-entry columns and are left out.
 
 from typing import Any
 
-from masterba.models import Document, Payload, payload_items, payload_sections
+from masterba.models import (
+    Document,
+    DocumentDiagram,
+    Payload,
+    payload_diagrams,
+    payload_items,
+    payload_sections,
+)
+from masterba.models.enums import DiagramKind, DocType
 from masterba.rendering.bindings import HEADER_SOURCES
 from masterba.rendering.catalog import (
     COVER_ROWS,
@@ -20,9 +28,49 @@ from masterba.rendering.catalog import (
     SheetSpec,
     doc_spec,
 )
-from masterba.rendering.context import DOC_TITLES, RenderContext
+from masterba.rendering.context import DIAGRAM_TITLES, DOC_TITLES, RenderContext
 from masterba.rendering.engine import _list_rows, _matches, field_value
 from masterba.rendering.formatting import format_value
+
+# The sheet a diagram is printed under (spec 31 section 6.4).
+DIAGRAM_SHEETS: dict[DocType, dict[DiagramKind, str]] = {
+    DocType.BASIC_DESIGN: {
+        DiagramKind.SCREEN_FLOW: "screen_flow",
+        DiagramKind.WIREFRAME: "screens",
+        DiagramKind.SEQUENCE: "diagrams",
+        DiagramKind.ER: "diagrams",
+        DiagramKind.SYSTEM: "diagrams",
+    },
+    DocType.DETAIL_DESIGN: {
+        DiagramKind.SEQUENCE: "steps",
+        DiagramKind.FLOW: "steps",
+        DiagramKind.ER: "db",
+    },
+}
+
+
+def diagram_view(diagram: DocumentDiagram, context: RenderContext) -> dict[str, Any]:
+    return {
+        "kind": diagram.kind.value,
+        "kind_label": DIAGRAM_TITLES[diagram.kind],
+        "title": diagram.title,
+        "refs": [context.codes.get(ref, ref) for ref in diagram.refs],
+        "language": "text" if diagram.kind is DiagramKind.WIREFRAME else "mermaid",
+        "source": diagram.source,
+    }
+
+
+def sheet_diagrams(
+    doc: Document, content: Payload, context: RenderContext
+) -> dict[str, list[dict[str, Any]]]:
+    """Diagrams of the content by sheet key; a kind without a sheet goes to the last sheet."""
+    placed = DIAGRAM_SHEETS.get(doc.type, {})
+    fallback = doc_spec(doc.type).sheets[-1].key
+    out: dict[str, list[dict[str, Any]]] = {}
+    for diagram in payload_diagrams(content):
+        key = placed.get(diagram.kind, fallback)
+        out.setdefault(key, []).append(diagram_view(diagram, context))
+    return out
 
 
 def _text(field: str, value: object, value_map: str | None) -> str:
@@ -119,4 +167,8 @@ def preview_sheets(doc: Document, content: Payload, context: RenderContext) -> l
         else:
             where = dict(sheet.where)
             sheets.append(_table(sheet, [i for i in items if _matches(i, where)], context))
+    diagrams = sheet_diagrams(doc, content, context)
+    for view in sheets:
+        if view["key"] in diagrams:
+            view["diagrams"] = diagrams[view["key"]]
     return sheets

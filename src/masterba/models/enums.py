@@ -112,6 +112,17 @@ class SectionKey(StrEnum):
     IT_VIEWPOINTS = "it_viewpoints"  # 結合テスト観点
 
 
+class DiagramKind(StrEnum):
+    """A diagram a design agent draws (spec 31 section 6)."""
+
+    SEQUENCE = "sequence"  # シーケンス図
+    SCREEN_FLOW = "screen_flow"  # 画面遷移図
+    ER = "er"  # ER図
+    SYSTEM = "system"  # システム構成図・業務フロー
+    FLOW = "flow"  # 処理フロー
+    WIREFRAME = "wireframe"  # 画面イメージ (plain text, not Mermaid)
+
+
 class DetailDesignKind(StrEnum):
     MODULE = "module"
     PROCESSING_STEP = "processing_step"
