@@ -23,10 +23,7 @@ Mermaid is a JavaScript library, so drawing needs a browser engine. Three ways w
 | Python `playwright` + browser | about 40 MB package plus a browser | a new Python dependency for one feature |
 | **headless Chromium CLI + one `mermaid.min.js`** | 1.6 MB (gzip) in the repo plus a browser | no Node, no new Python package; chosen |
 
-The chosen way runs the browser binary twice per diagram on a local HTML page that loads the vendored `mermaid.min.js` (Mermaid 12.4.0, MIT, `rendering/vendor/mermaid.min.js.gz` with its licence):
-
-1. `--dump-dom --virtual-time-budget=10000`: Mermaid renders the source to SVG and the page records the size of the drawing, or the error Mermaid raised.
-2. `--screenshot --window-size=W,H --force-device-scale-factor=2`: a PNG of exactly the drawing at twice its size, so it prints sharp.
+The chosen way runs the browser binary once per diagram (`--dump-dom --virtual-time-budget=10000`) on a local HTML page that loads the vendored `mermaid.min.js` (Mermaid 12.4.0, MIT, `rendering/vendor/mermaid.min.js.gz` with its licence). The page renders the source to SVG at its own size (Mermaid otherwise scales it to the window) with a 16-pixel white margin, paints it on a canvas at twice that size, so it prints sharp, and writes the PNG as base64 on `<body>`, or the error Mermaid raised. A first try with `--screenshot` and a window of the drawing's size lost the lower part of wide, flat drawings, so the canvas way replaced it.
 
 Mermaid runs with `securityLevel: "strict"`, `deterministicIds: true`, the `neutral` theme (prints well in black and white) and a Japanese font list. The source is put in the page as JSON (`<` escaped), never as script text. Each run has a 30-second timeout and a fresh temporary profile; the page loads nothing from the network (`--disable-background-networking`, and the page has no remote URL).
 
@@ -50,7 +47,8 @@ A rendered workbook must stay byte-identical when nothing changed (spec 02, spec
 
 - **Sheet.** The sheet of its kind as in spec 31 section 6.4 (`preview.DIAGRAM_SHEETS`), found through the template's sheet map. A template without that sheet (a company template) gets the picture on 図一覧 instead, below the source table.
 - **Block.** Two rows below the last used row: a bold caption `図<n>　<kind label>：<title>` and a `対象：` line with the display codes of the refs, then the picture anchored at column A of the next row. Rows under the picture are left empty: the next block starts below the rows the picture covers (20 pixels a row).
-- **Size.** Displayed at half the PNG size (its CSS size), scaled down to fit 960 × 600 pixels, which fits one A4 landscape page at the one-page-wide setup of spec 28; the PNG keeps its full resolution.
+- **Size.** Displayed at half the PNG size (its CSS size), scaled down to at most the sheet's printed width (or 960 pixels when the sheet is narrower), and further down when it would not fit one A4 landscape page printed one page wide (spec 28): the page height is taken as 0.6 of its width, less the rows above the picture on that page (repeated title rows included). The PNG keeps its full resolution.
+- **Row heights.** Before the first picture on a sheet, every row with wrapped text and no height gets an explicit height from its text (lines by column width, as section cells do). LibreOffice places a picture from the saved row heights before rows grow to fit their text, so without this a picture below a table covers its caption.
 - **Page breaks.** Each block starts a new printed page, except the first block on a sheet whose only content is the header band and the note (画面遷移図, システム構成図・業務フロー), so a picture never splits across pages.
 - **Note.** On a sheet that gets a picture, a cell holding the shell note `（図は別途添付）` or `（画面遷移図は別途添付）` becomes `（下図参照）`.
 - **図一覧.** The sheet stays, with the source as fallback and for review. Its note says the pictures are on each sheet when at least one was drawn, and keeps the Markdown note otherwise. A diagram without a picture is listed only there.
