@@ -3,7 +3,7 @@ stage = "UNIT_TESTS"
 [[checks]]
 id = "UT-01"
 severity = "blocking"
-text = "Each case has a concrete precondition, input and steps (one operation per step) and an observable expected result a tester can judge OK or NG."
+text = "Each case has a concrete precondition, input and steps a tester can follow, and an observable expected result a tester can judge OK or NG. Several related operations in one case or one step are acceptable when each expected result can still be judged; do not ask to split cases or steps only to make them finer."
 
 [[checks]]
 id = "UT-02"
