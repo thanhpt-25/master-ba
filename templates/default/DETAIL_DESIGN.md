@@ -43,7 +43,8 @@ title: {{$document.title}}
 | 6 | 処理一覧 | 処理と処理フロー |
 | 7 | テーブル定義 | テーブルの定義 |
 | 8 | API定義 | API・インタフェースの定義 |
-| 9 | トレーサビリティ | 各項目の上流・下流のトレースリンク |
+| 9 | 項目定義 | 各項目の型・桁数・必須・仕様 |
+| 10 | トレーサビリティ | 各項目の上流・下流のトレースリンク |
 
 ## 概要
 
@@ -54,17 +55,17 @@ title: {{$document.title}}
 ## モジュール一覧
 
 <!-- rows items where="status=active,kind=module" empty="（該当する項目はありません。）" -->
-| モジュールID | 名称 | 仕様 | 詳細化元 | 管理ID |
-| --- | --- | --- | --- | --- |
-| {{$code}} | {{name}} | {{spec}} | {{refines}} | {{item_id}} |
+| モジュールID | 名称 | 仕様 | 詳細仕様 | 詳細化元 | 管理ID |
+| --- | --- | --- | --- | --- | --- |
+| {{$code}} | {{name}} | {{spec}} | {{$details}} | {{refines}} | {{item_id}} |
 <!-- /rows -->
 
 ## 処理一覧
 
 <!-- rows items where="status=active,kind=processing_step" empty="（該当する項目はありません。）" -->
-| 処理ID | 名称 | 仕様 | 詳細化元 | 管理ID |
-| --- | --- | --- | --- | --- |
-| {{$code}} | {{name}} | {{spec}} | {{refines}} | {{item_id}} |
+| 処理ID | 名称 | 仕様 | 詳細仕様 | 詳細化元 | 管理ID |
+| --- | --- | --- | --- | --- | --- |
+| {{$code}} | {{name}} | {{spec}} | {{$details}} | {{refines}} | {{item_id}} |
 <!-- /rows -->
 
 {{diagrams sequence,flow}}
@@ -72,9 +73,9 @@ title: {{$document.title}}
 ## テーブル定義
 
 <!-- rows items where="status=active,kind=db_table" empty="（該当する項目はありません。）" -->
-| テーブルID | 名称 | 仕様 | 詳細化元 | 管理ID |
-| --- | --- | --- | --- | --- |
-| {{$code}} | {{name}} | {{spec}} | {{refines}} | {{item_id}} |
+| テーブルID | 名称 | 仕様 | 詳細仕様 | 詳細化元 | 管理ID |
+| --- | --- | --- | --- | --- | --- |
+| {{$code}} | {{name}} | {{spec}} | {{$details}} | {{refines}} | {{item_id}} |
 <!-- /rows -->
 
 {{diagrams er}}
@@ -82,9 +83,19 @@ title: {{$document.title}}
 ## API定義
 
 <!-- rows items where="status=active,kind=api" empty="（該当する項目はありません。）" -->
-| API ID | 名称 | 仕様 | 詳細化元 | 管理ID |
-| --- | --- | --- | --- | --- |
-| {{$code}} | {{name}} | {{spec}} | {{refines}} | {{item_id}} |
+| API ID | 名称 | 仕様 | 詳細仕様 | 詳細化元 | 管理ID |
+| --- | --- | --- | --- | --- | --- |
+| {{$code}} | {{name}} | {{spec}} | {{$details}} | {{refines}} | {{item_id}} |
+<!-- /rows -->
+
+## 項目定義
+
+> テーブル列・API項目の定義です。
+
+<!-- rows $fields empty="（該当する項目はありません。）" -->
+| 項目ID | 名称 | No. | 項目名 | 区分 | 型 | 桁数 | 必須 | 仕様・備考 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| {{code}} | {{item_name}} | {{no}} | {{name}} | {{role}} | {{data_type}} | {{length}} | {{required}} | {{rule}} |
 <!-- /rows -->
 
 ## トレーサビリティ

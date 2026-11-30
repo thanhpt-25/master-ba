@@ -136,8 +136,8 @@ def test_srs_functional_and_non_functional_sheets() -> None:
 def test_basic_design_prints_display_codes_and_empty_sheets() -> None:
     wb = render(DocType.BASIC_DESIGN, make_basic(make_basic_item(BASIC, 12)))
     description = "Email and password form with a submit button."
-    assert table_rows(wb["画面一覧"], 7) == [
-        (1, "SCR-0012", "Login screen", description, None, f"{BASIC}#item.12", None)
+    assert table_rows(wb["画面一覧"], 8) == [
+        (1, "SCR-0012", "Login screen", description, None, None, f"{BASIC}#item.12", None)
     ]
     assert table_rows(wb["機能一覧"], 6) == []
     assert wb["システム構成図・業務フロー"]["A7"].value == "（図は別途添付）"
@@ -146,8 +146,16 @@ def test_basic_design_prints_display_codes_and_empty_sheets() -> None:
 
 def test_detail_design_fills_one_sheet_per_kind() -> None:
     wb = render(DocType.DETAIL_DESIGN, detail_content())
-    assert table_rows(wb["モジュール一覧"], 6) == [
-        (1, "MOD-0001", "AuthService", "AuthService spec", f"{BASIC}#item.1", f"{DETAIL}#item.1")
+    assert table_rows(wb["モジュール一覧"], 7) == [
+        (
+            1,
+            "MOD-0001",
+            "AuthService",
+            "AuthService spec",
+            None,
+            f"{BASIC}#item.1",
+            f"{DETAIL}#item.1",
+        )
     ]
     for sheet, code in [
         ("処理一覧", "PRC-0002"),

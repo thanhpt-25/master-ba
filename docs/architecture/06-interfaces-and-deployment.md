@@ -51,7 +51,7 @@ prints the stage summary as JSON and exits `0` when done, `3` when escalated, `1
 
 The model key is read only from the environment: `ANTHROPIC_API_KEY`, and for a gateway
 `ANTHROPIC_BASE_URL` and `MASTERBA_MODEL`. `MASTERBA_REQUEST_TIMEOUT` (seconds per request, default
-180) and `MASTERBA_MAX_TOKENS` (output tokens per call, default 16000) set the request limits;
+600) and `MASTERBA_MAX_TOKENS` (output tokens per call, default 32000, spec 33) set the request limits;
 `MASTERBA_EMBED_MODEL` picks the embedding model of the knowledge base.
 
 ## 6.3 The dashboard

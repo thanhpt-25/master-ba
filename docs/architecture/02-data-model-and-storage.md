@@ -72,8 +72,8 @@ depends on the type:
 |---|---|---|
 | `BRD` | `BrdContent` | `requirement_id`, `title`, `description`, `scope` (in or out), `source_ref` |
 | `SRS` | `SrsContent` | `requirement_id`, `kind` (functional or non-functional), `statement`, `acceptance_hint`, `derives_from` |
-| `BASIC_DESIGN` | `BasicDesignContent` | `kind` (function, screen, interface, data entity), `name`, `description`, `realizes` |
-| `DETAIL_DESIGN` | `DetailDesignContent` | `kind` (module, processing step, DB table, API), `name`, `spec`, `refines` |
+| `BASIC_DESIGN` | `BasicDesignContent` | `kind` (function, screen, interface, data entity), `name`, `description`, `realizes`, `facets` and `data_fields` (spec 33) |
+| `DETAIL_DESIGN` | `DetailDesignContent` | `kind` (module, processing step, DB table, API), `name`, `spec`, `refines`, `facets` and `data_fields` (spec 33) |
 | `TEST_IT`, `TEST_ST`, `TEST_UT` | `TestSpecContent` | per case: `test_id`, `level`, `precondition`, `input`, `steps`, `expected`, `verifies`; plus a list of `exclusions` (item reference and reason) |
 
 `add_document` also checks that the payload fits the type, the version is exactly the previous

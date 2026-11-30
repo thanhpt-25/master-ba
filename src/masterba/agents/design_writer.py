@@ -4,6 +4,7 @@ from collections.abc import Sequence
 
 from pydantic import Field
 
+from masterba.agents.depth import depth_view
 from masterba.agents.diagrams import DraftDiagram, diagrams_view
 from masterba.agents.requirements_analyst import (
     REPO_ROOT,
@@ -12,19 +13,20 @@ from masterba.agents.requirements_analyst import (
 )
 from masterba.agents.sections import DraftSection, sections_view
 from masterba.llm import LLM, LLMResult
-from masterba.models import SrsContent, SrsItem
+from masterba.models import BrdContent, SrsContent, SrsItem
 from masterba.models.base import FrozenModel
 from masterba.models.enums import BasicDesignKind, DocLanguage, ItemStatus
 from masterba.models.ids import ItemRef
 from masterba.models.knowledge import KbCitation
+from masterba.models.payloads import ItemFacet, ItemField
 
 PROMPT_PATH = REPO_ROOT / "agents" / "basic-design.md"
 TOOL_NAME = "submit_basic_design"
 _LANGUAGE_INSTRUCTION = {
-    DocLanguage.JA: "Write every `name`, `description`, section body, diagram title and answer "
-    "text in Japanese (日本語), in the plain である style.",
-    DocLanguage.EN: "Write every `name`, `description`, section body, diagram title and answer "
-    "text in English.",
+    DocLanguage.JA: "Write every `name`, `description`, facet body, item field, section body, "
+    "diagram title and answer text in Japanese (日本語), in the plain である style.",
+    DocLanguage.EN: "Write every `name`, `description`, facet body, item field, section body, "
+    "diagram title and answer text in English.",
 }
 
 
@@ -40,6 +42,8 @@ class DraftDesignItem(FrozenModel):
     name: str = Field(min_length=1)
     description: str = Field(min_length=1)
     realizes: list[ItemRef] = Field(min_length=1)
+    facets: list[ItemFacet] = Field(default_factory=list)
+    data_fields: list[ItemField] = Field(default_factory=list)
     kb_citations: list[KbCitation] = Field(default_factory=list)
 
 
@@ -62,16 +66,27 @@ def srs_view(items: Sequence[SrsItem]) -> str:
     return "\n".join(lines)
 
 
+def brd_view(content: BrdContent) -> str:
+    """The in-scope business requirements, as background for the designer (spec 33 section 4)."""
+    return "\n".join(
+        f"{i.requirement_id} {i.title}: {' '.join(i.description.split())}"
+        for i in content.items
+        if i.status is ItemStatus.ACTIVE and i.scope.value == "in"
+    )
+
+
 def design_refs(draft: BasicDesignDraft, doc_id: str) -> list[str]:
     return [f"{doc_id}#item.{n}" for n in range(1, len(draft.items) + 1)]
 
 
 def design_view(draft: BasicDesignDraft, doc_id: str) -> str:
-    lines = [
-        f"{ref} [{item.kind.value}] {item.name}: {item.description} "
-        f"(realizes {', '.join(item.realizes)})"
-        for ref, item in zip(design_refs(draft, doc_id), draft.items, strict=True)
-    ]
+    lines: list[str] = []
+    for ref, item in zip(design_refs(draft, doc_id), draft.items, strict=True):
+        lines.append(
+            f"{ref} [{item.kind.value}] {item.name}: {item.description} "
+            f"(realizes {', '.join(item.realizes)})"
+        )
+        lines.extend(depth_view(item))
     if draft.answers:
         lines.append("Answers the designer gave to the tester:")
         lines.extend(f"- {a.ref}: {a.text}" for a in draft.answers)
@@ -132,9 +147,12 @@ def write_design(
     *,
     references: str = "",
     upstream_sections: str = "",
+    brd: str = "",
 ) -> LLMResult[BasicDesignDraft]:
     """One designer call: a first design, or a revision with the pending feedback."""
     user = f"<srs>\n{srs_view(srs_items)}\n</srs>"
+    if brd:  # the business requirements behind the SRS (spec 33 section 4)
+        user += f"\n\n<brd>\n{brd}\n</brd>"
     if upstream_sections:  # the SRS's 背景・目的 and 制約事項 (spec 19 part 2)
         user += f"\n\n{upstream_sections}"
     if references:  # the Reference_Block (spec 12); empty keeps the prompt unchanged

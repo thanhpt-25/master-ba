@@ -4,6 +4,7 @@ from collections.abc import Sequence
 
 from pydantic import Field
 
+from masterba.agents.depth import depth_view
 from masterba.agents.design_writer import DesignAnswer
 from masterba.agents.diagrams import DraftDiagram, diagrams_view
 from masterba.agents.requirements_analyst import (
@@ -18,14 +19,15 @@ from masterba.models.base import FrozenModel
 from masterba.models.enums import DetailDesignKind, DocLanguage, ItemStatus
 from masterba.models.ids import ItemRef
 from masterba.models.knowledge import KbCitation
+from masterba.models.payloads import ItemFacet, ItemField
 
 PROMPT_PATH = REPO_ROOT / "agents" / "detail-design.md"
 TOOL_NAME = "submit_detail_design"
 _LANGUAGE_INSTRUCTION = {
-    DocLanguage.JA: "Write every `name`, `spec`, section body, diagram title and answer text "
-    "in Japanese (日本語), in the plain である style.",
-    DocLanguage.EN: "Write every `name`, `spec`, section body, diagram title and answer text "
-    "in English.",
+    DocLanguage.JA: "Write every `name`, `spec`, facet body, item field, section body, diagram "
+    "title and answer text in Japanese (日本語), in the plain である style.",
+    DocLanguage.EN: "Write every `name`, `spec`, facet body, item field, section body, diagram "
+    "title and answer text in English.",
 }
 
 
@@ -34,6 +36,8 @@ class DraftDetailItem(FrozenModel):
     name: str = Field(min_length=1)
     spec: str = Field(min_length=1)
     refines: list[ItemRef] = Field(min_length=1)
+    facets: list[ItemFacet] = Field(default_factory=list)
+    data_fields: list[ItemField] = Field(default_factory=list)
     kb_citations: list[KbCitation] = Field(default_factory=list)
 
 
@@ -49,7 +53,12 @@ def active_basic_items(content: BasicDesignContent) -> list[BasicDesignItem]:
 
 
 def basic_view(items: Sequence[BasicDesignItem]) -> str:
-    return "\n".join(f"{i.item_id} [{i.kind.value}] {i.name}: {i.description}" for i in items)
+    """Each Basic Design item with its facets and item fields (spec 33 section 4)."""
+    lines: list[str] = []
+    for i in items:
+        lines.append(f"{i.item_id} [{i.kind.value}] {i.name}: {i.description}")
+        lines.extend(depth_view(i))
+    return "\n".join(lines)
 
 
 def detail_refs(draft: DetailDesignDraft, doc_id: str) -> list[str]:
@@ -57,10 +66,13 @@ def detail_refs(draft: DetailDesignDraft, doc_id: str) -> list[str]:
 
 
 def detail_view(draft: DetailDesignDraft, doc_id: str) -> str:
-    lines = [
-        f"{ref} [{item.kind.value}] {item.name}: {item.spec} (refines {', '.join(item.refines)})"
-        for ref, item in zip(detail_refs(draft, doc_id), draft.items, strict=True)
-    ]
+    lines: list[str] = []
+    for ref, item in zip(detail_refs(draft, doc_id), draft.items, strict=True):
+        lines.append(
+            f"{ref} [{item.kind.value}] {item.name}: {item.spec} "
+            f"(refines {', '.join(item.refines)})"
+        )
+        lines.extend(depth_view(item))
     if draft.answers:
         lines.append("Answers the designer gave to the tester:")
         lines.extend(f"- {a.ref}: {a.text}" for a in draft.answers)
@@ -121,9 +133,12 @@ def write_detail(
     *,
     references: str = "",
     upstream_sections: str = "",
+    srs: str = "",
 ) -> LLMResult[DetailDesignDraft]:
     """One designer call: a first detail design, or a revision with the pending feedback."""
     user = f"<basic_design>\n{basic_view(basic_items)}\n</basic_design>"
+    if srs:  # acceptance criteria and non-functional constraints (spec 33 section 4)
+        user += f"\n\n<srs>\n{srs}\n</srs>"
     if upstream_sections:  # the sections of the Basic Design (spec 19 part 2)
         user += f"\n\n{upstream_sections}"
     if references:  # the Reference_Block (spec 12); empty keeps the prompt unchanged

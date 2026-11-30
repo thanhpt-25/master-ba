@@ -10,8 +10,8 @@ from masterba.llm.base import LLMConfigError, LLMError, LLMOutputError, LLMResul
 
 DEFAULT_MODEL = "claude-sonnet-5-5"
 API_KEY_ENV = "ANTHROPIC_API_KEY"
-REQUEST_TIMEOUT_SECONDS = 180.0
-MAX_TOKENS = 16000
+REQUEST_TIMEOUT_SECONDS = 600.0  # spec 33 section 7
+MAX_TOKENS = 32000  # deeper design items need room (spec 33 section 7)
 TIMEOUT_ENV = "MASTERBA_REQUEST_TIMEOUT"
 MAX_TOKENS_ENV = "MASTERBA_MAX_TOKENS"
 

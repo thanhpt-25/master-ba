@@ -8,7 +8,7 @@ text = "Every Basic Design item is refined by at least one detail item and every
 [[checks]]
 id = "DD-02"
 severity = "blocking"
-text = "Each item satisfies the content rule of its kind: a module states responsibility, operations with inputs, outputs and errors; a processing_step lists numbered steps with every branch and error exit; a db_table lists columns with type, length, nullability, keys and constraints; an api lists request and response fields, limits and error codes."
+text = "Each item satisfies the content rule of its kind in its facets and data_fields: a module states its operations with inputs, outputs and errors; a processing_step lists numbered steps with every branch and error exit; a db_table lists columns with type, length, nullability, keys and constraints; an api lists request and response fields, limits and error codes."
 
 [[checks]]
 id = "DD-03"
@@ -34,6 +34,16 @@ text = "Vague wording such as 'appropriately' or 'as needed' is not left undefin
 id = "DD-07"
 severity = "advisory"
 text = "The system_overview section (システム概要) agrees with the detail items and the Basic Design it cites. Leave ref empty for a section."
+
+[[checks]]
+id = "DD-08"
+severity = "blocking"
+text = "A facet or item field (data_fields) is written as open (未定) although the Basic Design, the SRS items or a confirmed fact (the `<confirmed>` block) give it; or a check, error case or item that the refined Basic Design item states is missing from the detail. Name the item and the facet."
+
+[[checks]]
+id = "DD-09"
+severity = "advisory"
+text = "Error handling covers the exception cases the item can meet (input error, not found, duplicate, concurrent update, external system not answering, time-out, rollback) or says which ones do not apply; error codes are used consistently between processing steps, modules and APIs."
 
 [[checks]]
 id = "DD-KB"

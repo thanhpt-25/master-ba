@@ -4,9 +4,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from masterba.agents import checklist_path, load_checklist, review
+from masterba.agents.depth import validate_depth
 from masterba.agents.design_writer import (
     BasicDesignDraft,
     active_srs_items,
+    brd_view,
     design_view,
     srs_view,
     validate_design_draft,
@@ -31,6 +33,7 @@ from masterba.llm import LLM
 from masterba.models import (
     BasicDesignContent,
     BasicDesignItem,
+    BrdContent,
     Document,
     SrsContent,
     TestCaseItem,
@@ -39,6 +42,7 @@ from masterba.models import (
     TraceLink,
 )
 from masterba.models.enums import DocType, Level, LinkType, ReviewStage, TeamRunStatus
+from masterba.pipeline.brd import BRD_DOC_ID
 from masterba.pipeline.srs import SRS_DOC_ID
 from masterba.pipeline.stage import (
     KnowledgeOpener,
@@ -47,6 +51,7 @@ from masterba.pipeline.stage import (
     attach_knowledge,
     checkpoint_draft,
     checkpoint_feedback,
+    document_exists,
     kb_block,
     kb_citations,
     kb_gate,
@@ -106,6 +111,8 @@ def assign_basic_ids(
                 name=item.name,
                 description=item.description,
                 realizes=list(dict.fromkeys(item.realizes)),
+                facets=item.facets,
+                data_fields=item.data_fields,
                 kb_citations=item.kb_citations,
             )
         )
@@ -162,6 +169,14 @@ def assign_basic_ids(
     return BasicArtifacts(documents, tuple(unique_links(links)))
 
 
+def _brd_text(store: ProjectStore) -> str:
+    """The BRD's in-scope requirements, or "" when the project has no BRD (spec 33 section 4)."""
+    if not document_exists(store, BRD_DOC_ID):
+        return ""
+    _, brd = get_document(store, BRD_DOC_ID)
+    return brd_view(brd) if isinstance(brd, BrdContent) else ""
+
+
 def run_basic_design(
     store: ProjectStore,
     templates_root: Path,
@@ -193,6 +208,7 @@ def run_basic_design(
     reviewer = RecordingLLM(qa_llm or designer_llm, team)
     srs_text = srs_view(srs_items)
     srs_sections = upstream_sections_block(SRS_DOC_ID, content.sections)
+    brd_text = _brd_text(store)
     section_sources = {
         *(i.item_id for i in srs_items),
         *(section_ref(SRS_DOC_ID, s.key) for s in content.sections),
@@ -208,6 +224,7 @@ def run_basic_design(
             DESIGN_DOC_ID,
             references=kb_block(session, "designer", srs_text),
             upstream_sections=srs_sections,
+            brd=brd_text,
         ),
         write_tests=lambda design, previous, feedback: write_tests(
             tester,
@@ -235,6 +252,7 @@ def run_basic_design(
                 language=language,
                 screen_kind="screen",
             ),
+            *validate_depth(d.items),
             *kb_gate(session, "designer", kb_citations(DESIGN_DOC_ID, d.items)),
         ],
         gate_tests=lambda d, t: [

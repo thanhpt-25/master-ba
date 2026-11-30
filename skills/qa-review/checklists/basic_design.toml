@@ -36,6 +36,16 @@ severity = "advisory"
 text = "The it_viewpoints section (結合テスト観点) names the interactions integration testing must cover: data passed between design elements, screen transitions, error propagation and processing order. Leave ref empty for a section."
 
 [[checks]]
+id = "BD-08"
+severity = "blocking"
+text = "A facet or item field (data_fields) is written as open (未定) although the SRS items, the BRD or a confirmed fact (the `<confirmed>` block) give it; or a facet only repeats the description and says nothing the description does not. Name the item and the facet."
+
+[[checks]]
+id = "BD-09"
+severity = "advisory"
+text = "The errors facet covers the exception cases the item can meet (input error, not found, duplicate, no permission, concurrent update, external system not answering, time limit) or the facet says which ones do not apply; a screen's validation facet and data_fields agree on required items and formats."
+
+[[checks]]
 id = "BD-KB"
 severity = "blocking"
 requires_reference = true

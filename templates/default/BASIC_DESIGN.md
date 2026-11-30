@@ -43,24 +43,25 @@ title: {{$document.title}}
 | 6 | 画面遷移図 | 画面間の遷移 |
 | 7 | インタフェース一覧 | 外部・内部インタフェースの一覧 |
 | 8 | エンティティ一覧 | 業務データ（エンティティ）の一覧 |
-| 9 | システム構成図・業務フロー | システム構成図、業務フロー図、ER図 |
-| 10 | 結合テスト観点 | 結合テストで確認する観点 |
-| 11 | トレーサビリティ | 各項目の上流・下流のトレースリンク |
+| 9 | 項目定義 | 各項目の型・桁数・必須・仕様 |
+| 10 | システム構成図・業務フロー | システム構成図、業務フロー図、ER図 |
+| 11 | 結合テスト観点 | 結合テストで確認する観点 |
+| 12 | トレーサビリティ | 各項目の上流・下流のトレースリンク |
 
 ## 機能一覧
 
 <!-- rows items where="status=active,kind=function" empty="（該当する項目はありません。）" -->
-| 機能ID | 名称 | 概要 | 実現要件 | 管理ID |
-| --- | --- | --- | --- | --- |
-| {{$code}} | {{name}} | {{description}} | {{realizes}} | {{item_id}} |
+| 機能ID | 名称 | 概要 | 詳細仕様 | 実現要件 | 管理ID |
+| --- | --- | --- | --- | --- | --- |
+| {{$code}} | {{name}} | {{description}} | {{$details}} | {{realizes}} | {{item_id}} |
 <!-- /rows -->
 
 ## 画面一覧
 
 <!-- rows items where="status=active,kind=screen" empty="（該当する項目はありません。）" -->
-| 画面ID | 名称 | 概要 | 実現要件 | 管理ID |
-| --- | --- | --- | --- | --- |
-| {{$code}} | {{name}} | {{description}} | {{realizes}} | {{item_id}} |
+| 画面ID | 名称 | 概要 | 詳細仕様 | 実現要件 | 管理ID |
+| --- | --- | --- | --- | --- | --- |
+| {{$code}} | {{name}} | {{description}} | {{$details}} | {{realizes}} | {{item_id}} |
 <!-- /rows -->
 
 {{diagrams wireframe}}
@@ -72,17 +73,27 @@ title: {{$document.title}}
 ## インタフェース一覧
 
 <!-- rows items where="status=active,kind=interface" empty="（該当する項目はありません。）" -->
-| IF ID | 名称 | 概要 | 実現要件 | 管理ID |
-| --- | --- | --- | --- | --- |
-| {{$code}} | {{name}} | {{description}} | {{realizes}} | {{item_id}} |
+| IF ID | 名称 | 概要 | 詳細仕様 | 実現要件 | 管理ID |
+| --- | --- | --- | --- | --- | --- |
+| {{$code}} | {{name}} | {{description}} | {{$details}} | {{realizes}} | {{item_id}} |
 <!-- /rows -->
 
 ## エンティティ一覧
 
 <!-- rows items where="status=active,kind=data_entity" empty="（該当する項目はありません。）" -->
-| エンティティID | 名称 | 概要 | 実現要件 | 管理ID |
-| --- | --- | --- | --- | --- |
-| {{$code}} | {{name}} | {{description}} | {{realizes}} | {{item_id}} |
+| エンティティID | 名称 | 概要 | 詳細仕様 | 実現要件 | 管理ID |
+| --- | --- | --- | --- | --- | --- |
+| {{$code}} | {{name}} | {{description}} | {{$details}} | {{realizes}} | {{item_id}} |
+<!-- /rows -->
+
+## 項目定義
+
+> 画面項目・IF項目・エンティティ項目の定義です。
+
+<!-- rows $fields empty="（該当する項目はありません。）" -->
+| 項目ID | 名称 | No. | 項目名 | 区分 | 型 | 桁数 | 必須 | 仕様・備考 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| {{code}} | {{item_name}} | {{no}} | {{name}} | {{role}} | {{data_type}} | {{length}} | {{required}} | {{rule}} |
 <!-- /rows -->
 
 ## システム構成図・業務フロー

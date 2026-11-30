@@ -16,6 +16,8 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from masterba.models import (
     PAYLOAD_BY_TYPE,
+    BasicDesignItem,
+    DetailDesignItem,
     Document,
     DocumentDiagram,
     Payload,
@@ -25,8 +27,11 @@ from masterba.models import (
     payload_items,
     payload_sections,
 )
+from masterba.models.enums import ItemStatus
+from masterba.models.payloads import FACET_LABELS
 from masterba.rendering.bindings import (
     CODE_FIELD,
+    DETAILS_FIELD,
     HEADER_SOURCES,
     VERIFIES_NAME_FIELD,
     ListBinding,
@@ -41,6 +46,7 @@ from masterba.rendering.context import (
     DIAGRAM_TITLES,
     EMPTY_CONTEXT,
     DiagramImage,
+    FieldRow,
     RenderContext,
 )
 from masterba.rendering.diagram_images import SCALE, diagram_key, is_drawn
@@ -125,7 +131,43 @@ def _matches(item: PayloadItem, where: dict[str, str]) -> bool:
     return True
 
 
+def field_rows(content: Payload) -> list[FieldRow]:
+    """項目定義: every item field of every active design item, in item order (spec 33)."""
+    rows: list[FieldRow] = []
+    for item in payload_items(content):
+        if item.status is not ItemStatus.ACTIVE:
+            continue
+        if not isinstance(item, BasicDesignItem | DetailDesignItem):
+            continue
+        for no, f in enumerate(item.data_fields, start=1):
+            rows.append(
+                FieldRow(
+                    item=item.item_id,
+                    code=display_code(item),
+                    item_name=item.name,
+                    no=no,
+                    name=f.name,
+                    role=f.role or None,
+                    data_type=f.data_type or None,
+                    length=f.length or None,
+                    required="○" if f.required else None,
+                    rule=f.rule or None,
+                )
+            )
+    return rows
+
+
+def details_text(item: object) -> str | None:
+    """`$details`: the facets as 【label】 headings with their bodies, in label order."""
+    facets = getattr(item, "facets", None) or []
+    by_key = {f.key: f.body.strip() for f in facets}
+    blocks = [f"【{label}】\n{by_key[key]}" for key, label in FACET_LABELS.items() if key in by_key]
+    return "\n".join(blocks) or None
+
+
 def _list_rows(source: str, content: Payload, context: RenderContext) -> Sequence[object]:
+    if source == "$fields":
+        return field_rows(content)
     if source == "$revisions":
         return context.revisions
     if source == "$trace":
@@ -139,6 +181,8 @@ def field_value(row: object, name: str, context: RenderContext) -> object:
     """A row's field, or a derived item field (`$code`, `$verifies_name`, spec 27)."""
     if name == CODE_FIELD and isinstance(row, PayloadItem):
         return display_code(row)
+    if name == DETAILS_FIELD:
+        return details_text(row)
     if name == VERIFIES_NAME_FIELD:
         verifies = getattr(row, "verifies", None) or []
         return context.names.get(verifies[0]) if verifies else None

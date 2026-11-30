@@ -11,10 +11,15 @@ import typing
 from dataclasses import dataclass
 from pathlib import Path
 
-from masterba.models import PAYLOAD_BY_TYPE, TestSpecContent
+from masterba.models import PAYLOAD_BY_TYPE
 from masterba.models.enums import DocType
 from masterba.models.payloads import DIAGRAMS_BY_TYPE, SECTIONS_BY_TYPE
-from masterba.rendering.bindings import CODE_FIELD, HEADER_SOURCES, LIST_FIELDS, VERIFIES_NAME_FIELD
+from masterba.rendering.bindings import (
+    HEADER_SOURCES,
+    VERIFIES_NAME_FIELD,
+    derived_fields,
+    list_sources,
+)
 from masterba.rendering.catalog import VALUE_MAPS
 from masterba.rendering.errors import InvalidTemplateError, TemplateNotFoundError
 from masterba.rendering.template import DEFAULT_COMPANY
@@ -92,14 +97,7 @@ def item_fields(doc_type: DocType) -> frozenset[str]:
     """Fields a row line over `items` may print for this document type."""
     items = PAYLOAD_BY_TYPE[doc_type].model_fields["items"].annotation
     (item_model,) = typing.get_args(items)
-    return frozenset({*item_model.model_fields, CODE_FIELD, VERIFIES_NAME_FIELD})
-
-
-def _list_sources(doc_type: DocType) -> dict[str, frozenset[str]]:
-    sources = dict(LIST_FIELDS)
-    if PAYLOAD_BY_TYPE[doc_type] is not TestSpecContent:
-        sources.pop("$exclusions")
-    return sources
+    return frozenset({*item_model.model_fields, *derived_fields(doc_type), VERIFIES_NAME_FIELD})
 
 
 class _Checker:
@@ -180,7 +178,7 @@ def _rows_open(
                 check.fail(number, f"where {part!r} is not field=value of an item")
             where.append((key.strip(), value.strip()))
     else:
-        lists = _list_sources(check.doc_type)
+        lists = list_sources(check.doc_type)
         if source not in lists:
             known = ", ".join([ITEMS, *lists])
             check.fail(number, f"unknown rows source {source} (known: {known})")
