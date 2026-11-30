@@ -14,7 +14,7 @@ from masterba.trace_store.git import commit_paths, ensure_ready
 BUNDLED = Path(__file__).resolve().parents[3] / "templates"
 # Files of a set that a clone copies (previews are scratch and stay behind).
 # The customer sample is not copied (spec 30 section 5).
-CLONED_SUFFIXES = (".template.json", ".xlsx", ".calibration.json", ".confirmed")
+CLONED_SUFFIXES = (".template.json", ".xlsx", ".calibration.json", ".confirmed", ".md")
 
 
 def set_types(root: Path, set_id: str) -> dict[str, str]:
@@ -27,6 +27,14 @@ def set_types(root: Path, set_id: str) -> dict[str, str]:
         if state != "none":
             found[doc_type.value] = state
     return found
+
+
+def markdown_types(root: Path, set_id: str) -> list[str]:
+    """Doc types the set has its own Markdown template for (spec 32 section 4)."""
+    if set_id == DEFAULT_COMPANY:
+        return [t.value for t in DocType]
+    folder = root / "templates" / "companies" / set_id
+    return [t.value for t in DocType if (folder / f"{t.value}.md").is_file()]
 
 
 def clone(root: Path, source: str, target: str) -> list[Path]:

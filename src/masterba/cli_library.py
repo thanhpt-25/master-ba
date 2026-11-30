@@ -94,6 +94,7 @@ def dispatch_sets(args: argparse.Namespace, root: Path) -> int:
                     "shared_with": entry.get("shared_with", []),
                     "title": entry.get("title"),
                     "types": library.set_types(root, set_id),
+                    "markdown": library.markdown_types(root, set_id),
                 }
             )
         _emit({"sets": rows})

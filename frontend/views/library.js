@@ -27,6 +27,14 @@ const KIND_LABELS = {
   "section:constraints": N_("Constraints"),
   "section:system_overview": N_("System overview"),
   "section:it_viewpoints": N_("Integration test viewpoints"),
+  "header:$cases.count": N_("Number of test cases"),
+  "diagram:sequence": N_("Sequence diagrams"),
+  "diagram:screen_flow": N_("Screen flow diagrams"),
+  "diagram:er": N_("ER diagrams"),
+  "diagram:system": N_("System and business flow diagrams"),
+  "diagram:flow": N_("Processing flow diagrams"),
+  "diagram:wireframe": N_("Screen images"),
+  trace_diagram: N_("Trace diagram"),
 };
 
 export const VISIBILITY = {
@@ -55,19 +63,32 @@ export function canApply(report, accepted, current) {
   return report.gaps === 0 || accepted;
 }
 
+function coverageRows(list) {
+  return list.map((type) => [
+    type.doc_type,
+    type.state === "fallback" ? t("Standard (this set has none)") : t("This set"),
+    type.dropped.length
+      ? h("ul", { class: "kind-list", "aria-label": t("Not printed") }, type.dropped.map((k) => h("li", { class: "kind-dropped" }, kindLabel(k))))
+      : h("span", { class: "kind-ok" }, t("Everything is printed")),
+  ]);
+}
+
+// The Excel templates, then the Markdown templates of the set (spec 32 section 4).
 export function coverageTable(report) {
-  return table(
-    [t("Document type"), t("Template"), t("Not printed")],
-    report.types.map((type) => [
-      type.doc_type,
-      type.state === "fallback" ? t("Standard (this set has none)") : t("This set"),
-      type.dropped.length
-        ? h("ul", { class: "kind-list", "aria-label": t("Not printed") }, type.dropped.map((k) => h("li", { class: "kind-dropped" }, kindLabel(k))))
-        : h("span", { class: "kind-ok" }, t("Everything is printed")),
-    ]),
-    t("What the template prints"),
-    { dense: true },
+  const head = [t("Document type"), t("Template"), t("Not printed")];
+  const markdown = report.markdown ?? [];
+  return h(
+    "div",
+    { class: "coverage-tables" },
+    table(head, coverageRows(report.types), t("What the template prints"), { dense: true }),
+    markdown.length ? table(head, coverageRows(markdown), t("What the Markdown template prints"), { dense: true }) : null,
   );
+}
+
+// One document's preview in both formats.
+function previewLinks(api, pid, id, set) {
+  const href = (ext) => api.url(`/projects/${pid}/template/preview/${id}.${ext}?set=${set}`);
+  return h("span", {}, h("a", { href: href("xlsx") }, id), " (", h("a", { href: href("md"), "aria-label": t("Markdown preview of {id}", { id }) }, "md"), ")");
 }
 
 // The template row of the project settings (spec 29 section 6.3).
@@ -112,7 +133,7 @@ export function templateSettings(pid, { api, toast, refresh }) {
         coverageTable(report),
         docs.length
           ? h("p", { class: "muted" }, t("Preview with your documents:"), " ",
-              ...docs.flatMap((d, i) => [i ? " · " : "", h("a", { href: api.url(`/projects/${pid}/template/preview/${d.id}.xlsx?set=${set}`) }, d.id)]))
+              ...docs.flatMap((d, i) => [i ? " · " : "", previewLinks(api, pid, d.id, set)]))
           : null,
         kept.length
           ? h("div", {},

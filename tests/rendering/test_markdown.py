@@ -16,10 +16,10 @@ from masterba.rendering.context import RenderContext, TraceRow
 from masterba.rendering.markdown import (
     MAX_DIAGRAM_EDGES,
     NO_LINKS,
-    NO_ROWS,
     trace_diagram,
     trace_edges,
 )
+from masterba.rendering.md_shells import NO_ROWS
 from masterba.trace_store import ProjectStore, latest_documents
 
 BRD = "DOC-BRD-0001"

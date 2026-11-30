@@ -2,7 +2,12 @@
 
 from masterba.library.access import VISIBILITIES, TemplateAccess, TemplateAccessError
 from masterba.library.coverage import Coverage, TypeCoverage, coverage, kinds
-from masterba.library.sets import clone, set_types, sync_builtin
+from masterba.library.markdown import (
+    markdown_template_text,
+    remove_markdown_template,
+    set_markdown_template,
+)
+from masterba.library.sets import clone, markdown_types, set_types, sync_builtin
 from masterba.library.switch import (
     CoverageGapError,
     SwitchResult,
@@ -28,6 +33,10 @@ __all__ = [
     "project_coverage",
     "reissue",
     "set_exists",
+    "markdown_template_text",
+    "markdown_types",
+    "remove_markdown_template",
+    "set_markdown_template",
     "set_types",
     "switch_template",
     "sync_builtin",

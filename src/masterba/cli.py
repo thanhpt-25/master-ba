@@ -9,7 +9,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from masterba import calibration
+from masterba import calibration, library
 from masterba.agents import QaOutputInvalidError
 from masterba.api import create_app, settings_from_env
 from masterba.api.auth import AuthError
@@ -251,7 +251,30 @@ def _add_template_parsers(commands: Any) -> None:
     setter.add_argument("--col", required=True)
     setter.add_argument("--field", default=None, help="omit to leave the column unmapped")
     subs.add_parser("list").add_argument("--company", default=None)
+    markdown = with_target(
+        subs.add_parser("markdown", help="show, set or remove a set's Markdown template")
+    )
+    markdown.add_argument("action", choices=["show", "set", "remove"])
+    markdown.add_argument("--file", type=Path, default=None, help="with set: the .md template")
     add_set_parsers(subs)
+
+
+def _template_markdown(args: argparse.Namespace, root: Path) -> int:
+    """`template markdown show|set|remove` (spec 32 section 5)."""
+    company, doc_type = args.company, args.doc_type
+    if args.action == "set":
+        if args.file is None:
+            raise ValueError("template markdown set needs --file")
+        path = library.set_markdown_template(root, company, doc_type, args.file.read_bytes())
+        _emit({"company": company, "doc_type": doc_type.value, "path": str(path)})
+        return 0
+    if args.action == "remove":
+        removed = library.remove_markdown_template(root, company, doc_type)
+        _emit({"company": company, "doc_type": doc_type.value, "removed": removed})
+        return 0
+    text, source = library.markdown_template_text(root, company, doc_type)
+    sys.stdout.write(f"<!-- {company} {doc_type.value}: {source} -->\n{text}")
+    return 0
 
 
 def _dispatch_template(args: argparse.Namespace, root: Path, llm_factory: LLMFactory) -> int:
@@ -262,6 +285,8 @@ def _dispatch_template(args: argparse.Namespace, root: Path, llm_factory: LLMFac
     if command in {"sets", "share", "clone"}:
         return dispatch_sets(args, root)
     company, doc_type = args.company, args.doc_type
+    if command == "markdown":
+        return _template_markdown(args, root)
     if command == "calibrate":
         model = args.model
         outcome = calibration.calibrate(
@@ -570,7 +595,8 @@ def _export_document(args: argparse.Namespace, store: ProjectStore, root: Path) 
     doc, _ = get_document(store, args.doc, args.version)
     if args.format == "md":
         out = args.out or Path(markdown_filename(doc))
-        out.write_text(render_markdown(store, doc.id, doc.version), encoding="utf-8")
+        text = render_markdown(store, doc.id, doc.version, templates_root=root / "templates")
+        out.write_text(text, encoding="utf-8")
     else:
         out = args.out or Path(f"{doc.id}.v{doc.version}.xlsx")
         out.write_bytes(render_bytes(store, doc.id, root / "templates", doc.version))

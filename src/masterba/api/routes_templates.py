@@ -12,15 +12,17 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
-from masterba import calibration
+from masterba import calibration, library
 from masterba.api.auth import RANK
-from masterba.api.deps import state_of
+from masterba.api.deps import audit, state_of
 from masterba.api.roles import Me
 from masterba.api.routes_library import managed_set, visible_set
 from masterba.api.schemas import SetColumnBody
 from masterba.calibration.profile import MAX_BYTES
 from masterba.calibration.store import paths_for
 from masterba.models.enums import DocType
+from masterba.rendering.errors import InvalidTemplateError
+from masterba.rendering.md_template import MAX_TEMPLATE_BYTES
 
 router = APIRouter(prefix="/api/templates")
 
@@ -138,3 +140,62 @@ def unconfirm(request: Request, company: str, doc_type: str, user: Me) -> dict[s
     kind = _doc_type(doc_type)
     calibration.unconfirm(root, company, kind)
     return _summary(root, company, kind)
+
+
+# -- Markdown templates (spec 32 section 5) ---------------------------------------------
+
+
+def _markdown(root: Path, company: str, kind: DocType) -> dict[str, Any]:
+    text, source = library.markdown_template_text(root, company, kind)
+    return {"company": company, "doc_type": kind.value, "source": source, "text": text}
+
+
+@router.get("/{company}/{doc_type}/markdown")
+def read_markdown(request: Request, company: str, doc_type: str, user: Me) -> dict[str, Any]:
+    app = state_of(request)
+    visible_set(app, company, user)
+    return _markdown(app.settings.root, company, _doc_type(doc_type))
+
+
+@router.put("/{company}/{doc_type}/markdown")
+async def upload_markdown(
+    request: Request, company: str, doc_type: str, file: UploadFile, user: Me
+) -> dict[str, Any]:
+    kind = _doc_type(doc_type)
+    app = state_of(request)
+    if company == "default":
+        raise HTTPException(status_code=400, detail="the built-in set cannot be changed")
+    new_set = company not in app.templates.existing()
+    if new_set:
+        if RANK[user.role] < RANK["approver"]:
+            raise HTTPException(status_code=403, detail="your role may not do this")
+    else:
+        managed_set(app, company, user)
+    if Path(file.filename or "").suffix.lower() != ".md":
+        raise HTTPException(status_code=400, detail="upload a .md template")
+    raw = await file.read(MAX_TEMPLATE_BYTES + 1)
+    try:
+        library.set_markdown_template(app.settings.root, company, kind, raw)
+    except InvalidTemplateError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if new_set:
+        app.templates.create(company, user.name)
+    audit(request, user.name, "template.markdown", target=company, doc_type=kind.value)
+    return _markdown(app.settings.root, company, kind)
+
+
+@router.delete("/{company}/{doc_type}/markdown")
+def remove_markdown(request: Request, company: str, doc_type: str, user: Me) -> dict[str, Any]:
+    kind = _doc_type(doc_type)
+    app = state_of(request)
+    managed_set(app, company, user)
+    if library.remove_markdown_template(app.settings.root, company, kind):
+        audit(
+            request,
+            user.name,
+            "template.markdown",
+            target=company,
+            doc_type=kind.value,
+            removed=True,
+        )
+    return _markdown(app.settings.root, company, kind)

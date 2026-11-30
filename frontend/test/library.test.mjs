@@ -29,3 +29,24 @@ test("the built-in set has a name, others show title and id", () => {
   assert.equal(setLabel({ id: "acme", title: "ACME" }), "ACME (acme)");
   assert.equal(setLabel({ id: "acme", title: null }), "acme");
 });
+
+test("Markdown kinds read as words (spec 32)", () => {
+  assert.equal(kindLabel("diagram:sequence"), "Sequence diagrams");
+  assert.equal(kindLabel("trace_diagram"), "Trace diagram");
+});
+
+test("the coverage lists the Markdown templates under the Excel ones", async () => {
+  const { coverageTable } = await import("../views/library.js");
+  const type = (state, dropped) => ({ doc_type: "BRD", state, dropped, rows: [] });
+  const both = coverageTable({ types: [type("fallback", [])], markdown: [type("custom", ["diagram:er"])] });
+  assert.equal(both.querySelectorAll("table").length, 2);
+  assert.match(both.textContent, /ER diagrams/);
+  assert.equal(coverageTable({ types: [type("fallback", [])] }).querySelectorAll("table").length, 1);
+});
+
+test("a Markdown cell is the set's own only for a company set that has the file", async () => {
+  const { markdownCell } = await import("../views/templates.js");
+  assert.equal(markdownCell({ builtin: true, markdown: ["BRD"] }, "BRD"), "standard");
+  assert.equal(markdownCell({ builtin: false, markdown: ["BRD"] }, "BRD"), "own");
+  assert.equal(markdownCell({ builtin: false, markdown: [] }, "SRS"), "standard");
+});

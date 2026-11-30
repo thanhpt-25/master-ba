@@ -316,10 +316,24 @@ flowchart LR
 - **Markdown (spec 31 part A).** `rendering/markdown.py` turns the same `preview_sheets` into
   GitHub-flavoured Markdown (front matter, cover table, one `##` per sheet, escaped cells) and
   ends トレーサビリティ with a Mermaid `flowchart LR` of the trace link ends (上流, the document,
-  下流; display codes from `RenderContext.codes`; left out above 200 edges). It follows the
-  default layout whatever the project's template, is rendered on request and never committed:
+  下流; display codes from `RenderContext.codes`; left out above 200 edges). Downloads:
   `masterba export document --project P --doc ID [--version N] [--format md|xlsx]`,
   `GET .../documents/{id}/markdown`, and the Markdown button next to Excel in Documents.
+- **Markdown templates (spec 32).** Markdown is rendered through a template, like Excel:
+  `rendering/md_template.py` parses and validates `<TYPE>.md` (values `{{$document.id|map}}`,
+  row blocks `<!-- rows items where="k=v" empty="..." -->` ... `<!-- /rows -->` whose last line
+  is printed per row, and the directives `{{section k}}`, `{{sources k}}`, `{{diagrams kinds}}`,
+  `{{trace_diagram}}`; every problem is reported with its line). `rendering/md_shells.py`
+  generates the built-in `templates/default/<TYPE>.md` from the catalog (a test fails on drift);
+  they print the spec 31 layout. A company set may hold its own `<TYPE>.md`
+  (`resolve_markdown_template`, else the built-in one); it is uploaded without confirmation and
+  committed `template(<set>): markdown <TYPE>` (`library/markdown.py`,
+  `PUT|GET|DELETE /api/templates/{set}/{type}/markdown`, `masterba template markdown
+  show|set|remove`, the Markdown panel of the Templates page). `render_to_project` writes
+  `md/<type>/<ID>.v<n>.md` in the same commit as the workbook, and the Markdown download
+  serves that file for approved and superseded versions; drafts render on request with the
+  project's set. Coverage reports the Markdown templates under the Excel ones (`markdown`, with
+  `diagram:<kind>` and `trace_diagram` kinds), and the project settings link a `.md` preview.
 - **Agent-drawn diagrams (spec 31 part B).** Basic and Detail Design content carries
   `diagrams` (`DocumentDiagram`: kind, title, Mermaid source or a text wireframe, refs to the
   document's items), written by the designers and gated by `agents/diagrams.py`

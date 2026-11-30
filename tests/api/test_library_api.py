@@ -140,3 +140,71 @@ def test_a_project_cannot_be_created_on_a_set_its_creator_cannot_see(
     assert hidden.status_code == 400
     plain = approver.post("/api/projects", json={"project_id": "PRJ-002"})
     assert plain.status_code == 201, plain.text
+
+
+MD = "text/markdown"
+
+
+def _md(client, company: str, body: bytes, name: str = "brd.md", kind: str = "BRD"):  # type: ignore[no-untyped-def]
+    return client.put(f"/api/templates/{company}/{kind}/markdown", files={"file": (name, body, MD)})
+
+
+def test_markdown_templates_are_read_uploaded_and_removed_by_a_manager(
+    with_sample: Path, seeded_client: ClientFor
+) -> None:
+    admin, approver, viewer = (seeded_client(r) for r in ("admin", "approver", "viewer"))
+    shown = viewer.get("/api/templates/sample-sier/BRD/markdown").json()
+    assert shown["source"] == "builtin" and shown["text"].startswith("---\n")
+    assert viewer.get("/api/templates/ghost/BRD/markdown").status_code == 404
+    assert viewer.get("/api/templates/sample-sier/NOPE/markdown").status_code in {400, 404}
+
+    body = b"# {{$document.id}} custom\n"
+    assert _md(viewer, "sample-sier", body).status_code == 403
+    assert _md(approver, "sample-sier", body).status_code == 403  # sees it, does not own it
+    assert _md(viewer, "brand-new", body).status_code == 403
+    assert _md(admin, "default", body).status_code == 400
+    assert _md(admin, "sample-sier", body, "brd.txt").status_code == 400
+    bad = _md(admin, "sample-sier", b"{{$nope}}\n")
+    assert bad.status_code == 400 and "line 1: unknown value $nope" in bad.json()["detail"]
+
+    done = _md(admin, "sample-sier", body)
+    assert done.status_code == 200, done.text
+    assert done.json()["source"] == "set"
+    listed = next(s for s in viewer.get(S).json() if s["id"] == "sample-sier")
+    assert listed["markdown"] == ["BRD"]
+    report = viewer.get(f"{P}/template/coverage", params={"set": "sample-sier"}).json()
+    brd = next(t for t in report["markdown"] if t["doc_type"] == "BRD")
+    assert brd["state"] == "custom" and "list:$trace" in brd["dropped"]
+
+    preview = viewer.get(f"{P}/template/preview/DOC-BRD-0001.md", params={"set": "sample-sier"})
+    assert preview.status_code == 200 and preview.text == "# DOC-BRD-0001 custom\n"
+    hidden = viewer.get(f"{P}/template/preview/DOC-BRD-0001.md", params={"set": "ghost"})
+    assert hidden.status_code == 404
+
+    created = _md(approver, "alice-md", body)
+    assert created.status_code == 200, created.text
+    assert "alice-md" not in _ids(viewer)
+    assert viewer.delete("/api/templates/alice-md/BRD/markdown").status_code == 404
+    assert admin.delete("/api/templates/sample-sier/BRD/markdown").status_code == 200
+    assert viewer.get("/api/templates/sample-sier/BRD/markdown").json()["source"] == "builtin"
+    events = admin.get("/api/admin/audit").json()["events"]
+    assert sum(e["action"] == "template.markdown" for e in events) == 3
+
+
+def test_an_approved_version_downloads_its_committed_markdown(
+    with_sample: Path, seeded_client: ClientFor
+) -> None:
+    from masterba.models.enums import DocStatus
+    from masterba.trace_store import ProjectStore, set_document_status
+
+    admin, viewer = seeded_client("admin"), seeded_client("viewer")
+    store = ProjectStore(with_sample / "projects", "PRJ-001")
+    set_document_status(store, "DOC-BRD-0001", 1, DocStatus.APPROVED, "test: approve")
+    issued = (store.path / "md" / "brd" / "DOC-BRD-0001.v1.md").read_bytes()
+    assert _md(admin, "sample-sier", b"# {{$document.id}} custom\n").status_code == 200
+    assert _md(admin, "sample-sier", b"# {{$document.id}} srs\n", kind="SRS").status_code == 200
+    assert admin.put(f"{P}/template", json={"set": "sample-sier", "accept_gaps": True}).is_success
+
+    assert viewer.get(f"{P}/documents/DOC-BRD-0001/markdown").content == issued
+    srs = viewer.get(f"{P}/documents/DOC-SRS-0001/markdown")
+    assert srs.status_code == 200 and srs.text == "# DOC-SRS-0001 srs\n"  # a draft renders anew
