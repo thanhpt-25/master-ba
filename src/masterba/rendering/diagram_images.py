@@ -165,6 +165,23 @@ class ChromiumRenderer:
         self.timeout = timeout
 
     def _run(self, folder: Path, args: Sequence[str]) -> str | None:
+        sandboxed = not _needs_no_sandbox()
+        done = self._launch(folder, args, sandboxed)
+        if done is not None and done.returncode != 0 and sandboxed:
+            # Some hosts (Ubuntu 24.04 with AppArmor) refuse the sandbox's user namespaces and
+            # the browser aborts; the page is local and loads nothing, so run it without.
+            logger.info("browser exited %s with its sandbox; retrying without", done.returncode)
+            done = self._launch(folder, args, sandboxed=False)
+        if done is None:
+            return None
+        if done.returncode != 0:
+            logger.warning("diagram not drawn: browser exited %s", done.returncode)
+            return None
+        return done.stdout
+
+    def _launch(
+        self, folder: Path, args: Sequence[str], sandboxed: bool
+    ) -> subprocess.CompletedProcess[str] | None:
         command = [
             str(self.browser),
             "--headless",
@@ -177,21 +194,17 @@ class ChromiumRenderer:
             "--disable-dev-shm-usage",  # a container's /dev/shm is small
             f"--user-data-dir={folder / 'profile'}",
             "--virtual-time-budget=10000",
-            *(["--no-sandbox"] if _needs_no_sandbox() else []),
+            *([] if sandboxed else ["--no-sandbox"]),
             *args,
             (folder / "page.html").as_uri(),
         ]
         try:
-            done = subprocess.run(
+            return subprocess.run(
                 command, capture_output=True, text=True, timeout=self.timeout, check=False
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             logger.warning("diagram not drawn: %s", exc)
             return None
-        if done.returncode != 0:
-            logger.warning("diagram not drawn: browser exited %s", done.returncode)
-            return None
-        return done.stdout
 
     def render(self, source: str) -> bytes | None:
         with tempfile.TemporaryDirectory(prefix="masterba-diagram-") as tmp:

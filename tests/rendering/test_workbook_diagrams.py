@@ -13,6 +13,7 @@ from openpyxl import Workbook
 from factories import make_basic, make_basic_item, make_document, tiny_png
 from masterba.models import DetailDesignContent, DetailDesignItem, DocumentDiagram
 from masterba.models.enums import DetailDesignKind, DiagramKind, DocType
+from masterba.rendering import diagram_images as diagram_images_module
 from masterba.rendering.context import EMPTY_CONTEXT, DiagramImage, RenderContext
 from masterba.rendering.diagram_images import (
     BROWSER_ENV,
@@ -217,14 +218,16 @@ def test_finding_the_browser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 
 FAKE_BROWSER = """\
 import sys
+if "SANDBOX" == "abort" and "--no-sandbox" not in sys.argv:
+    sys.exit(134)
 if "--dump-dom" in sys.argv:
     print('<html><body BODY><svg></svg></body></html>')
 """
 
 
-def fake_browser(tmp_path: Path, body: str) -> Path:
+def fake_browser(tmp_path: Path, body: str, sandbox: str = "ok") -> Path:
     script = tmp_path / "browser.py"
-    script.write_text(FAKE_BROWSER.replace("BODY", body))
+    script.write_text(FAKE_BROWSER.replace("BODY", body).replace("SANDBOX", sandbox))
     launcher = tmp_path / "browser"
     launcher.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
     launcher.chmod(launcher.stat().st_mode | stat.S_IEXEC)
@@ -232,10 +235,15 @@ def fake_browser(tmp_path: Path, body: str) -> Path:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="shell launcher")
-def test_the_renderer_reads_the_picture_from_the_page(tmp_path: Path) -> None:
+def test_the_renderer_reads_the_picture_from_the_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(diagram_images_module, "_needs_no_sandbox", lambda: False)
     png = base64.b64encode(tiny_png()).decode()
     data = ChromiumRenderer(fake_browser(tmp_path, f'data-masterba-png="{png}"')).render("x")
     assert data is not None and png_size(data) == (400, 200)
+    aborts = fake_browser(tmp_path, f'data-masterba-png="{png}"', sandbox="abort")
+    assert ChromiumRenderer(aborts).render("x") is not None  # retried without the sandbox
     error = 'data-masterba-error="too large"'
     assert ChromiumRenderer(fake_browser(tmp_path, error)).render("x") is None
     not_png = base64.b64encode(b"nope").decode()
