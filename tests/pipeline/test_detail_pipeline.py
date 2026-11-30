@@ -265,3 +265,30 @@ def test_assign_detail_ids_numbers_everything_and_dedupes_links() -> None:
         (design_ref(2), detail_ref(1), "realizes"),
         (detail_ref(1), "TC-UT-0001", "tests"),
     ]
+
+
+def test_the_designer_sees_the_srs_and_the_basic_design_depth(with_basic: ProjectStore) -> None:
+    """Spec 33 section 4: SRS items and Basic Design facets reach the detail designer."""
+    _, designer, _, _ = detail(
+        with_basic, [login_detail_draft()], [login_unit_draft()], [qa_pass(), qa_pass()]
+    )
+    user = designer.calls[0].user
+    assert f"\n\n<srs>\n{srs_ref(1)} [functional]" in user
+    assert "    events: The events of this item." in user
+    _, content = get_document(with_basic, DETAIL_DOC_ID)
+    assert isinstance(content, DetailDesignContent)
+    assert content.items[1].facets == login_detail_draft().items[1].facets
+
+
+def test_a_detail_without_its_depth_goes_back(with_basic: ProjectStore) -> None:
+    full = login_detail_draft()
+    thin = DetailDesignDraft(
+        items=[full.items[0], full.items[1].model_copy(update={"facets": []}), *full.items[2:]]
+    )
+    result, designer, _, _ = detail(
+        with_basic, [thin, full], [login_unit_draft()], [qa_pass(), qa_pass()]
+    )
+    assert (result.status, result.rounds) == (TeamRunStatus.DONE, 2)
+    assert "item 2 (processing_step): facet processing (処理内容) is missing" in (
+        designer.calls[1].user
+    )

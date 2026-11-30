@@ -9,13 +9,21 @@ from typing import Annotated, Literal, cast, get_args
 
 from pydantic import Field, TypeAdapter, field_validator
 
-from masterba.models import PAYLOAD_BY_TYPE, Document, PayloadItem, TestSpecContent
+from masterba.models import (
+    PAYLOAD_BY_TYPE,
+    BasicDesignContent,
+    DetailDesignContent,
+    Document,
+    PayloadItem,
+    TestSpecContent,
+)
 from masterba.models.base import FrozenModel
 from masterba.models.enums import DocType, SectionKey
 from masterba.models.payloads import SECTIONS_BY_TYPE, TestExclusion
 from masterba.rendering.context import (
     CLASSIFICATION,
     DOC_TITLES,
+    FIELD_ROW_FIELDS,
     PUBLISHER,
     QUESTION_FIELDS,
     REVISION_FIELDS,
@@ -53,16 +61,44 @@ HEADER_SOURCES: dict[str, Callable[[Document, RenderContext], str | int | None]]
     "$project.company": lambda d, c: c.company,
 }
 
-ListSource = Literal["$revisions", "$trace", "$exclusions", "$questions"]
+ListSource = Literal["$revisions", "$trace", "$exclusions", "$questions", "$fields"]
 LIST_FIELDS: dict[str, frozenset[str]] = {
     "$revisions": REVISION_FIELDS,
     "$trace": TRACE_FIELDS,
     "$exclusions": frozenset(TestExclusion.model_fields),
     "$questions": QUESTION_FIELDS,
+    "$fields": FIELD_ROW_FIELDS,
 }
-# Derived item fields a table column may bind (spec 27 section 2).
+# Derived item fields a table column may bind (spec 27 section 2, spec 33 section 6).
 CODE_FIELD = "$code"
 VERIFIES_NAME_FIELD = "$verifies_name"
+DETAILS_FIELD = "$details"
+
+
+def is_design(doc_type: DocType) -> bool:
+    """Basic and Detail Design carry facets and item fields (spec 33)."""
+    return PAYLOAD_BY_TYPE[doc_type] in (BasicDesignContent, DetailDesignContent)
+
+
+def list_sources(doc_type: DocType) -> dict[str, frozenset[str]]:
+    """The list sources a template of this type may use, with their fields."""
+    sources = dict(LIST_FIELDS)
+    if PAYLOAD_BY_TYPE[doc_type] is not TestSpecContent:
+        sources.pop("$exclusions")
+    if not is_design(doc_type):
+        sources.pop("$fields")
+    return sources
+
+
+def derived_fields(doc_type: DocType) -> frozenset[str]:
+    """Derived item fields a column over this type's items may bind."""
+    known = {CODE_FIELD}
+    if PAYLOAD_BY_TYPE[doc_type] is TestSpecContent:
+        known.add(VERIFIES_NAME_FIELD)
+    if is_design(doc_type):
+        known.add(DETAILS_FIELD)
+    return frozenset(known)
+
 
 _CELL = r"^[A-Z]{1,3}[1-9][0-9]*$"
 _COLUMN = r"^[A-Z]{1,3}$"
@@ -162,13 +198,13 @@ def validate_bindings(bindings: Bindings, doc_type: DocType, sheet_map: dict[str
         for key in table.where:
             if key not in fields:
                 problems.append(f"where field {key!r} is not a {doc_type.value} item field")
-        known = set(fields) | {CODE_FIELD}
-        if PAYLOAD_BY_TYPE[doc_type] is TestSpecContent:
-            known.add(VERIFIES_NAME_FIELD)
+        known = set(fields) | derived_fields(doc_type)
         problems += _check_columns(table, bindings, known, f"a {doc_type.value} item field")
+    allowed_lists = list_sources(doc_type)
     for listed in bindings.lists:
-        if listed.source == "$exclusions" and PAYLOAD_BY_TYPE[doc_type] is not TestSpecContent:
-            problems.append(f"{doc_type.value} has no exclusions")
+        if listed.source not in allowed_lists:
+            what = "exclusions" if listed.source == "$exclusions" else "item fields ($fields)"
+            problems.append(f"{doc_type.value} has no {what}")
         known = set(LIST_FIELDS[listed.source])
         problems += _check_columns(listed, bindings, known, f"a {listed.source} field")
     for section in bindings.sections:

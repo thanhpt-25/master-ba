@@ -22,6 +22,7 @@ through the `submit_basic_design` tool call.
 | Every SRS item is realised | `validate_design_draft`: coverage check; failure goes back to the designer, no review is paid for |
 | No duplicate names within a kind | `validate_design_draft` |
 | The model never chooses ids | Items are numbered by position; `pipeline.basic.assign_basic_ids` assigns `DOC-BASIC_DESIGN-0001#item.n` |
-| Tester questions are answered | The designer puts the answer into the item description and lists it in `answers`; answers become `answer` messages in the mailbox |
-| Testable, no implementation detail | QA checklist `skills/qa-review/checklists/basic_design.toml` |
+| Tester questions are answered | The designer puts the answer into the facet it concerns and lists it in `answers`; answers become `answer` messages in the mailbox |
+| Required facets and item fields per kind (spec 33) | `agents/depth.py` `validate_depth` in `gate_design`; failure goes back to the designer |
+| Testable, no implementation detail, nothing left open that the input decides | QA checklist `skills/qa-review/checklists/basic_design.toml` (BD-02, BD-08, BD-09) |
 | Output language | Prompt gets an `Output language` section; the gate loosely checks the script |

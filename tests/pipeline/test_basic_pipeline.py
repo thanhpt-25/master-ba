@@ -364,3 +364,38 @@ def test_an_item_both_tested_and_excluded_no_longer_sends_the_tests_back(
         "part is enough.",
     ]
     assert len(result.question_ids) == 2
+
+
+def test_a_design_without_its_depth_goes_back_without_a_qa_call(
+    with_srs: ProjectStore,
+) -> None:
+    """Spec 33 section 2: a screen without events, checks or item fields is sent back."""
+    full = login_design_draft()
+    thin = BasicDesignDraft(
+        items=[full.items[0].model_copy(update={"facets": [], "data_fields": []}), *full.items[1:]]
+    )
+    result, designer, _, qa = basic(
+        with_srs, [thin, full], [login_test_draft()], [qa_pass(), qa_pass()]
+    )
+    assert (result.status, result.rounds) == (TeamRunStatus.DONE, 2)
+    assert "item 1 (screen): facet events (画面イベント) is missing" in designer.calls[1].user
+    assert "item 1 (screen): no item fields" in designer.calls[1].user
+    assert len(qa.calls) == 2
+
+
+def test_the_designer_sees_the_brd_and_the_stored_design_keeps_its_depth(
+    with_srs: ProjectStore,
+) -> None:
+    """Spec 33 sections 1 and 4."""
+    _, designer, tester, qa = basic(
+        with_srs, [login_design_draft()], [login_test_draft()], [qa_pass(), qa_pass()]
+    )
+    assert "\n\n<brd>\nREQ-0001 " in designer.calls[0].user
+    assert "    events: The events of this item." in qa.calls[0].user
+    assert "    field field 1: input | string | 10 | required" in tester.calls[0].user
+    _, design = get_document(with_srs, DESIGN_DOC_ID)
+    assert isinstance(design, BasicDesignContent)
+    assert design.items[0].facets == login_design_draft().items[0].facets
+    assert design.items[0].data_fields == login_design_draft().items[0].data_fields
+    sheet = load_workbook(with_srs.path / "xlsx" / "basic_design" / f"{DESIGN_DOC_ID}.v1.xlsx")
+    assert "項目定義" in sheet.sheetnames

@@ -22,6 +22,7 @@ from masterba.agents import (
     TestDraft,
     UnitTestDraft,
 )
+from masterba.agents.depth import DEPTH_BY_KIND
 from masterba.models import (
     BasicDesignContent,
     BasicDesignItem,
@@ -47,6 +48,7 @@ from masterba.models.enums import (
     Scope,
     SrsKind,
 )
+from masterba.models.payloads import ItemFacet, ItemField
 
 if TYPE_CHECKING:
     from masterba.trace_store import ProjectStore
@@ -367,6 +369,24 @@ def design_ref(n: int) -> str:
     return f"{DESIGN_DOC}#item.{n}"
 
 
+def full_depth(kind: BasicDesignKind | DetailDesignKind) -> dict[str, object]:
+    """Facets and item fields that pass the depth gate of `kind` (spec 33 section 2)."""
+    depth = DEPTH_BY_KIND[kind.value]
+    facets = [
+        ItemFacet(
+            key=key,
+            body="\n".join(f"{n}. Step {n} of {key.value}." for n in range(1, depth.min_steps + 1))
+            or f"The {key.value} of this item.",
+        )
+        for key in depth.facets
+    ]
+    fields = [
+        ItemField(name=f"field {n}", role="input", data_type="string", length="10", required=True)
+        for n in range(1, depth.min_fields + 1)
+    ]
+    return {"facets": facets, "data_fields": fields}
+
+
 def design_item(
     kind: BasicDesignKind, name: str, description: str, *realizes: int
 ) -> DraftDesignItem:
@@ -375,6 +395,7 @@ def design_item(
         name=name,
         description=description,
         realizes=[srs_ref(n) for n in realizes],
+        **full_depth(kind),  # type: ignore[arg-type]
     )
 
 
@@ -474,7 +495,11 @@ def detail_ref(n: int) -> str:
 
 def detail_item(kind: DetailDesignKind, name: str, spec: str, *refines: int) -> DraftDetailItem:
     return DraftDetailItem(
-        kind=kind, name=name, spec=spec, refines=[design_ref(n) for n in refines]
+        kind=kind,
+        name=name,
+        spec=spec,
+        refines=[design_ref(n) for n in refines],
+        **full_depth(kind),  # type: ignore[arg-type]
     )
 
 

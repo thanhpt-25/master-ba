@@ -381,6 +381,48 @@
       },
       {
         "cell": "B2",
+        "sheet": "fields",
+        "source": "$project.name",
+        "value_map": null
+      },
+      {
+        "cell": "D2",
+        "sheet": "fields",
+        "source": "$document.title",
+        "value_map": null
+      },
+      {
+        "cell": "F2",
+        "sheet": "fields",
+        "source": "$document.id",
+        "value_map": null
+      },
+      {
+        "cell": "H2",
+        "sheet": "fields",
+        "source": "$document.version_label",
+        "value_map": null
+      },
+      {
+        "cell": "D3",
+        "sheet": "fields",
+        "source": "$document.created_on",
+        "value_map": null
+      },
+      {
+        "cell": "F3",
+        "sheet": "fields",
+        "source": "$document.updated_on",
+        "value_map": null
+      },
+      {
+        "cell": "H3",
+        "sheet": "fields",
+        "source": "$document.status",
+        "value_map": "doc_status"
+      },
+      {
+        "cell": "B2",
         "sheet": "trace",
         "source": "$project.name",
         "value_map": null
@@ -477,6 +519,61 @@
           },
           {
             "col": "C",
+            "field": "item_name",
+            "value_map": null
+          },
+          {
+            "col": "D",
+            "field": "no",
+            "value_map": null
+          },
+          {
+            "col": "E",
+            "field": "name",
+            "value_map": null
+          },
+          {
+            "col": "F",
+            "field": "role",
+            "value_map": null
+          },
+          {
+            "col": "G",
+            "field": "data_type",
+            "value_map": null
+          },
+          {
+            "col": "H",
+            "field": "length",
+            "value_map": null
+          },
+          {
+            "col": "I",
+            "field": "required",
+            "value_map": null
+          },
+          {
+            "col": "J",
+            "field": "rule",
+            "value_map": null
+          }
+        ],
+        "numbering": {
+          "column": "A"
+        },
+        "sheet": "fields",
+        "source": "$fields",
+        "start_row": 8
+      },
+      {
+        "columns": [
+          {
+            "col": "B",
+            "field": "code",
+            "value_map": null
+          },
+          {
+            "col": "C",
             "field": "name",
             "value_map": null
           },
@@ -533,16 +630,21 @@
           },
           {
             "col": "E",
-            "field": "refines",
+            "field": "$details",
             "value_map": null
           },
           {
             "col": "F",
-            "field": "item_id",
+            "field": "refines",
             "value_map": null
           },
           {
             "col": "G",
+            "field": "item_id",
+            "value_map": null
+          },
+          {
+            "col": "H",
             "field": null,
             "value_map": null
           }
@@ -577,16 +679,21 @@
           },
           {
             "col": "E",
-            "field": "refines",
+            "field": "$details",
             "value_map": null
           },
           {
             "col": "F",
-            "field": "item_id",
+            "field": "refines",
             "value_map": null
           },
           {
             "col": "G",
+            "field": "item_id",
+            "value_map": null
+          },
+          {
+            "col": "H",
             "field": null,
             "value_map": null
           }
@@ -621,16 +728,21 @@
           },
           {
             "col": "E",
-            "field": "refines",
+            "field": "$details",
             "value_map": null
           },
           {
             "col": "F",
-            "field": "item_id",
+            "field": "refines",
             "value_map": null
           },
           {
             "col": "G",
+            "field": "item_id",
+            "value_map": null
+          },
+          {
+            "col": "H",
             "field": null,
             "value_map": null
           }
@@ -665,16 +777,21 @@
           },
           {
             "col": "E",
-            "field": "refines",
+            "field": "$details",
             "value_map": null
           },
           {
             "col": "F",
-            "field": "item_id",
+            "field": "refines",
             "value_map": null
           },
           {
             "col": "G",
+            "field": "item_id",
+            "value_map": null
+          },
+          {
+            "col": "H",
             "field": null,
             "value_map": null
           }
@@ -721,6 +838,7 @@
     "api": "API定義",
     "cover": "表紙",
     "db": "テーブル定義",
+    "fields": "項目定義",
     "history": "改訂履歴",
     "modules": "モジュール一覧",
     "overview": "概要",

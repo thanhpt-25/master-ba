@@ -2,11 +2,12 @@
 
 from dataclasses import dataclass
 
-from factories import FUNCTIONAL, doc_id, draft_req, make_test_item
+from factories import FUNCTIONAL, doc_id, draft_req, make_basic, make_basic_item, make_test_item
 from masterba.agents.requirements_analyst import BrdDraft, OpenQuestion
 from masterba.agents.srs_writer import DraftSrsItem, SrsDraft, SrsOpenQuestion
 from masterba.models import SrsContent, SrsItem, TestSpecContent
-from masterba.models.enums import DocLanguage, DocType, Level, SrsKind
+from masterba.models.enums import DocLanguage, DocType, FacetKey, Level, SrsKind
+from masterba.models.payloads import ItemFacet
 from masterba.quality import StyleFeedback, lint_brd_draft, lint_document, lint_srs_draft
 from masterba.quality.lint import lint_expected, lint_statement, lint_text
 
@@ -113,3 +114,23 @@ def test_style_feedback_is_capped() -> None:
     lines = StyleFeedback().feedback(Rounds(1, 5), findings)
     assert len(lines) == 13
     assert lines[-1] == "style: 3 more findings of the same kinds"
+
+
+def test_lint_document_checks_facets_but_not_quoted_messages() -> None:
+    """Spec 33 section 6: facet bodies are prose; a quoted message may be polite."""
+    item = make_basic_item(doc_id(DocType.BASIC_DESIGN), 1).model_copy(
+        update={
+            "description": "勤怠を入力する画面である。",
+            "facets": [
+                ItemFacet(
+                    key=FacetKey.ERRORS, body="承認済みの場合、「変更できません」を表示する。"
+                ),
+                ItemFacet(key=FacetKey.EVENTS, body="必要に応じて再表示します。"),
+            ],
+        }
+    )
+    found = lint_document(make_basic(item), JA)
+    assert sorted((f.ref, f.rule) for f in found) == [
+        (f"{item.item_id} events", "STY-01"),
+        (f"{item.item_id} events", "STY-06"),
+    ]

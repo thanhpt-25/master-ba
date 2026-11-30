@@ -126,7 +126,7 @@ def test_requests_time_out_instead_of_hanging(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-secret-value")
     monkeypatch.setattr(anthropic, "Anthropic", fake_client)
     AnthropicLLM("m")
-    assert captured["timeout"] == 180.0
+    assert captured["timeout"] == 600.0
     AnthropicLLM("m", timeout=5.0)
     assert captured["timeout"] == 5.0
 
@@ -140,4 +140,4 @@ def test_request_limits_come_from_the_environment(monkeypatch: pytest.MonkeyPatc
     with pytest.raises(LLMConfigError, match="MASTERBA_MAX_TOKENS"):
         AnthropicLLM(client=stub_client(StubMessages(tool_response({}))))
     monkeypatch.delenv("MASTERBA_MAX_TOKENS")
-    assert AnthropicLLM(client=stub_client(StubMessages(tool_response({}))))._max_tokens == 16000
+    assert AnthropicLLM(client=stub_client(StubMessages(tool_response({}))))._max_tokens == 32000

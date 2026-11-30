@@ -7,7 +7,7 @@ two cannot drift apart.
 from dataclasses import dataclass
 
 from masterba.models.enums import DocType, SectionKey
-from masterba.rendering.bindings import CODE_FIELD, VERIFIES_NAME_FIELD
+from masterba.rendering.bindings import CODE_FIELD, DETAILS_FIELD, VERIFIES_NAME_FIELD
 
 NUMBER_COL = "A"
 TITLE_CELL = "A1"
@@ -145,7 +145,8 @@ def _design_cols(code: str, body: str, field: str, upstream: str, refs: str) -> 
     return (
         Col(code, CODE_FIELD, 14),
         Col("名称", "name", 28),
-        Col(body, field, 60),
+        Col(body, field, 48),
+        Col("詳細仕様", DETAILS_FIELD, 64),
         Col(upstream, refs, 26),
         _MANAGED_ID,
         _REMARKS,
@@ -158,6 +159,29 @@ def _basic_cols(code: str) -> tuple[Col, ...]:
 
 def _detail_cols(code: str) -> tuple[Col, ...]:
     return _design_cols(code, "仕様", "spec", "詳細化元", "refines")
+
+
+# 項目定義: one row per item field of a design item (spec 33 section 6).
+_FIELD_COLS = (
+    Col("項目ID", "code", 14),
+    Col("名称", "item_name", 24),
+    Col("No.", "no", 6),
+    Col("項目名", "name", 24),
+    Col("区分", "role", 10),
+    Col("型", "data_type", 12),
+    Col("桁数", "length", 8),
+    Col("必須", "required", 6),
+    Col("仕様・備考", "rule", 48),
+)
+FIELDS_NOTE = "画面項目・IF項目・エンティティ項目の定義です。"
+DETAIL_FIELDS_NOTE = "テーブル列・API項目の定義です。"
+
+
+def _fields_sheet(note: str) -> SheetSpec:
+    return SheetSpec(
+        "fields", "項目定義", "各項目の型・桁数・必須・仕様", _FIELD_COLS, note=note,
+        source="$fields",
+    )  # fmt: skip
 
 
 JUDGEMENT_HEADER = "判定"
@@ -341,6 +365,7 @@ CATALOG: tuple[DocSpec, ...] = (
             _basic_cols("エンティティID"),
             _where(kind="data_entity"),
         ),
+        _fields_sheet(FIELDS_NOTE),
         SheetSpec(
             "diagrams",
             "システム構成図・業務フロー",
@@ -387,6 +412,7 @@ CATALOG: tuple[DocSpec, ...] = (
             _detail_cols("API ID"),
             _where(kind="api"),
         ),
+        _fields_sheet(DETAIL_FIELDS_NOTE),
     ),
     _test_spec(DocType.TEST_IT),
     _test_spec(DocType.TEST_ST),
