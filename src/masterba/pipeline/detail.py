@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from masterba.agents import checklist_path, load_checklist, review
+from masterba.agents.depth import validate_depth
+from masterba.agents.design_writer import active_srs_items, srs_view
 from masterba.agents.detail_writer import (
     DetailDesignDraft,
     active_basic_items,
@@ -33,6 +35,7 @@ from masterba.models import (
     DetailDesignContent,
     DetailDesignItem,
     Document,
+    SrsContent,
     TestCaseItem,
     TestExclusion,
     TestSpecContent,
@@ -40,6 +43,7 @@ from masterba.models import (
 )
 from masterba.models.enums import DocType, Level, LinkType, ReviewStage, TeamRunStatus
 from masterba.pipeline.basic import DESIGN_DOC_ID
+from masterba.pipeline.srs import SRS_DOC_ID
 from masterba.pipeline.stage import (
     KnowledgeOpener,
     Resume,
@@ -47,6 +51,7 @@ from masterba.pipeline.stage import (
     attach_knowledge,
     checkpoint_draft,
     checkpoint_feedback,
+    document_exists,
     kb_block,
     kb_citations,
     kb_gate,
@@ -106,6 +111,8 @@ def assign_detail_ids(
                 name=item.name,
                 spec=item.spec,
                 refines=refines,
+                facets=item.facets,
+                data_fields=item.data_fields,
                 kb_citations=item.kb_citations,
             )
         )
@@ -151,6 +158,14 @@ def assign_detail_ids(
     return DetailArtifacts(documents, tuple(unique_links(links)))
 
 
+def _srs_text(store: ProjectStore) -> str:
+    """The active SRS items, or "" when the project has no SRS (spec 33 section 4)."""
+    if not document_exists(store, SRS_DOC_ID):
+        return ""
+    _, srs = get_document(store, SRS_DOC_ID)
+    return srs_view(active_srs_items(srs)) if isinstance(srs, SrsContent) else ""
+
+
 def run_detail_design(
     store: ProjectStore,
     templates_root: Path,
@@ -182,6 +197,7 @@ def run_detail_design(
     reviewer = RecordingLLM(qa_llm or designer_llm, team)
     basic_text = basic_view(basic_items)
     basic_sections = upstream_sections_block(DESIGN_DOC_ID, content.sections)
+    srs_text = _srs_text(store)
     section_sources = {
         *(i.item_id for i in basic_items),
         *(section_ref(DESIGN_DOC_ID, s.key) for s in content.sections),
@@ -197,6 +213,7 @@ def run_detail_design(
             DETAIL_DOC_ID,
             references=kb_block(session, "designer", basic_text),
             upstream_sections=basic_sections,
+            srs=srs_text,
         ),
         write_tests=lambda detail, previous, feedback: write_unit_tests(
             tester,
@@ -223,6 +240,7 @@ def run_detail_design(
                 language=language,
                 screen_kind=None,
             ),
+            *validate_depth(d.items),
             *kb_gate(session, "designer", kb_citations(DETAIL_DOC_ID, d.items)),
         ],
         gate_tests=lambda d, t: [

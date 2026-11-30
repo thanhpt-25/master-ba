@@ -79,6 +79,22 @@ class QuestionRow:
 
 
 @dataclass(frozen=True)
+class FieldRow:
+    """One row of 項目定義: an item field of an active design item (spec 33 section 6)."""
+
+    item: str  # the item ref (管理ID)
+    code: str  # the item's display code
+    item_name: str
+    no: int
+    name: str
+    role: str | None  # None prints an empty cell
+    data_type: str | None
+    length: str | None
+    required: str | None  # ○ when required
+    rule: str | None
+
+
+@dataclass(frozen=True)
 class RenderContext:
     company: str | None = None
     author: str = AUTHOR
@@ -101,3 +117,4 @@ EMPTY_CONTEXT = RenderContext(author="")
 REVISION_FIELDS = frozenset({*(f.name for f in fields(Revision)), "version_label"})
 TRACE_FIELDS = frozenset(f.name for f in fields(TraceRow))
 QUESTION_FIELDS = frozenset(f.name for f in fields(QuestionRow))
+FIELD_ROW_FIELDS = frozenset(f.name for f in fields(FieldRow))

@@ -204,8 +204,8 @@ export ANTHROPIC_API_KEY=...            # required for real runs
 export ANTHROPIC_BASE_URL=...           # optional: an Anthropic-compatible gateway
 export MASTERBA_MODEL=...               # optional: default writer model
 export MASTERBA_QA_MODEL=...            # optional: separate, ideally stronger, QA model
-export MASTERBA_REQUEST_TIMEOUT=900     # optional: seconds per request (default 180)
-export MASTERBA_MAX_TOKENS=32000        # optional: output tokens per call (default 16000)
+export MASTERBA_REQUEST_TIMEOUT=900     # optional: seconds per request (default 600)
+export MASTERBA_MAX_TOKENS=32000        # optional: output tokens per call (default 32000)
 export MASTERBA_EMBED_MODEL=BAAI/bge-m3 # optional: embedding model for the rag extra
 ```
 

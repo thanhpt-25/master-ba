@@ -200,6 +200,18 @@ def lint_srs_draft(draft: SrsDraft, language: DocLanguage) -> list[Finding]:
     return found
 
 
+_QUOTED = re.compile(r"「[^」]*」")
+
+
+def _facet_findings(
+    item: BasicDesignItem | DetailDesignItem, language: DocLanguage
+) -> Iterable[Finding]:
+    """Facet bodies are prose too (spec 33); quoted message texts are left out (です/ます)."""
+    for facet in item.facets:
+        ref = f"{item.item_id} {facet.key.value}"
+        yield from lint_text(ref, _QUOTED.sub("「」", facet.body), language)
+
+
 def _item_findings(item: object, language: DocLanguage) -> Iterable[Finding]:
     if isinstance(item, BrdItem):
         yield from lint_text(item.item_id, item.description, language)
@@ -210,8 +222,10 @@ def _item_findings(item: object, language: DocLanguage) -> Iterable[Finding]:
             yield from lint_nfr(item.item_id, item.statement)
     elif isinstance(item, BasicDesignItem):
         yield from lint_text(item.item_id, item.description, language)
+        yield from _facet_findings(item, language)
     elif isinstance(item, DetailDesignItem):
         yield from lint_text(item.item_id, item.spec, language)
+        yield from _facet_findings(item, language)
     elif isinstance(item, TestCaseItem):
         yield from lint_expected(item.test_id, item.expected, language)
         yield from lint_text(item.test_id, item.expected, language, vague=False)

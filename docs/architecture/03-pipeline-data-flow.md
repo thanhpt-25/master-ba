@@ -122,10 +122,10 @@ detail is found while the design can still change.
 | | |
 |---|---|
 | Command | `masterba run basic --project PRJ-001 [--test-model M]` |
-| Reads | `DOC-SRS-0001`, active items only. It refuses if the SRS has none. |
-| Designer | `basic-design` (skill `basic-design-from-srs`). Output: a `BasicDesignDraft` of items of kind function, screen, interface or data entity, each listing the SRS items it `realizes`; plus `answers` to tester questions. |
+| Reads | `DOC-SRS-0001`, active items only. It refuses if the SRS has none. The designer also gets the BRD's in-scope requirements as background (`<brd>`, spec 33). |
+| Designer | `basic-design` (skill `basic-design-from-srs`). Output: a `BasicDesignDraft` of items of kind function, screen, interface or data entity, each listing the SRS items it `realizes`, with `facets` (処理内容, 入力チェック, エラー処理 ...) and `data_fields` (項目定義) per kind (spec 33); plus `answers` to tester questions. |
 | Tester | `basic-test-design` (skill `test-design-v-mapping`). Output: a `TestDraft` with `it_cases` (verify design items), `st_cases` (verify SRS items), `exclusions` (an item deliberately left untested, with a reason) and `questions` for the designer. |
-| Design gate | `validate_design_draft`: every realised SRS item exists and is active; no duplicate name within a kind; **every active SRS item is realised by some design item**; language check |
+| Design gate | `validate_design_draft`: every realised SRS item exists and is active; no duplicate name within a kind; **every active SRS item is realised by some design item**; language check; `validate_depth`: each item has the facets and item fields its kind requires (spec 33) |
 | Test gate | `validate_test_draft`: every `verifies` reference resolves; **every design item has an IT case or an exclusion, and every SRS item has an ST case or an exclusion**; no item is both tested and excluded (before the gate, `tidy_test_draft` drops the exclusion of a tested item, notes it as advisory and asks its reason as a customer question); questions refer to design items |
 | QA | two reviews per round: the design against the `basic_design` checklist, then the tests against the `tests` checklist (upstream for the tests is the SRS plus the design) |
 | Assigns | `DOC-BASIC_DESIGN-0001#item.n`; `DOC-TEST_IT-0001#item.n` with `TC-IT-0001...`; `DOC-TEST_ST-0001#item.n` with `TC-ST-0001...`. Exclusions go to the IT or the ST document by the prefix of the excluded reference. |
@@ -140,10 +140,10 @@ unchanged), one level down the V.
 | | |
 |---|---|
 | Command | `masterba run detail --project PRJ-001 [--test-model M]` |
-| Reads | `DOC-BASIC_DESIGN-0001`, active items only |
+| Reads | `DOC-BASIC_DESIGN-0001`, active items only, with their facets and item fields; the SRS items as `<srs>` (spec 33) |
 | Designer | `detail-design` (skill `detail-design-from-basic`). Output: items of kind module, processing step, DB table or API, each naming the Basic Design items it `refines` |
 | Tester | `unit-test-design` (skill `unit-test-design`). Output: UT cases verifying detail items, exclusions, questions |
-| Gates | `validate_detail_draft` (every Basic Design item is refined, references resolve) and `validate_unit_test_draft` (every detail item has a UT case or an exclusion; `tidy_unit_test_draft` drops the exclusion of a tested item first, as for Basic Design) |
+| Gates | `validate_detail_draft` (every Basic Design item is refined, references resolve), `validate_depth` (spec 33) and `validate_unit_test_draft` (every detail item has a UT case or an exclusion; `tidy_unit_test_draft` drops the exclusion of a tested item first, as for Basic Design) |
 | QA | the `detail_design` and `unit_tests` checklists |
 | Writes | `DOC-DETAIL_DESIGN-0001`, `DOC-TEST_UT-0001`, `realizes` links from Basic Design item to detail item, `tests` links from detail item to its `TC-UT-####`, two workbooks, the run record |
 

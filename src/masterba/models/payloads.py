@@ -10,6 +10,7 @@ from masterba.models.enums import (
     DetailDesignKind,
     DiagramKind,
     DocType,
+    FacetKey,
     ItemStatus,
     Level,
     Scope,
@@ -42,11 +43,52 @@ class SrsItem(PayloadItem):
     derives_from: list[ReqId] = Field(default_factory=list)
 
 
+class ItemFacet(FrozenModel):
+    """One labelled heading of a design item: 処理内容, 入力チェック, エラー処理 ... (spec 33)."""
+
+    key: FacetKey
+    body: str = Field(min_length=1)
+
+
+# The heading each facet prints with, in the order a reviewer reads them (spec 33 section 1).
+FACET_LABELS: dict[FacetKey, str] = {
+    FacetKey.ACTOR: "利用者・権限",
+    FacetKey.TRIGGER: "起動契機",
+    FacetKey.EVENTS: "画面イベント",
+    FacetKey.INPUT: "入力",
+    FacetKey.PROCESSING: "処理内容",
+    FacetKey.OUTPUT: "出力",
+    FacetKey.EXCHANGE: "連携仕様",
+    FacetKey.OPERATIONS: "公開操作",
+    FacetKey.VALIDATION: "入力チェック",
+    FacetKey.ERRORS: "エラー処理・例外",
+    FacetKey.MESSAGES: "メッセージ",
+    FacetKey.TRANSACTION: "トランザクション・排他",
+    FacetKey.DATA_LIFECYCLE: "データ保持・削除",
+    FacetKey.BUSINESS_RULES: "業務ルール",
+    FacetKey.NON_FUNCTIONAL: "非機能（性能・セキュリティ・運用）",
+    FacetKey.OPEN_POINTS: "未決事項",
+}
+
+
+class ItemField(FrozenModel):
+    """One row of a design item's definition table: 画面項目, IF項目, 列 (spec 33)."""
+
+    name: str = Field(min_length=1)
+    role: str = ""  # 区分: 入力, 表示, ボタン, 要求, 応答, 列 ...
+    data_type: str = ""
+    length: str = ""
+    required: bool | None = None
+    rule: str = ""  # チェック・編集仕様・備考
+
+
 class BasicDesignItem(PayloadItem):
     kind: BasicDesignKind
     name: str = Field(min_length=1)
     description: str
     realizes: list[ReqOrItemRef] = Field(default_factory=list)
+    facets: list[ItemFacet] = Field(default_factory=list)
+    data_fields: list[ItemField] = Field(default_factory=list)
 
 
 class DetailDesignItem(PayloadItem):
@@ -54,6 +96,8 @@ class DetailDesignItem(PayloadItem):
     name: str = Field(min_length=1)
     spec: str
     refines: list[ItemRef] = Field(default_factory=list)
+    facets: list[ItemFacet] = Field(default_factory=list)
+    data_fields: list[ItemField] = Field(default_factory=list)
 
 
 class TestCaseItem(PayloadItem):

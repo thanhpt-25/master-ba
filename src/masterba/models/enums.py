@@ -123,6 +123,27 @@ class DiagramKind(StrEnum):
     WIREFRAME = "wireframe"  # 画面イメージ (plain text, not Mermaid)
 
 
+class FacetKey(StrEnum):
+    """A labelled heading of a design item (spec 33 section 1); labels in rendering/context.py."""
+
+    ACTOR = "actor"  # 利用者・権限
+    TRIGGER = "trigger"  # 起動契機
+    INPUT = "input"  # 入力
+    PROCESSING = "processing"  # 処理内容
+    OUTPUT = "output"  # 出力
+    VALIDATION = "validation"  # 入力チェック
+    ERRORS = "errors"  # エラー処理・例外
+    MESSAGES = "messages"  # メッセージ
+    EVENTS = "events"  # 画面イベント
+    EXCHANGE = "exchange"  # 連携仕様
+    OPERATIONS = "operations"  # 公開操作
+    TRANSACTION = "transaction"  # トランザクション・排他
+    DATA_LIFECYCLE = "data_lifecycle"  # データ保持・削除
+    BUSINESS_RULES = "business_rules"  # 業務ルール
+    NON_FUNCTIONAL = "non_functional"  # 非機能（性能・セキュリティ・運用）
+    OPEN_POINTS = "open_points"  # 未決事項
+
+
 class DetailDesignKind(StrEnum):
     MODULE = "module"
     PROCESSING_STEP = "processing_step"

@@ -3,9 +3,23 @@
     "BasicDesignItem": {
       "additionalProperties": false,
       "properties": {
+        "data_fields": {
+          "items": {
+            "$ref": "#/$defs/ItemField"
+          },
+          "title": "Data Fields",
+          "type": "array"
+        },
         "description": {
           "title": "Description",
           "type": "string"
+        },
+        "facets": {
+          "items": {
+            "$ref": "#/$defs/ItemFacet"
+          },
+          "title": "Facets",
+          "type": "array"
         },
         "item_id": {
           "pattern": "^DOC-(?:BRD|SRS|BASIC_DESIGN|DETAIL_DESIGN|TEST_IT|TEST_ST|TEST_UT|TEST_UAT)-\\d{4}#item\\.\\d+$",
@@ -135,6 +149,97 @@
         "sources"
       ],
       "title": "DocumentSection",
+      "type": "object"
+    },
+    "FacetKey": {
+      "description": "A labelled heading of a design item (spec 33 section 1); labels in rendering/context.py.",
+      "enum": [
+        "actor",
+        "trigger",
+        "input",
+        "processing",
+        "output",
+        "validation",
+        "errors",
+        "messages",
+        "events",
+        "exchange",
+        "operations",
+        "transaction",
+        "data_lifecycle",
+        "business_rules",
+        "non_functional",
+        "open_points"
+      ],
+      "title": "FacetKey",
+      "type": "string"
+    },
+    "ItemFacet": {
+      "additionalProperties": false,
+      "description": "One labelled heading of a design item: 処理内容, 入力チェック, エラー処理 ... (spec 33).",
+      "properties": {
+        "body": {
+          "minLength": 1,
+          "title": "Body",
+          "type": "string"
+        },
+        "key": {
+          "$ref": "#/$defs/FacetKey"
+        }
+      },
+      "required": [
+        "key",
+        "body"
+      ],
+      "title": "ItemFacet",
+      "type": "object"
+    },
+    "ItemField": {
+      "additionalProperties": false,
+      "description": "One row of a design item's definition table: 画面項目, IF項目, 列 (spec 33).",
+      "properties": {
+        "data_type": {
+          "default": "",
+          "title": "Data Type",
+          "type": "string"
+        },
+        "length": {
+          "default": "",
+          "title": "Length",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "required": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Required"
+        },
+        "role": {
+          "default": "",
+          "title": "Role",
+          "type": "string"
+        },
+        "rule": {
+          "default": "",
+          "title": "Rule",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "ItemField",
       "type": "object"
     },
     "ItemStatus": {
