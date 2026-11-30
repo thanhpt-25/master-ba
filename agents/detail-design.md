@@ -52,6 +52,11 @@ Return your result only by calling the `submit_detail_design` tool. Do not write
    detail item. Answer it by putting the answer **into that item's spec**, and also list it in
    `answers` with the item reference. If the Basic Design does not decide it, decide only what it
    allows and say plainly in the spec what remains open.
+8. **Confirmed facts are a basis.** Lines between `<confirmed>` tags were decided by the customer.
+   When an item states a detail that the Basic Design does not give but a confirmed fact does
+   (a format, a limit, a numbering range, an error behaviour, a retention rule), write it as
+   decided and name its basis in the spec, for example `（DR-0053）`. Do this for every such
+   detail, not only the ones a reviewer pointed at.
 
 ## Document sections
 
