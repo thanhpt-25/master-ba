@@ -68,7 +68,7 @@ from masterba.pipeline import (
 )
 from masterba.quality.report import project_quality, to_markdown
 from masterba.questions.answer import answer_question, withdraw_question
-from masterba.rendering import RenderError
+from masterba.rendering import RenderError, markdown_filename, render_bytes, render_markdown
 from masterba.rendering.registers import register_bytes, register_filename
 from masterba.team import ResumeError
 from masterba.trace_store import (
@@ -76,6 +76,7 @@ from masterba.trace_store import (
     TraceStoreError,
     create_project,
     get_decision_record,
+    get_document,
     get_dr_extra,
     get_question,
     list_decision_records,
@@ -196,11 +197,20 @@ def build_parser() -> argparse.ArgumentParser:
     quality.add_argument("--project", type=_project_id, required=True)
     quality.add_argument("--out", type=Path, default=None, help="write Markdown here")
     export = commands.add_parser(
-        "export", help="write the change register (変更管理台帳) or the Q&A register (QA管理表)"
+        "export",
+        help="write the change register (変更管理台帳), the Q&A register (QA管理表) "
+        "or one document as Excel or Markdown",
     )
-    export.add_argument("register", choices=["changes", "questions"])
+    export.add_argument("register", choices=["changes", "questions", "document"])
     export.add_argument("--project", type=_project_id, required=True)
-    export.add_argument("--out", type=Path, default=None, help="default: <project>_<name>.xlsx")
+    export.add_argument("--doc", default=None, help="with document: the document id")
+    export.add_argument("--version", type=int, default=None, help="with document: default latest")
+    export.add_argument(
+        "--format", choices=["xlsx", "md"], default="xlsx", help="with document: default xlsx"
+    )
+    export.add_argument(
+        "--out", type=Path, default=None, help="default: <project>_<name>.xlsx or <DOC>.v<n>.<ext>"
+    )
     _add_template_parsers(commands)
     add_project_parsers(commands)
     add_kb_parsers(commands, _project_id)
@@ -554,7 +564,23 @@ def _init_project(args: argparse.Namespace, root: Path) -> int:
     return 0
 
 
-def _export(args: argparse.Namespace, store: ProjectStore) -> int:
+def _export_document(args: argparse.Namespace, store: ProjectStore, root: Path) -> int:
+    if not args.doc:
+        raise ValueError("export document needs --doc")
+    doc, _ = get_document(store, args.doc, args.version)
+    if args.format == "md":
+        out = args.out or Path(markdown_filename(doc))
+        out.write_text(render_markdown(store, doc.id, doc.version), encoding="utf-8")
+    else:
+        out = args.out or Path(f"{doc.id}.v{doc.version}.xlsx")
+        out.write_bytes(render_bytes(store, doc.id, root / "templates", doc.version))
+    _emit({"document": doc.id, "version": doc.version, "format": args.format, "path": str(out)})
+    return 0
+
+
+def _export(args: argparse.Namespace, store: ProjectStore, root: Path) -> int:
+    if args.register == "document":
+        return _export_document(args, store, root)
     out = args.out or Path(register_filename(store, args.register))
     out.write_bytes(register_bytes(store, args.register))
     _emit({"register": args.register, "path": str(out)})
@@ -625,7 +651,7 @@ ON_PROJECT: dict[str, ProjectHandler] = {
     "question": _dispatch_question,
     "review": lambda a, _, root, llm: dispatch_review(a, root, llm),
     "dr": _dispatch_dr,
-    "export": lambda a, store, *_: _export(a, store),
+    "export": lambda a, store, root, *_: _export(a, store, root),
     "quality": lambda a, store, *_: _quality(a, store),
     "run": _run_stage,
 }

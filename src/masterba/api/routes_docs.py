@@ -16,7 +16,7 @@ from masterba.diff import Classification
 from masterba.library.switch import ISSUED
 from masterba.models import payload_items
 from masterba.models.enums import QuestionOrigin, QuestionStatus
-from masterba.rendering import RenderError, render_bytes
+from masterba.rendering import RenderError, markdown_filename, render_bytes, render_markdown
 from masterba.rendering.history import build_context
 from masterba.rendering.preview import preview_sheets
 from masterba.rendering.registers import Register, register_bytes, register_filename
@@ -143,6 +143,19 @@ def download_xlsx(
         data,
         media_type=XLSX,
         headers={"Content-Disposition": f'attachment; filename="{path.name}"'},
+    )
+
+
+@router.get("/documents/{doc_id}/markdown", dependencies=[Viewer])
+def download_markdown(store: Store, doc_id: str, version: int | None = None) -> Response:
+    """The document as Markdown with a Mermaid trace diagram (spec 31); writes nothing."""
+    checked("doc", doc_id)
+    chosen = _version(store, doc_id, version)
+    doc, _ = get_document(store, doc_id, chosen)
+    return Response(
+        render_markdown(store, doc_id, chosen).encode("utf-8"),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{markdown_filename(doc)}"'},
     )
 
 

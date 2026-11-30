@@ -870,6 +870,8 @@ export const JA = {
   "Read the sheets, then approve or reject.": "各シートを確認し、承認または差し戻してください。",
   "Reject with comments…": "コメントを付けて差し戻す…",
   "Excel": "Excel",
+  "Markdown": "Markdown",
+  "Markdown with a Mermaid trace diagram": "Markdown（Mermaid のトレース関連図付き）",
   "Compare": "差分",
   "Latest": "最新",
   "{n} lines": "{n} 行",

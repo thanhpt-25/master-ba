@@ -149,3 +149,19 @@ def test_a_download_renders_the_current_state_and_writes_nothing(
     downstream = [trace.cell(row=r, column=5).value for r in range(8, trace.max_row + 1)]
     assert any(isinstance(v, str) and "DOC-SRS-0001" in v for v in downstream)
     assert viewer.get(f"{P}/registers/changes.xlsx").status_code == 200
+
+
+def test_a_viewer_downloads_markdown_and_nothing_is_written(
+    seeded_client: ClientFor, seeded_root: object
+) -> None:
+    viewer = seeded_client("viewer")
+    before = _head(str(seeded_root))
+    reply = viewer.get(f"{P}/documents/DOC-SRS-0001/markdown", params={"version": 1})
+    assert reply.status_code == 200
+    assert reply.headers["content-type"] == "text/markdown; charset=utf-8"
+    assert 'filename="DOC-SRS-0001.v1.md"' in reply.headers["content-disposition"]
+    assert reply.text.startswith("---\ndocument: DOC-SRS-0001\n")
+    assert "```mermaid\nflowchart LR\n" in reply.text
+    assert _head(str(seeded_root)) == before
+    missing = viewer.get(f"{P}/documents/DOC-SRS-0001/markdown", params={"version": 9})
+    assert missing.status_code == 404
