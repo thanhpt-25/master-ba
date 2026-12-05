@@ -353,9 +353,13 @@ def test_a_schema_error_from_the_tester_goes_back_to_the_tester(team: Team) -> N
     team.finish(TeamRunStatus.DONE)
 
 
-def test_a_schema_error_that_never_goes_away_escalates_at_the_round_limit(team: Team) -> None:
+def test_a_schema_error_that_never_goes_away_escalates_as_a_gate_stall(team: Team) -> None:
+    # Spec 37: three unusable answers in a row end the run before the round limit.
     assert run(team, Flaky(design_failures=99)) is None
-    assert team.escalations == ["max rounds reached (3)", UNUSABLE]
+    assert team.escalations == [
+        "no progress: the designer gate failed 3 times without fewer errors",
+        UNUSABLE,
+    ]
 
 
 def test_new_blocking_issues_after_the_first_review_are_downgraded_for_each_role(

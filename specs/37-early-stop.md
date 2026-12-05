@@ -16,7 +16,7 @@ Per role (`writer`, `designer`, `tester`), the loop counts consecutive drafts th
 
 ## 2. QA stall
 
-Besides the identical-set rule, the run is escalated with `no progress: QA blockers did not go down in 2 reviews` when two consecutive reviews after the first one each have at least as many blocking issues as the review before them (b1 <= b2 <= b3). Customer questions are not counted (they have their own budget, spec 35).
+Besides the identical-set rule, the run is escalated with `no progress: QA blockers of the <artifact> did not go down in 2 reviews` when three consecutive reviews of the same artifact (the draft; or the design, or the tests) have blocker counts that never go down (b1 <= b2 <= b3, b3 > 0). Since `Team.settle` keeps later blockers within the first review's set, a level count means QA is swapping blockers, which the identical-set rule does not see. A review that is skipped (the tests review of spec 35 section 1.4) records nothing. Customer questions are not counted (they have their own budget, spec 35).
 
 ## 3. Budget before a call
 
@@ -29,7 +29,7 @@ No patch-mode revisions (writers returning only changed items); that is the next
 ## Acceptance criteria
 
 1. Three failing designer drafts with non-decreasing error counts escalate the run without a fourth designer call; a run whose error count goes down keeps going.
-2. Three QA reviews with blocker counts 3, 3, 4 escalate the run; 3, 2, 2 does not.
+2. Three QA reviews of one artifact with blocker counts 2, 2, 2 (different sets) escalate the run; 3, 2, 2 does not.
 3. A designer call whose last cost exceeds the remaining budget is not made; the run escalates with the budget message.
 4. Every escalation keeps the checkpoint, so `--resume` with more rounds or budget continues where it stopped.
 5. `uv run pytest`, `ruff`, `mypy` pass; docs `04` and `11-code-map` describe the stops.

@@ -133,7 +133,10 @@ def test_gate_errors_in_every_round_escalate_without_ever_calling_qa(team: Team)
     script = Script([], gates=[["bad"], ["bad"], ["bad"]])
     assert run(team, script) is None
     assert script.reviews == 0
-    assert team.escalations == ["max rounds reached (3)", "bad"]
+    assert team.escalations == [
+        "no progress: the writer gate failed 3 times without fewer errors",
+        "bad",
+    ]
 
 
 def test_budget_stops_before_the_qa_call_once_the_writer_used_it_up(store: ProjectStore) -> None:
@@ -235,11 +238,14 @@ def test_a_schema_error_keeps_the_feedback_that_was_already_pending(team: Team) 
     assert script.writes[1] == (Draft(text="draft 1"), [f"[BRD-01] {REF}: Split it.", UNUSABLE])
 
 
-def test_a_schema_error_in_every_round_escalates_after_max_rounds(team: Team) -> None:
+def test_a_schema_error_in_every_round_escalates_as_a_gate_stall(team: Team) -> None:
     script = Failing([], failures=99)
     assert run(team, script) is None
     assert (script.calls, script.reviews) == (3, 0)
-    assert team.escalations == ["max rounds reached (3)", UNUSABLE]
+    assert team.escalations == [
+        "no progress: the writer gate failed 3 times without fewer errors",
+        UNUSABLE,
+    ]
 
 
 def test_a_blocking_issue_that_is_new_after_the_first_review_is_downgraded(team: Team) -> None:
