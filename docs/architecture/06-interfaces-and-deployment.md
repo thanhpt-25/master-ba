@@ -29,7 +29,7 @@ CLI refuses to run outside a work tree that can commit (only `doctor` runs witho
 
 | Command | Purpose |
 |---|---|
-| `doctor [--init]` | check git, the work tree, the default templates, dashboard users and the model key; `--init` prepares an empty folder (git init, `.gitignore`, templates) |
+| `doctor [--init]` | check git, the work tree, the default templates, dashboard users, the model key and the diagram browser; `--init` prepares an empty folder (git init, `.gitignore`, templates) |
 | `init-project --project PRJ-001 [--language ja\|en] [--rounds STAGE=N] [--no-review-gates]` | create a project and its `project.json`; review gates are on unless turned off |
 | `run brd --project P --input FILE` | intake (`.txt`, `.md`, `.docx`, `.pdf`, `.xlsx`) to BRD |
 | `run srs --project P` | BRD to SRS |
@@ -342,6 +342,18 @@ flowchart LR
   フロー, 処理一覧, テーブル定義), the preview JSON carries them as `sheets[].diagrams` (shown as
   source), and a workbook with diagrams ends with a 図一覧 sheet holding the sources. Propagation
   keeps diagrams unchanged.
+- **Diagram pictures in workbooks (spec 34).** `rendering/diagram_images.py` draws each Mermaid
+  diagram as a PNG with a local headless Chromium or Chrome (`MASTERBA_CHROMIUM`, else found on
+  `PATH`, in `/Applications` or in the Playwright cache) on a local page that loads the vendored
+  `vendor/mermaid.min.js.gz` (Mermaid 12.4.0); the page paints the SVG on a canvas and puts the
+  PNG in the DOM (`--dump-dom`), so one browser run per diagram and nothing from the network.
+  Pictures are cached by `diagram_key` (Mermaid version, kind, source) in
+  `projects/<id>/diagrams/<key>.png` and committed with the workbook (`write_rendered`), so
+  re-rendering gives the same bytes on any machine; `render_bytes` reads the cache and draws
+  missing pictures in memory. `engine._place_pictures` puts each picture on the sheet of its kind
+  (else on 図一覧) under a caption and a 対象 line, a printed page each, sized to one A4 landscape
+  page; rows with wrapped text above get an explicit height so LibreOffice does not draw the
+  picture over them. No browser: no pictures, 図一覧 as before, `doctor` warns.
 - **Bindings are parsed into typed models when a template is loaded,** so a malformed template fails
   at load, not halfway through a render. Templates also carry a `max_cell_length` validation rule at
   Excel's cell limit.
@@ -418,7 +430,7 @@ flowchart LR
 
 | Piece | Detail |
 |---|---|
-| `Dockerfile` | multi-stage; the builder installs dependencies with uv from `uv.lock` (no dev tools); the final image is `python:3.11-slim` with git, a non-root user `masterba` (UID and GID are build arguments so files on the bind mount belong to the host user), `/work` as the working folder, entrypoint `masterba --root /work`, default command `doctor` |
+| `Dockerfile` | multi-stage; the builder installs dependencies with uv from `uv.lock` (no dev tools); the final image is `python:3.11-slim` with git (and Chromium with `fonts-noto-cjk` for diagram pictures unless built with `DIAGRAMS=0`, spec 34), a non-root user `masterba` (UID and GID are build arguments so files on the bind mount belong to the host user), `/work` as the working folder, entrypoint `masterba --root /work`, default command `doctor` |
 | `compose.yaml` | one service; the port is published on `127.0.0.1` only because the dashboard has local accounts and no TLS; `.env` is read if present; the git author is passed as `GIT_AUTHOR_*` variables (the container has no git config); `host.docker.internal` reaches a gateway on the host; a health check calls `/api/health` |
 | Secrets | the key lives in `.env` (gitignored) or the shell; the image holds none, and CI scans for it |
 | Model cache | `HF_HOME=/models` on the named volume `model-cache`; an image built with `EXTRAS=rag` downloads the embedding model there once (`kb setup`); `torch` comes from the CPU-only index on Linux |

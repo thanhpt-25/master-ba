@@ -13,8 +13,12 @@ COPY . .
 RUN uv sync --frozen --no-dev ${EXTRAS:+--extra "$EXTRAS"}
 
 FROM python:3.11-slim
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends git \
+# DIAGRAMS=1 (default) adds Chromium and Japanese fonts, so workbooks get diagram pictures
+# (spec 34); DIAGRAMS=0 keeps the image about 350 MB smaller and lists diagram sources only.
+ARG DIAGRAMS=1
+RUN extra=""; if [ "$DIAGRAMS" = 1 ]; then extra="chromium fonts-noto-cjk"; fi \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends git $extra \
     && rm -rf /var/lib/apt/lists/*
 ARG UID=1000
 ARG GID=1000

@@ -15,7 +15,7 @@ from masterba.models import (
     payload_items,
     payload_sections,
 )
-from masterba.models.enums import DiagramKind, DocType
+from masterba.models.enums import DiagramKind
 from masterba.rendering.bindings import HEADER_SOURCES
 from masterba.rendering.catalog import (
     COVER_ROWS,
@@ -28,25 +28,9 @@ from masterba.rendering.catalog import (
     SheetSpec,
     doc_spec,
 )
-from masterba.rendering.context import DIAGRAM_TITLES, DOC_TITLES, RenderContext
+from masterba.rendering.context import DIAGRAM_SHEETS, DIAGRAM_TITLES, DOC_TITLES, RenderContext
 from masterba.rendering.engine import _list_rows, _matches, field_value
 from masterba.rendering.formatting import format_value
-
-# The sheet a diagram is printed under (spec 31 section 6.4).
-DIAGRAM_SHEETS: dict[DocType, dict[DiagramKind, str]] = {
-    DocType.BASIC_DESIGN: {
-        DiagramKind.SCREEN_FLOW: "screen_flow",
-        DiagramKind.WIREFRAME: "screens",
-        DiagramKind.SEQUENCE: "diagrams",
-        DiagramKind.ER: "diagrams",
-        DiagramKind.SYSTEM: "diagrams",
-    },
-    DocType.DETAIL_DESIGN: {
-        DiagramKind.SEQUENCE: "steps",
-        DiagramKind.FLOW: "steps",
-        DiagramKind.ER: "db",
-    },
-}
 
 
 def diagram_view(diagram: DocumentDiagram, context: RenderContext) -> dict[str, Any]:

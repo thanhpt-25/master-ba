@@ -1,8 +1,16 @@
 """Render a stored document into the project folder and commit it (spec 02 section 3)."""
 
+from dataclasses import replace
 from pathlib import Path
 
-from masterba.models import Document, Payload
+from masterba.models import Document, Payload, payload_diagrams
+from masterba.rendering.context import RenderContext
+from masterba.rendering.diagram_images import (
+    CACHE_DIR,
+    DiagramRenderer,
+    default_renderer,
+    diagram_images,
+)
 from masterba.rendering.engine import render_document
 from masterba.rendering.history import build_context
 from masterba.rendering.markdown import markdown_document
@@ -27,8 +35,42 @@ def render_bytes(
     doc, content = get_document(store, doc_id, version)
     company = company_id or get_config(store).company_id
     template = resolve_template(templates_root, company, doc.type)
-    context = build_context(store, doc, content)
+    context, _ = with_pictures(store, content, build_context(store, doc, content), write=False)
     return workbook_bytes(render_document(doc, content, template, context))
+
+
+def with_pictures(
+    store: ProjectStore,
+    content: Payload,
+    context: RenderContext,
+    write: bool,
+    renderer: DiagramRenderer | None = None,
+) -> tuple[RenderContext, list[Path]]:
+    """`context` with the diagram pictures of `content` (spec 34), and the cache files written.
+
+    The renderer is looked up only when a picture is missing from `projects/<id>/diagrams/`.
+    """
+    diagrams = payload_diagrams(content)
+    if not diagrams:
+        return context, []
+    cache_dir = store.path / CACHE_DIR
+    lazy = _LazyRenderer(renderer)
+    images, written = diagram_images(diagrams, cache_dir, lazy, write)
+    return replace(context, images=images), written
+
+
+class _LazyRenderer:
+    """Finds the browser on the first picture that is not cached."""
+
+    def __init__(self, renderer: DiagramRenderer | None) -> None:
+        self._renderer = renderer
+        self._looked = renderer is not None
+
+    def render(self, source: str) -> bytes | None:
+        if not self._looked:
+            self._renderer = default_renderer()
+            self._looked = True
+        return self._renderer.render(source) if self._renderer else None
 
 
 def xlsx_path(store: ProjectStore, doc: Document) -> Path:
@@ -53,6 +95,8 @@ def write_rendered(
     template = resolve_template(templates_root, company_id, doc.type)
     md_template = resolve_markdown_template(templates_root, company_id, doc.type)
     context = build_context(store, doc, content, revised_by)
+    # Pictures are drawn first: a cache file is harmless if the render below fails.
+    context, pictures = with_pictures(store, content, context, write=True)
     # Both are rendered before anything is written, so a failure leaves no file behind.
     files = {
         xlsx_path(store, doc): workbook_bytes(render_document(doc, content, template, context)),
@@ -62,7 +106,7 @@ def write_rendered(
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
     workbook, markdown = files
-    return [workbook, markdown]
+    return [workbook, markdown, *pictures]
 
 
 def render_to_project(

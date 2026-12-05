@@ -19,6 +19,12 @@ def _git(repo: Path, *args: str) -> str:
     return done.stdout
 
 
+@pytest.fixture(autouse=True)
+def _no_diagram_browser(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test starts a browser unless it asks for one (spec 34 section 4)."""
+    monkeypatch.setenv("MASTERBA_CHROMIUM", "off")
+
+
 @pytest.fixture
 def git_repo(tmp_path: Path) -> Path:
     _git(tmp_path, "init", "-q", "-b", "main")

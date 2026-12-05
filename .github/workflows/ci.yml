@@ -66,6 +66,9 @@ jobs:
           docker run --rm "${env[@]}" -v "$work:/work" masterba:ci init-project --project PRJ-001
           test "$(git -C "$work" log -1 --format=%an)" = CI
           test "$(docker run --rm --entrypoint id masterba:ci -u)" != 0
+      - name: The image draws diagrams (spec 34)
+        run: |
+          docker run --rm --entrypoint python masterba:ci -c 'from masterba.rendering.diagram_images import default_renderer, png_size; r = default_renderer(); assert r is not None; assert png_size(r.render("flowchart LR\n  A[開始] --> B[終了]") or b"")'
       - name: No key in the image
         run: |
           if docker history --no-trunc masterba:ci | grep -E 'ANTHROPIC_API_KEY=[^ "]'; then exit 1; fi

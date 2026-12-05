@@ -45,6 +45,7 @@ def test_a_prepared_root_passes_and_warns_only_about_the_key(
         "ok   ignores",
         "ok   guard",
         "warn model",
+        "warn diagrams",  # the suite runs with MASTERBA_CHROMIUM=off
     ]
 
 
@@ -117,3 +118,16 @@ def test_init_refuses_a_folder_that_is_not_empty(
     assert doctor(tmp_path, "--init") == 1
     assert "is not empty" in capsys.readouterr().err
     assert not (tmp_path / ".git").exists()
+
+
+def test_doctor_names_the_diagram_browser(
+    git_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    browser = tmp_path / "chrome"
+    browser.write_text("")
+    monkeypatch.setenv("MASTERBA_CHROMIUM", str(browser))
+    doctor(git_repo)
+    assert f"ok   diagrams: drawn with {browser}" in capsys.readouterr().out
