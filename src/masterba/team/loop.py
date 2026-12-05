@@ -131,7 +131,8 @@ def run_writer_review(
         team.hold_objection("writer", blocking)
         team.issues_raised += len(blocking)
         open_blocking = len(blocking)
-        if outcome.blocking_questions:
+        if outcome.blocking_questions and not blocking:
+            # Spec 35 section 1.4: with issues the writer can fix, the round goes on first.
             team.waiting_for_input = True
             team.escalate(
                 [
@@ -139,10 +140,7 @@ def run_writer_review(
                     + "; ".join(question.text for question in outcome.blocking_questions)
                 ]
             )
-            feedback = [
-                *(format_issue(issue) for issue in blocking),
-                "Revise the impacted requirements using the confirmed customer answers.",
-            ]
+            feedback = ["Revise the impacted requirements using the confirmed customer answers."]
             team.save_checkpoint({"draft": draft}, {"writer": feedback})
             return None
         if not blocking:

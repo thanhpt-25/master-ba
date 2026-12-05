@@ -8,6 +8,8 @@ Avoid spending another full writer/QA round when the current blocker needs a cus
 
 ## Decisions
 
+Amended by spec 35 section 1.4: a blocker that needs the customer ends the run as `waiting_for_input` only once the issues the writer can fix are fixed, and a waiting run records no QA objections as questions.
+
 1. A QA issue marked `customer_question: true` and still blocking after checklist severity is applied means the team must wait for input. It is recorded as a `qa_blocker` question, the validated draft is checkpointed, no business artifact is committed, and the run ends `waiting_for_input`.
 2. Answering or withdrawing every `qa_blocker` question for that run unlocks Resume. Resume continues the same run with its checkpoint, confirmed facts and cumulative token count. Starting a new run while the unanswered blocker exists is refused.
 3. A repair has made no progress when the same non-empty set of `(checklist_id, ref)` blockers remains after a writer revision. Stop then as `escalated` with a `no progress` reason; do not spend the remaining configured rounds on the same feedback.

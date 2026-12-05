@@ -114,3 +114,50 @@ def test_only_stable_references_are_stored(store: ProjectStore) -> None:
 def test_the_origin_is_kept(store: ProjectStore) -> None:
     record(store, draft("QA still objects.", origin=QuestionOrigin.QA_BLOCKER))
     assert get_question(store, "Q-0001").origin is QuestionOrigin.QA_BLOCKER
+
+
+def _stopped_run(store: ProjectStore, status: str) -> tuple[object, object]:
+    from masterba.models import TeamRun
+    from masterba.models.enums import TeamRunStatus
+    from masterba.team import Team
+
+    team = Team.open(store, DocType.BASIC_DESIGN, max_rounds=3, token_budget=None)
+    blocker = QuestionDraft(origin=QuestionOrigin.QA_BLOCKER, refs=[], text="BD-02: Which limit?")
+    team.offer_questions("qa", [blocker])
+    from masterba.agents import QaIssue
+
+    team.hold_objection(
+        "designer",
+        [QaIssue(checklist_id="BD-01", severity="blocking", message="Add the output.", ref=None)],
+    )
+    run = TeamRun(
+        run_id=team.run_id,
+        stage=DocType.BASIC_DESIGN,
+        trigger="initial",
+        status=TeamRunStatus(status),
+        rounds=1,
+        issues_raised=1,
+        issues_resolved=0,
+        escalations=[],
+        tokens_used=1,
+        token_budget=None,
+        customer_questions=[],
+        resumed=0,
+    )
+    return team, run
+
+
+def test_a_waiting_run_records_its_customer_questions_but_no_objections(
+    store: ProjectStore,
+) -> None:
+    from masterba.questions import record_run_questions
+
+    team, run = _stopped_run(store, "waiting_for_input")
+    assert len(record_run_questions(team, run).ids) == 1  # type: ignore[arg-type]
+
+
+def test_an_escalated_run_records_the_objections_too(store: ProjectStore) -> None:
+    from masterba.questions import record_run_questions
+
+    team, run = _stopped_run(store, "escalated")
+    assert len(record_run_questions(team, run).ids) == 2  # type: ignore[arg-type]
