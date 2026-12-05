@@ -7,6 +7,7 @@ from typing import TypeVar
 
 from pydantic import BaseModel
 
+from masterba.agents.qa_reviewer import Checklist
 from masterba.agents.test_writer import DroppedExclusion, dropped_note, scope_question
 from masterba.knowledge import KnowledgeSession
 from masterba.knowledge.reference import RenderedBlock
@@ -84,6 +85,11 @@ def tidied(tidy: tuple[M, list[DroppedExclusion]], language: DocLanguage) -> Tid
         notes=tuple(dropped_note(d) for d in dropped),
         questions=tuple(scope_question(d, language) for d in dropped),
     )
+
+
+def keeps_blocking(*checklists: Checklist) -> set[str]:
+    """The checks whose late blocking issues stay blocking (spec 39)."""
+    return {c.id for checklist in checklists for c in checklist.checks if c.keeps_blocking}
 
 
 def tidied_design(tidy: tuple[M, list[str]]) -> TidiedDesign[M]:

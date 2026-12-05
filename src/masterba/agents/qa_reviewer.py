@@ -39,6 +39,8 @@ class Check(FrozenModel):
     requires_reference: bool = False
     # Spec 35: false for checks about test detail, which the customer does not decide.
     may_ask_customer: bool = True
+    # Spec 39: a late blocking issue of this check stays blocking (coverage, contradiction).
+    keeps_blocking: bool = False
 
 
 class Checklist(FrozenModel):

@@ -15,6 +15,7 @@ text = "Where a design or SRS item states a limit with a value, or names an erro
 [[checks]]
 id = "TS-03"
 severity = "blocking"
+keeps_blocking = true
 may_ask_customer = false
 text = "Each case verifies exactly the items it names and relies on no behaviour, figure or message that the design or the SRS does not state."
 
@@ -38,5 +39,6 @@ text = "Cases are not duplicated and do not test several unrelated things at onc
 [[checks]]
 id = "TS-KB"
 severity = "blocking"
+keeps_blocking = true
 requires_reference = true
 text = "A draft statement contradicts a passage in the knowledge block when it gives a different value, name, term, number, unit or rule for the same subject, or negates what the passage states. A statement on a subject no passage mentions is not a contradiction. Name exactly one item in ref, the passage refs in chunk_refs, and quote the contradicting statement."

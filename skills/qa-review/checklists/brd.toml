@@ -28,6 +28,7 @@ text = "An item is marked out of scope only when the intake itself excludes, pos
 [[checks]]
 id = "BRD-06"
 severity = "blocking"
+keeps_blocking = true
 text = "No two items duplicate or contradict each other, and nothing is invented that the intake does not support."
 
 [[checks]]
@@ -38,5 +39,6 @@ text = "A document section (background 背景・目的, constraints 制約事項
 [[checks]]
 id = "BRD-KB"
 severity = "blocking"
+keeps_blocking = true
 requires_reference = true
 text = "A draft statement contradicts a passage in the knowledge block when it gives a different value, name, term, number, unit or rule for the same subject, or negates what the passage states. A statement on a subject no passage mentions is not a contradiction. Name exactly one item in ref, the passage refs in chunk_refs, and quote the contradicting statement."

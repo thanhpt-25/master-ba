@@ -352,7 +352,9 @@ class _Loop(Generic[D, T]):
         team.write("qa", "qa-report", outcome.report)
         self._done(task)
         blocking: list[QaIssue] = []
-        issues, limited = team.settle(owner, outcome.report.issues)
+        artifact = {"designer": "design", "tester": "tests"}.get(owner, owner)
+        changed = team.changed_refs.get(artifact, set())
+        issues, limited = team.settle(owner, outcome.report.issues, changed)
         if outcome.blocking_questions:
             self.input_questions[owner] = list(outcome.blocking_questions)
         for issue in issues:

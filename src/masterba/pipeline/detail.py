@@ -58,6 +58,7 @@ from masterba.pipeline.stage import (
     kb_gate,
     kb_refs,
     kb_text,
+    keeps_blocking,
     latest_version,
     make_document,
     open_team,
@@ -193,6 +194,7 @@ def run_detail_design(
     team, checkpoint = open_team(
         store, DocType.DETAIL_DESIGN, {DESIGN_DOC_ID: latest_version(store, DESIGN_DOC_ID)}, resume
     )
+    team.keeps_blocking = keeps_blocking(design_checklist, tests_checklist)
     attach_knowledge(team, session)
     designer = RecordingLLM(designer_llm, team)
     tester = RecordingLLM(tester_llm or designer_llm, team)
