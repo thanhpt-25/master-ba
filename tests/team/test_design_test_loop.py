@@ -488,3 +488,56 @@ def test_a_configuration_error_of_any_role_raises(team: Team, role: str) -> None
 
     with pytest.raises(LLMConfigError):
         run(team, Unconfigured())
+
+
+def customer_question(ref: str = D_REF) -> QuestionDraft:
+    return QuestionDraft(refs=[ref], text="X-1: Which limit applies?")
+
+
+def asking_design_review(script: Script, *, with_issue: list[bool]) -> None:
+    """The i-th design review asks the customer a blocking question, with an issue or without."""
+    question = customer_question()
+
+    def review(design: Design) -> QaReview:
+        i = script.design_reviews
+        script.design_reviews += 1
+        issues = [issue(D_REF3, "Add the output.")] if i < len(with_issue) and with_issue[i] else []
+        if i < len(with_issue):
+            return QaReview(
+                QaReport(issues=issues),
+                8,
+                2,
+                1,
+                question_drafts=(question,),
+                blocking_questions=(question,),
+            )
+        return QaReview(QaReport(), 8, 2, 1)
+
+    script.review_design = review  # type: ignore[method-assign]
+
+
+def test_the_designer_fixes_its_own_issues_before_the_run_waits(team: Team) -> None:
+    script = Script()
+    asking_design_review(script, with_issue=[True, False])
+    assert run(team, script) is None
+    assert team.waiting_for_input
+    assert team.rounds == 2  # round 1 went back to the designer, round 2 only had the question
+    assert any("Add the output." in line for line in script.design_calls[1])
+    assert script.test_reviews == 0  # tests of a design that is about to change are not reviewed
+
+
+def test_a_question_alone_waits_at_once(team: Team) -> None:
+    script = Script()
+    asking_design_review(script, with_issue=[False])
+    assert run(team, script) is None
+    assert (team.rounds, script.design_reviews, script.test_reviews) == (1, 1, 0)
+    assert team.waiting_for_input
+
+
+def test_a_waiting_run_records_no_objections_as_questions(team: Team) -> None:
+    script = Script()
+    asking_design_review(script, with_issue=[True, False])
+    run(team, script)
+    team.hold_objection("designer", [issue(D_REF3)])
+    assert [q.text for q in team.collected_questions(escalated=False)] == [customer_question().text]
+    assert len(team.collected_questions(escalated=True)) == 2

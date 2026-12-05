@@ -334,3 +334,29 @@ def test_a_failed_qa_request_escalates_instead_of_raising(team: Team) -> None:
 
     assert run(team, QaDown([])) is None
     assert team.escalations[0].startswith("model request failed in qa: ")
+
+
+def test_a_writer_fixes_its_own_issues_before_the_run_waits(team: Team) -> None:
+    question = QuestionDraft(refs=[REF], text="BRD-01: Which tax rate applies?")
+
+    class Asking(Script):
+        def review(self, draft: Draft) -> QaReview:
+            self.reviews += 1
+            if self.reviews == 1:
+                return QaReview(
+                    block("Name the actor."),
+                    8,
+                    2,
+                    1,
+                    question_drafts=(question,),
+                    blocking_questions=(question,),
+                )
+            return QaReview(
+                QaReport(), 8, 2, 1, question_drafts=(question,), blocking_questions=(question,)
+            )
+
+    script = Asking([])
+    assert run(team, script) is None
+    assert team.waiting_for_input and team.rounds == 2
+    assert script.reviews == 2
+    assert any("Name the actor." in line for line in script.writes[1][1])

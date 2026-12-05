@@ -60,8 +60,9 @@ def record_questions(
 
 
 def record_run_questions(team: Team, run: TeamRun) -> Recorded:
-    """Record what a finished run left open; stopped runs also include QA objections."""
-    drafts = team.collected_questions(
-        escalated=run.status in {TeamRunStatus.ESCALATED, TeamRunStatus.WAITING_FOR_INPUT}
-    )
+    """Record what a finished run left open; an escalated run also includes QA objections.
+
+    A run waiting for input records its customer questions only (spec 35 section 1.4).
+    """
+    drafts = team.collected_questions(escalated=run.status is TeamRunStatus.ESCALATED)
     return record_questions(team.store, run.run_id, run.stage, drafts)

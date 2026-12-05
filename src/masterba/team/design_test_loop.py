@@ -341,20 +341,27 @@ class _Loop(Generic[D, T]):
         team = self.team
         assert self.design is not None and self.tests is not None
         design, tests = self.design, self.tests
+        self.input_questions = {}
         in_design = self._review_one(
             "designer", "Review design", lambda: self.hooks.review_design(design)
         )
         if in_design is None:
             return _Next.ESCALATED
-        if self.input_questions:
+        if self.input_questions and not in_design:
             return self._wait_for_input()
-        in_tests = self._review_one(
-            "tester", "Review tests", lambda: self.hooks.review_tests(design, tests)
-        )
-        if in_tests is None:
-            return _Next.ESCALATED
-        if self.input_questions:
-            return self._wait_for_input()
+        if in_design and self.input_questions:
+            # Spec 35 section 1.4: the designer fixes its own issues before the run waits; the
+            # tests are written against a design that is about to change, so QA skips them.
+            in_tests: list[QaIssue] = []
+        else:
+            reviewed = self._review_one(
+                "tester", "Review tests", lambda: self.hooks.review_tests(design, tests)
+            )
+            if reviewed is None:
+                return _Next.ESCALATED
+            in_tests = reviewed
+            if self.input_questions and not (in_design or in_tests):
+                return self._wait_for_input()
         found = len(in_design) + len(in_tests)
         team.issues_raised += found
         self.open_blocking = found

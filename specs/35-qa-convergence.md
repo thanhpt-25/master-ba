@@ -56,7 +56,17 @@ When QA raises more questions than the budget allows:
 5. **Answers are decisions.** Answering a question, deferred or not, records a clarification Decision Record exactly as spec 13 section 4 does today, so every answer is a traceable, official decision of the customer and reaches the agents as a confirmed fact on the next run.
 
 
-### 1.4 What stays
+### 1.4 Repair before waiting, and objections are not questions of a waiting run
+
+The first live run on a copy of PRJ-001 (RUN-0026, 2026-12-05) stopped `waiting_for_input` at the first QA review: 5 customer questions within the budget, and 11 blocking issues the designer could fix itself. The run waited at once (spec 16), the designer got no round to fix its issues, and 10 of them were filed in the ledger as `qa_blocker` questions "Specify the missing detail or accept the draft as it is" (the escalation objections of spec 13 section 3). The customer was asked to settle what the designer should have fixed.
+
+1. **Repair first.** When a review has blocking customer questions *and* blocking issues that name a change, the run does not wait yet. The issues go back to their roles as an ordinary round (the questions are already in the ledger and in `qa_asked`). The run waits only when the review has blocking customer questions and nothing else blocks. In the Basic and Detail loop the tests review is skipped in a round where the design has blocking issues of its own, as the tests would be written again anyway.
+2. **No objections for a waiting run.** `waiting_for_input` records the customer questions only. QA objections are recorded as questions (spec 13 section 3) only when the run ends `escalated`.
+3. The no-progress rule of spec 16 is unchanged: the same blocking set twice in a row still escalates.
+
+Spec 16 decision 1 changes accordingly: a blocker that needs the customer ends the run as `waiting_for_input` once the other blockers are fixed.
+
+### 1.5 What stays
 
 Spec 16 is unchanged: a `qa_blocker` within the budget still checkpoints the run as `waiting_for_input`, and Resume after the answer continues the same run. Answered and withdrawn questions still count toward the budget, so a resumed run cannot ask five more.
 
@@ -108,6 +118,8 @@ Tokens per run, issues and the questions of the run are already in the run summa
 - [x] The same `(checklist_id, ref)` customer question raised in two rounds of one run is recorded once (`Team.limit_questions`, which both team loops call).
 - [x] An issue with `customer_question: true` on a check with `may_ask_customer = false` is recorded as writer feedback, not as a question, with a mailbox note.
 - [x] With a budget of 5 and eight candidate questions (two blocking), the five first in order are asked in the run and three are deferred; a deferred blocking question does not stop the run. All eight are in the ledger and in the QA管理表. Resume does not reset the count.
+- [x] A review with customer questions and designer-fixable blocking issues does not wait: the issues go back for a round, and the run waits in the first review with only questions left (both loops).
+- [x] A `waiting_for_input` run records no QA objections as questions; an `escalated` run still does.
 - [x] A budget outside 5 to 10 in `project.json` is rejected on load of the config.
 - [x] Answering a deferred question records a clarification Decision Record like any other answer (an unchanged path: a deferred question is an ordinary open ledger question).
 - [x] TS-07 phrases are found by the gate; the `tests` checklist no longer contains TS-07; checklist texts of TS-01 and TS-02 match section 2.
