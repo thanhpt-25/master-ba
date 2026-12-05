@@ -17,7 +17,7 @@ Spec 35 made QA converge, but the live run of 2026-12-05 (RUN-0025, PRJ-001 copy
 `BasicDesignDraft` and `DetailDesignDraft` get a before-validator `salvage` (shared in `agents/salvage.py`):
 
 - An entry of `items` whose `kind` is `section`, with `key`, `body` and `sources`, is moved to `sections`; with another shape it is dropped.
-- Keys an item does not define are removed from the item; an `answers` list found on an item is lifted to the top level `answers` (the ref defaults to the item's own ref when missing is not possible before ids exist, so an answer without `ref` is dropped).
+- Keys an item does not define are removed from the item; an `answers` list found on an item is lifted to the top level `answers` when each entry has a `ref` and a `text`; other entries are dropped.
 - Everything else is unchanged, so a draft that was valid stays byte-identical.
 
 Dropping or moving is noted in the run's advisory list ("designer output repaired: ..."), so QA and the owner can see it.
