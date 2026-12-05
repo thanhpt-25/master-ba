@@ -171,6 +171,8 @@ class Team:
     deferred: set[tuple[str, str | None]] = field(default_factory=set)
     # Spec 35: "delta" shows QA only what changed since the artifact's previous review.
     qa_scope: str = "full"
+    # Spec 38: "patch" asks designers and testers for patches from the second draft on.
+    revision_mode: str = "full"
     reviewed_lines: dict[str, dict[str, str]] = field(default_factory=dict)
     facts: Callable[[], str] = lambda: ""  # the confirmed block for model calls (spec 13 section 5)
     objections: dict[str, list[QaIssue]] = field(default_factory=dict)

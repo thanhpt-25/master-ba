@@ -227,6 +227,7 @@ def run_basic_design(
             references=kb_block(session, "designer", srs_text),
             upstream_sections=srs_sections,
             brd=brd_text,
+            patch=team.revision_mode == "patch",
         ),
         write_tests=lambda design, previous, feedback: write_tests(
             tester,
@@ -241,6 +242,7 @@ def run_basic_design(
             references=kb_block(
                 session, "tester", f"{srs_text}\n{design_view(design, DESIGN_DOC_ID)}"
             ),
+            patch=team.revision_mode == "patch",
         ),
         gate_design=lambda d: [
             *validate_design_draft(d, srs_items, DESIGN_DOC_ID, language),

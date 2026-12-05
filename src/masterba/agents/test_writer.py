@@ -11,6 +11,7 @@ from masterba.agents.design_writer import (
     design_view,
     srs_view,
 )
+from masterba.agents.patch import PATCH_INSTRUCTION, apply_items, keep, route, run_patch
 from masterba.agents.requirements_analyst import (
     REPO_ROOT,
     language_problem,
@@ -24,6 +25,7 @@ from masterba.models.ids import ItemRef
 from masterba.models.knowledge import KbCitation
 
 PROMPT_PATH = REPO_ROOT / "agents" / "basic-test-design.md"
+PATCH_TOOL_NAME = "submit_tests_patch"
 TOOL_NAME = "submit_tests"
 _LANGUAGE_INSTRUCTION = {
     DocLanguage.JA: "Write every precondition, input, step, expected result, reason and question "
@@ -66,6 +68,51 @@ class TestDraft(FrozenModel):
     st_cases: list[DraftTestCase] = Field(default_factory=list)
     exclusions: list[DraftExclusion] = Field(default_factory=list)
     questions: list[DesignQuestion] = Field(default_factory=list)
+
+
+class CaseReplacement(FrozenModel):
+    ref: ItemRef
+    case: DraftTestCase
+
+
+class TestPatch(FrozenModel):
+    """A revision (spec 38): changed, added and removed cases; None keeps a list as it was."""
+
+    __test__ = False  # not a pytest class
+
+    replace: list[CaseReplacement] = Field(default_factory=list)
+    add_it: list[DraftTestCase] = Field(default_factory=list)
+    add_st: list[DraftTestCase] = Field(default_factory=list)
+    remove: list[ItemRef] = Field(default_factory=list)
+    exclusions: list[DraftExclusion] | None = None
+    questions: list[DesignQuestion] | None = None
+
+
+def apply_test_patch(
+    previous: TestDraft, patch: TestPatch, it_doc_id: str, st_doc_id: str
+) -> TestDraft:
+    """`previous` with `patch` applied; refs are routed to IT or ST by their document id."""
+    docs = (it_doc_id, st_doc_id)
+    replaced = route([(r.ref, r.case) for r in patch.replace], docs)
+    removed = route([(ref, ref) for ref in patch.remove], docs)
+    return TestDraft(
+        it_cases=apply_items(
+            previous.it_cases,
+            it_doc_id,
+            replaced[it_doc_id],
+            [ref for ref, _ in removed[it_doc_id]],
+            patch.add_it,
+        ),
+        st_cases=apply_items(
+            previous.st_cases,
+            st_doc_id,
+            replaced[st_doc_id],
+            [ref for ref, _ in removed[st_doc_id]],
+            patch.add_st,
+        ),
+        exclusions=keep(patch.exclusions, previous.exclusions),
+        questions=keep(patch.questions, previous.questions),
+    )
 
 
 def cases_view(draft: TestDraft, it_doc_id: str, st_doc_id: str) -> str:
@@ -272,6 +319,7 @@ def write_tests(
     system_prompt: str | None = None,
     *,
     references: str = "",
+    patch: bool = False,
 ) -> LLMResult[TestDraft]:
     """One tester call: first tests, or a revision with the pending feedback."""
     user = (
@@ -285,11 +333,15 @@ def write_tests(
         user += (
             f"\n\n<previous_tests>\n{cases_view(previous, it_doc_id, st_doc_id)}\n"
             f"</previous_tests>\n\nThe previous tests were sent back for these reasons:\n"
-            f"{listing}\nReturn corrected, complete tests."
+            f"{listing}\n{PATCH_INSTRUCTION if patch else 'Return corrected, complete tests.'}"
         )
-    return llm.generate(
-        system=system_prompt_for(language, system_prompt),
-        user=user,
-        output=TestDraft,
-        tool_name=TOOL_NAME,
-    )
+    system = system_prompt_for(language, system_prompt)
+    if previous is not None and patch:
+        before = previous
+        return run_patch(
+            lambda: llm.generate(
+                system=system, user=user, output=TestPatch, tool_name=PATCH_TOOL_NAME
+            ),
+            lambda p: apply_test_patch(before, p, it_doc_id, st_doc_id),
+        )
+    return llm.generate(system=system, user=user, output=TestDraft, tool_name=TOOL_NAME)

@@ -216,6 +216,7 @@ def run_detail_design(
             references=kb_block(session, "designer", basic_text),
             upstream_sections=basic_sections,
             srs=srs_text,
+            patch=team.revision_mode == "patch",
         ),
         write_tests=lambda detail, previous, feedback: write_unit_tests(
             tester,
@@ -229,6 +230,7 @@ def run_detail_design(
             references=kb_block(
                 session, "tester", f"{basic_text}\n{detail_view(detail, DETAIL_DOC_ID)}"
             ),
+            patch=team.revision_mode == "patch",
         ),
         gate_design=lambda d: [
             *validate_detail_draft(d, basic_items, DETAIL_DOC_ID, language),

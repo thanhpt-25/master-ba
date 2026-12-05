@@ -8,6 +8,7 @@ from pydantic import Field, model_validator
 from masterba.agents.depth import depth_view
 from masterba.agents.design_writer import DesignAnswer
 from masterba.agents.diagrams import DraftDiagram, diagrams_view
+from masterba.agents.patch import PATCH_INSTRUCTION, PatchError, apply_items, keep, run_patch
 from masterba.agents.requirements_analyst import (
     REPO_ROOT,
     language_problem,
@@ -25,12 +26,22 @@ from masterba.models.payloads import ItemFacet, ItemField
 
 PROMPT_PATH = REPO_ROOT / "agents" / "detail-design.md"
 TOOL_NAME = "submit_detail_design"
+PATCH_TOOL_NAME = "submit_detail_design_patch"
 _LANGUAGE_INSTRUCTION = {
     DocLanguage.JA: "Write every `name`, `spec`, facet body, item field, section body, diagram "
     "title and answer text in Japanese (日本語), in the plain である style.",
     DocLanguage.EN: "Write every `name`, `spec`, facet body, item field, section body, diagram "
     "title and answer text in English.",
 }
+
+_FULL_REVISION = (
+    "Return a corrected, complete detail design. Put the answer to every tester "
+    "question into the spec of the item it concerns and also list it in `answers`."
+)
+_PATCH_REVISION = (
+    f"{PATCH_INSTRUCTION} Put the answer to every tester question into the spec of the item "
+    "it concerns (a `replace`) and also list it in `answers`."
+)
 
 
 class DraftDetailItem(FrozenModel):
@@ -53,6 +64,39 @@ class DetailDesignDraft(FrozenModel):
     @classmethod
     def _salvage(cls, data: Any) -> Any:
         return salvage_draft(data, DraftDetailItem.model_fields.keys())
+
+
+class DetailItemReplacement(FrozenModel):
+    ref: ItemRef
+    item: DraftDetailItem
+
+
+class DetailDesignPatch(FrozenModel):
+    """A revision (spec 38): changed, added and removed items; None keeps a list as it was."""
+
+    replace: list[DetailItemReplacement] = Field(default_factory=list)
+    add: list[DraftDetailItem] = Field(default_factory=list)
+    remove: list[ItemRef] = Field(default_factory=list)
+    answers: list[DesignAnswer] | None = None
+    sections: list[DraftSection] | None = None
+    diagrams: list[DraftDiagram] | None = None
+
+
+def apply_detail_patch(
+    previous: DetailDesignDraft, patch: DetailDesignPatch, doc_id: str
+) -> DetailDesignDraft:
+    """`previous` with `patch` applied; `PatchError` when it names an unknown item."""
+    items = apply_items(
+        previous.items, doc_id, [(r.ref, r.item) for r in patch.replace], patch.remove, patch.add
+    )
+    if not items:
+        raise PatchError("the patch removes every item")
+    return DetailDesignDraft(
+        items=items,
+        answers=keep(patch.answers, previous.answers),
+        sections=keep(patch.sections, previous.sections),
+        diagrams=keep(patch.diagrams, previous.diagrams),
+    )
 
 
 def active_basic_items(content: BasicDesignContent) -> list[BasicDesignItem]:
@@ -141,6 +185,7 @@ def write_detail(
     references: str = "",
     upstream_sections: str = "",
     srs: str = "",
+    patch: bool = False,
 ) -> LLMResult[DetailDesignDraft]:
     """One designer call: a first detail design, or a revision with the pending feedback."""
     user = f"<basic_design>\n{basic_view(basic_items)}\n</basic_design>"
@@ -152,14 +197,24 @@ def write_detail(
         user += f"\n\n{references}"
     if previous is not None:
         listing = "\n".join(f"- {f}" for f in feedback)
+        ask_for = _PATCH_REVISION if patch else _FULL_REVISION
         user += (
             f"\n\n<previous_design>\n{detail_view(previous, doc_id)}\n</previous_design>\n\n"
-            f"The previous detail design was sent back for these reasons:\n{listing}\n"
-            "Return a corrected, complete detail design. Put the answer to every tester question "
-            "into the spec of the item it concerns and also list it in `answers`."
+            f"The previous detail design was sent back for these reasons:\n{listing}\n{ask_for}"
         )
     system = system_prompt_for(language, system_prompt)
-    first = llm.generate(system=system, user=user, output=DetailDesignDraft, tool_name=TOOL_NAME)
+    if previous is not None and patch:
+        before = previous
+        first = run_patch(
+            lambda: llm.generate(
+                system=system, user=user, output=DetailDesignPatch, tool_name=PATCH_TOOL_NAME
+            ),
+            lambda p: apply_detail_patch(before, p, doc_id),
+        )
+    else:
+        first = llm.generate(
+            system=system, user=user, output=DetailDesignDraft, tool_name=TOOL_NAME
+        )
 
     def ask(draft: DetailDesignDraft, missing: list[str]) -> LLMResult[DetailDesignDraft]:
         return llm.generate(

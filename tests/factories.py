@@ -3,7 +3,7 @@
 import struct
 import zlib
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from masterba.agents import (
     BasicDesignDraft,
@@ -63,6 +63,7 @@ def make_config(
     language: DocLanguage = DocLanguage.EN,
     max_rounds: int = 3,
     token_budget: int | None = None,
+    revision_mode: Literal["patch", "full"] = "full",
 ) -> ProjectConfig:
     return ProjectConfig(
         project_id=project_id,
@@ -70,6 +71,8 @@ def make_config(
         document_language=language,
         team_max_rounds=max_rounds,
         team_token_budget=token_budget,
+        # Most tests script whole drafts for revisions; spec 38 patch tests set "patch".
+        revision_mode=revision_mode,
     )
 
 
