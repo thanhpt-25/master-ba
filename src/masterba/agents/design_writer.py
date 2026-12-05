@@ -1,8 +1,9 @@
 """basic-design-agent: SRS -> Basic Design draft (spec 05 sections 2 and 4)."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import Any
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from masterba.agents.depth import depth_view
 from masterba.agents.diagrams import DraftDiagram, diagrams_view
@@ -11,6 +12,7 @@ from masterba.agents.requirements_analyst import (
     language_problem,
     load_system_prompt,
 )
+from masterba.agents.salvage import salvage_draft, supplement, tidy_prose
 from masterba.agents.sections import DraftSection, sections_view
 from masterba.llm import LLM, LLMResult
 from masterba.models import BrdContent, SrsContent, SrsItem
@@ -52,6 +54,11 @@ class BasicDesignDraft(FrozenModel):
     answers: list[DesignAnswer] = Field(default_factory=list)
     sections: list[DraftSection] = Field(default_factory=list)
     diagrams: list[DraftDiagram] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _salvage(cls, data: Any) -> Any:
+        return salvage_draft(data, DraftDesignItem.model_fields.keys())
 
 
 def active_srs_items(content: SrsContent) -> list[SrsItem]:
@@ -165,9 +172,47 @@ def write_design(
             "Return a corrected, complete design. Put the answer to every tester question into the "
             "description of the item it concerns and also list it in `answers`."
         )
-    return llm.generate(
-        system=system_prompt_for(language, system_prompt),
-        user=user,
-        output=BasicDesignDraft,
-        tool_name=TOOL_NAME,
+    system = system_prompt_for(language, system_prompt)
+    first = llm.generate(system=system, user=user, output=BasicDesignDraft, tool_name=TOOL_NAME)
+
+    def ask(draft: BasicDesignDraft, missing: list[str]) -> LLMResult[BasicDesignDraft]:
+        return llm.generate(
+            system=system,
+            user=_supplement_request(srs_items, draft, missing),
+            output=BasicDesignDraft,
+            tool_name=TOOL_NAME,
+        )
+
+    return supplement(
+        first,
+        lambda d: uncovered_srs(d, srs_items),
+        ask,
+        lambda a, b: a.model_copy(update={"items": [*a.items, *b.items]}),
     )
+
+
+def uncovered_srs(draft: BasicDesignDraft, srs_items: Sequence[SrsItem]) -> list[str]:
+    realized = {ref for item in draft.items for ref in item.realizes}
+    return [i.item_id for i in srs_items if i.item_id not in realized]
+
+
+def _supplement_request(
+    srs_items: Sequence[SrsItem], draft: BasicDesignDraft, missing: list[str]
+) -> str:
+    wanted = [i for i in srs_items if i.item_id in set(missing)]
+    names = "\n".join(f"- [{i.kind.value}] {i.name}" for i in draft.items)
+    return (
+        f"<srs>\n{srs_view(wanted)}\n</srs>\n\n"
+        f"These SRS items are not yet realised by the design written so far. Return ONLY the "
+        f"design items that realise them (`realizes` must name them); leave `answers`, "
+        f"`sections` and `diagrams` empty. Do not repeat items already written:\n{names}"
+    )
+
+
+def tidy_design_draft(
+    draft: BasicDesignDraft,
+    section_errors: Callable[[Sequence[DraftSection]], list[str]],
+    diagram_errors: Callable[[Sequence[DraftDiagram]], list[str]],
+) -> tuple[BasicDesignDraft, list[str]]:
+    """The draft without the sections and diagrams that fail their gate (spec 36 section 2)."""
+    return tidy_prose(draft, section_errors, diagram_errors)

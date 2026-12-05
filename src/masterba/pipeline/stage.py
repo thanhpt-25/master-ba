@@ -15,7 +15,7 @@ from masterba.models import Document, KbCitation, Payload, TeamRun, TraceLink
 from masterba.models.enums import DocLanguage, DocStatus, DocType, TeamRunStatus
 from masterba.questions import attach_facts, record_run_questions
 from masterba.review import initial_status
-from masterba.team import ResumeError, RunCheckpoint, Team, Tidied
+from masterba.team import ResumeError, RunCheckpoint, Team, Tidied, TidiedDesign
 from masterba.trace_store import (
     NotFoundError,
     ProjectStore,
@@ -84,6 +84,12 @@ def tidied(tidy: tuple[M, list[DroppedExclusion]], language: DocLanguage) -> Tid
         notes=tuple(dropped_note(d) for d in dropped),
         questions=tuple(scope_question(d, language) for d in dropped),
     )
+
+
+def tidied_design(tidy: tuple[M, list[str]]) -> TidiedDesign[M]:
+    """A design draft without its invalid optional parts, as the loop's `TidiedDesign`."""
+    design, notes = tidy
+    return TidiedDesign(design, notes=tuple(notes))
 
 
 def kb_citations(doc_id: str, items: Iterable[object]) -> list[tuple[str, KbCitation]]:

@@ -1,8 +1,9 @@
 """detail-design-agent: Basic Design -> Detail Design draft (spec 06 sections 2 and 4)."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import Any
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from masterba.agents.depth import depth_view
 from masterba.agents.design_writer import DesignAnswer
@@ -12,6 +13,7 @@ from masterba.agents.requirements_analyst import (
     language_problem,
     load_system_prompt,
 )
+from masterba.agents.salvage import salvage_draft, supplement, tidy_prose
 from masterba.agents.sections import DraftSection, sections_view
 from masterba.llm import LLM, LLMResult
 from masterba.models import BasicDesignContent, BasicDesignItem
@@ -46,6 +48,11 @@ class DetailDesignDraft(FrozenModel):
     answers: list[DesignAnswer] = Field(default_factory=list)
     sections: list[DraftSection] = Field(default_factory=list)
     diagrams: list[DraftDiagram] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _salvage(cls, data: Any) -> Any:
+        return salvage_draft(data, DraftDetailItem.model_fields.keys())
 
 
 def active_basic_items(content: BasicDesignContent) -> list[BasicDesignItem]:
@@ -151,9 +158,47 @@ def write_detail(
             "Return a corrected, complete detail design. Put the answer to every tester question "
             "into the spec of the item it concerns and also list it in `answers`."
         )
-    return llm.generate(
-        system=system_prompt_for(language, system_prompt),
-        user=user,
-        output=DetailDesignDraft,
-        tool_name=TOOL_NAME,
+    system = system_prompt_for(language, system_prompt)
+    first = llm.generate(system=system, user=user, output=DetailDesignDraft, tool_name=TOOL_NAME)
+
+    def ask(draft: DetailDesignDraft, missing: list[str]) -> LLMResult[DetailDesignDraft]:
+        return llm.generate(
+            system=system,
+            user=_supplement_request(basic_items, draft, missing),
+            output=DetailDesignDraft,
+            tool_name=TOOL_NAME,
+        )
+
+    return supplement(
+        first,
+        lambda d: unrefined_basic(d, basic_items),
+        ask,
+        lambda a, b: a.model_copy(update={"items": [*a.items, *b.items]}),
     )
+
+
+def unrefined_basic(draft: DetailDesignDraft, basic_items: Sequence[BasicDesignItem]) -> list[str]:
+    refined = {ref for item in draft.items for ref in item.refines}
+    return [i.item_id for i in basic_items if i.item_id not in refined]
+
+
+def _supplement_request(
+    basic_items: Sequence[BasicDesignItem], draft: DetailDesignDraft, missing: list[str]
+) -> str:
+    wanted = [i for i in basic_items if i.item_id in set(missing)]
+    names = "\n".join(f"- [{i.kind.value}] {i.name}" for i in draft.items)
+    return (
+        f"<basic_design>\n{basic_view(wanted)}\n</basic_design>\n\n"
+        f"These Basic Design items are not yet refined by the detail design written so far. "
+        f"Return ONLY the detail items that refine them (`refines` must name them); leave "
+        f"`answers`, `sections` and `diagrams` empty. Do not repeat items already written:\n{names}"
+    )
+
+
+def tidy_detail_draft(
+    draft: DetailDesignDraft,
+    section_errors: Callable[[Sequence[DraftSection]], list[str]],
+    diagram_errors: Callable[[Sequence[DraftDiagram]], list[str]],
+) -> tuple[DetailDesignDraft, list[str]]:
+    """The draft without the sections and diagrams that fail their gate (spec 36 section 2)."""
+    return tidy_prose(draft, section_errors, diagram_errors)

@@ -46,6 +46,14 @@ class Tidied(Generic[T]):
 
 
 @dataclass(frozen=True)
+class TidiedDesign(Generic[D]):
+    """A design draft after dropping its invalid optional parts (spec 36), with a note each."""
+
+    design: D
+    notes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class DesignTestHooks(Generic[D, T]):
     """What the loop needs from the agents; keeps the loop independent of their models."""
 
@@ -59,6 +67,7 @@ class DesignTestHooks(Generic[D, T]):
     review_tests: Callable[[D, T], QaReview]
     # Settles contradictions in a test draft before its gate instead of sending it back.
     tidy_tests: Callable[[T], Tidied[T]] | None = None
+    tidy_design: Callable[[D], TidiedDesign[D]] | None = None
 
 
 @dataclass(frozen=True)
@@ -169,7 +178,7 @@ class _Loop(Generic[D, T]):
             self._done(task)
             return self._stop([request_failed("designer", exc)])
         team.charge(written.input_tokens + written.output_tokens)
-        self.design = written.value
+        self.design = self._tidy_design(written.value)
         team.write("designer", "design-draft", self.design)
         self._done(task)
         answers = self.hooks.answers(self.design)
@@ -223,6 +232,17 @@ class _Loop(Generic[D, T]):
             return _Next.END_CYCLE
         self.to_tester = []
         return None
+
+    def _tidy_design(self, design: D) -> D:
+        """Drop the sections and diagrams that fail their gate; the notes go to the advisories."""
+        if self.hooks.tidy_design is None:
+            return design
+        tidied = self.hooks.tidy_design(design)
+        for note in tidied.notes:
+            self.team.post("gate", "designer", MessageType.FEEDBACK, None, note)
+            if note not in self.team.advisory:
+                self.team.advisory.append(note)
+        return tidied.design
 
     def _tidy(self, tests: T) -> T:
         """Apply the clean-up hook; its notes go to the run record, its questions to the ledger."""

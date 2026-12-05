@@ -74,8 +74,9 @@ def build(store: ProjectStore) -> tuple[FakeLLM, FakeLLM]:
     login = "login_system.txt"
     run_brd(store, TEMPLATES, FakeLLM([draft_for(login), qa_pass()]), intake_path(login))
     run_srs(store, TEMPLATES, FakeLLM([login_srs_draft(), qa_pass()]))
-    bad = _with(login_design_draft(), SEQUENCE.model_copy(update={"source": "graph TD"}))
-    designer = FakeLLM([bad, _with(login_design_draft(), SEQUENCE, SCREEN_FLOW, WIREFRAME)])
+    # A bad diagram is dropped, not sent back (spec 36): the design is accepted in one round.
+    bad = SEQUENCE.model_copy(update={"title": "Broken", "source": "graph TD"})
+    designer = FakeLLM([_with(login_design_draft(), bad, SEQUENCE, SCREEN_FLOW, WIREFRAME)])
     basic = run_basic_design(
         store,
         TEMPLATES,
@@ -96,9 +97,9 @@ def build(store: ProjectStore) -> tuple[FakeLLM, FakeLLM]:
     return designer, detailer
 
 
-def test_a_bad_diagram_goes_back_and_the_fixed_ones_are_stored(store: ProjectStore) -> None:
+def test_a_bad_diagram_is_dropped_and_the_good_ones_are_stored(store: ProjectStore) -> None:
     designer, _ = build(store)
-    assert "diagram 1 (sequence): source must start with sequenceDiagram" in designer.calls[1].user
+    assert len(designer.calls) == 1
     _, basic = get_document(store, BASIC)
     assert isinstance(basic, BasicDesignContent)
     assert [d.kind for d in basic.diagrams] == [
