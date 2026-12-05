@@ -7,7 +7,7 @@ mailbox are committed once at the end; ``transcripts/`` stays local.
 import itertools
 import json
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -87,6 +87,7 @@ def _load(path: Path) -> Any:
 
 GATE_STALL_DRAFTS = 3  # consecutive failing drafts of one role that end a run (spec 37)
 QA_STALL_REVIEWS = 3  # reviews whose blocker counts never go down that end a run (spec 37)
+LATE_BLOCKER_CAP = 5  # late blocking issues one review may keep (spec 39)
 
 
 @dataclass
@@ -172,6 +173,10 @@ class Team:
     # Spec 35: "delta" shows QA only what changed since the artifact's previous review.
     qa_scope: str = "full"
     reviewed_lines: dict[str, dict[str, str]] = field(default_factory=dict)
+    # Spec 39: refs whose view block changed since the artifact's previous review.
+    changed_refs: dict[str, set[str]] = field(default_factory=dict)
+    # Spec 39: checks whose late blocking issues stay blocking.
+    keeps_blocking: set[str] = field(default_factory=set)
     facts: Callable[[], str] = lambda: ""  # the confirmed block for model calls (spec 13 section 5)
     objections: dict[str, list[QaIssue]] = field(default_factory=dict)
     # (checklist id, ref) -> the question whose answer accepted the draft as it is
@@ -361,33 +366,42 @@ class Team:
         )
         _dump(self.run_dir / CHECKPOINT, checkpoint.model_dump(mode="json"))
 
-    def settle(self, artifact: str, issues: Sequence[QaIssue]) -> tuple[list[QaIssue], list[str]]:
-        """Only the first review of an artifact may raise new blocking issues (spec 11 1.5).
+    def settle(
+        self, artifact: str, issues: Sequence[QaIssue], changed: Collection[str] = ()
+    ) -> tuple[list[QaIssue], list[str]]:
+        """Only the first review of an artifact may raise any blocking issue (spec 11 1.5).
 
-        Later reviews keep an issue blocking only when the same (checklist id, ref) was blocking
-        before; every other blocking issue becomes advisory, with a note for the mailbox. An
-        objection the customer waived never blocks again in this run (spec 13 section 6.1).
+        Later reviews keep an issue blocking when the same (checklist id, ref) was blocking
+        before. A new blocking issue stays blocking when its item is in `changed` or its check
+        keeps blocking (spec 39), up to `LATE_BLOCKER_CAP` per review; every other one becomes
+        advisory, with a note for the mailbox. An objection the customer waived never blocks
+        again in this run (spec 13 section 6.1).
         """
         first = artifact not in self.blocking_seen
         seen = self.blocking_seen.setdefault(artifact, set())
         settled: list[QaIssue] = []
         notes: list[str] = []
+        late = 0
         for issue in issues:
             key = (issue.checklist_id, issue.ref)
+            where = issue.ref or "document"
             if issue.severity == "blocking" and key in self.waived:
                 settled.append(issue.model_copy(update={"severity": "advisory"}))
-                where = issue.ref or "document"
                 notes.append(
                     f"[{issue.checklist_id}] {where}: waived by the customer ({self.waived[key]})"
                 )
                 continue
             if issue.severity == "blocking" and not first and key not in seen:
-                settled.append(issue.model_copy(update={"severity": "advisory"}))
-                where = issue.ref or "document"
-                notes.append(
-                    f"[{issue.checklist_id}] {where}: downgraded (new after the first review)"
+                matters = (issue.ref is not None and issue.ref in changed) or (
+                    issue.checklist_id in self.keeps_blocking
                 )
-                continue
+                if not matters or late >= LATE_BLOCKER_CAP:
+                    settled.append(issue.model_copy(update={"severity": "advisory"}))
+                    notes.append(
+                        f"[{issue.checklist_id}] {where}: downgraded (new after the first review)"
+                    )
+                    continue
+                late += 1
             if issue.severity == "blocking":
                 seen.add(key)
             settled.append(issue)
@@ -445,8 +459,13 @@ class Team:
         `owner` is the role whose open blocking issues keep their items in full.
         """
         open_refs = {i.ref for i in self.objections.get(owner or "", []) if i.ref}
-        shown = delta_view(view, self.reviewed_lines.get(artifact), open_refs)
-        self.reviewed_lines[artifact] = item_lines(view)
+        previous = self.reviewed_lines.get(artifact)
+        shown = delta_view(view, previous, open_refs)
+        current = item_lines(view)
+        self.changed_refs[artifact] = {
+            ref for ref, block in current.items() if previous is None or previous.get(ref) != block
+        }
+        self.reviewed_lines[artifact] = current
         if shown.note:
             self.emit(f"{self.run_id} QA {artifact}: {shown.note}")
         return shown.text if self.qa_scope == "delta" else view

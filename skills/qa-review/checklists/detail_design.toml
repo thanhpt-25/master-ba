@@ -3,6 +3,7 @@ stage = "DETAIL_DESIGN"
 [[checks]]
 id = "DD-01"
 severity = "blocking"
+keeps_blocking = true
 text = "Every Basic Design item is refined by at least one detail item and every detail item names the Basic Design items it refines; nothing is designed that neither a Basic Design item nor a confirmed fact (the `<confirmed>` block) calls for."
 
 [[checks]]
@@ -18,6 +19,7 @@ text = "A limit or format that neither the Basic Design nor a confirmed fact (th
 [[checks]]
 id = "DD-04"
 severity = "blocking"
+keeps_blocking = true
 text = "Modules, steps, tables and APIs do not contradict each other (names, field types, error handling), and names are used consistently."
 
 [[checks]]
@@ -48,5 +50,6 @@ text = "Error handling covers the exception cases the item can meet (input error
 [[checks]]
 id = "DD-KB"
 severity = "blocking"
+keeps_blocking = true
 requires_reference = true
 text = "A draft statement contradicts a passage in the knowledge block when it gives a different value, name, term, number, unit or rule for the same subject, or negates what the passage states. A statement on a subject no passage mentions is not a contradiction. Name exactly one item in ref, the passage refs in chunk_refs, and quote the contradicting statement."

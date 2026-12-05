@@ -23,11 +23,13 @@ text = "No design or implementation choice (technology, screen layout, table or 
 [[checks]]
 id = "SRS-05"
 severity = "blocking"
+keeps_blocking = true
 text = "Terminology is consistent and no two statements contradict each other."
 
 [[checks]]
 id = "SRS-06"
 severity = "blocking"
+keeps_blocking = true
 text = "The SRS is faithful to the BRD: nothing is invented that the BRD does not support and no BRD meaning is dropped or changed."
 
 [[checks]]
@@ -43,5 +45,6 @@ text = "A document section (background, constraints) rests on the BRD requiremen
 [[checks]]
 id = "SRS-KB"
 severity = "blocking"
+keeps_blocking = true
 requires_reference = true
 text = "A draft statement contradicts a passage in the knowledge block when it gives a different value, name, term, number, unit or rule for the same subject, or negates what the passage states. A statement on a subject no passage mentions is not a contradiction. Name exactly one item in ref, the passage refs in chunk_refs, and quote the contradicting statement."

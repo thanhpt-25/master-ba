@@ -45,6 +45,7 @@ from masterba.pipeline.stage import (
     kb_gate,
     kb_refs,
     kb_text,
+    keeps_blocking,
     latest_version,
     open_team,
     stage_result,
@@ -153,6 +154,7 @@ def run_srs(
     team, checkpoint = open_team(
         store, DocType.SRS, {BRD_DOC_ID: latest_version(store, BRD_DOC_ID)}, resume
     )
+    team.keeps_blocking = keeps_blocking(checklist)
     attach_knowledge(team, session)
     writer = RecordingLLM(llm, team)
     reviewer = RecordingLLM(qa_llm or llm, team)

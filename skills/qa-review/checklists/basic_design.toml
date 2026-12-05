@@ -3,6 +3,7 @@ stage = "BASIC_DESIGN"
 [[checks]]
 id = "BD-01"
 severity = "blocking"
+keeps_blocking = true
 text = "Every SRS item is realised by at least one design item, and every design item realises the SRS items it names; nothing is designed that no SRS item calls for."
 
 [[checks]]
@@ -23,6 +24,7 @@ text = "Each item has the right kind and states its responsibility: a function s
 [[checks]]
 id = "BD-05"
 severity = "blocking"
+keeps_blocking = true
 text = "Names and terminology are consistent and no two items contradict each other."
 
 [[checks]]
@@ -48,5 +50,6 @@ text = "The errors facet covers the exception cases the item can meet (input err
 [[checks]]
 id = "BD-KB"
 severity = "blocking"
+keeps_blocking = true
 requires_reference = true
 text = "A draft statement contradicts a passage in the knowledge block when it gives a different value, name, term, number, unit or rule for the same subject, or negates what the passage states. A statement on a subject no passage mentions is not a contradiction. Name exactly one item in ref, the passage refs in chunk_refs, and quote the contradicting statement."

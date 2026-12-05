@@ -43,6 +43,7 @@ from masterba.pipeline.stage import (
     kb_gate,
     kb_refs,
     kb_text,
+    keeps_blocking,
     open_team,
     stage_result,
     store_document,
@@ -176,6 +177,7 @@ def run_brd(
     # Before the team opens: a broken index stops the stage with nothing written (Req. 9.8).
     session = knowledge(store)
     team, checkpoint = open_team(store, DocType.BRD, {f"intake/{name}": 1}, resume)
+    team.keeps_blocking = keeps_blocking(checklist)
     attach_knowledge(team, session)
     writer = RecordingLLM(llm, team)
     reviewer = RecordingLLM(qa_llm or llm, team)

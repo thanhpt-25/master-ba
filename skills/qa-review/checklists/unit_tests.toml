@@ -15,6 +15,7 @@ text = "Every limit stated in a detail item has boundary cases (at, just inside,
 [[checks]]
 id = "UT-03"
 severity = "blocking"
+keeps_blocking = true
 may_ask_customer = false
 text = "Each case checks only the detail items it names and relies on no column, field, message or behaviour that the detail design does not state."
 
@@ -38,5 +39,6 @@ text = "An expected result names the returned value, state change or error raise
 [[checks]]
 id = "UT-KB"
 severity = "blocking"
+keeps_blocking = true
 requires_reference = true
 text = "A draft statement contradicts a passage in the knowledge block when it gives a different value, name, term, number, unit or rule for the same subject, or negates what the passage states. A statement on a subject no passage mentions is not a contradiction. Name exactly one item in ref, the passage refs in chunk_refs, and quote the contradicting statement."
