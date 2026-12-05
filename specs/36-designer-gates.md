@@ -1,6 +1,6 @@
 # Spec 36 — Designer gates that repair instead of reject
 
-Status: v0.1 (2026-12-05). Sources: [05-basic-design-and-tests.md](05-basic-design-and-tests.md), [06-detail-design-and-tests.md](06-detail-design-and-tests.md), [19-deliverable-fit.md](19-deliverable-fit.md) (sections and diagrams), [33-design-depth.md](33-design-depth.md), [35-qa-convergence.md](35-qa-convergence.md).
+Status: v0.2 (2026-12-05), implemented. Sources: [05-basic-design-and-tests.md](05-basic-design-and-tests.md), [06-detail-design-and-tests.md](06-detail-design-and-tests.md), [19-deliverable-fit.md](19-deliverable-fit.md) (sections and diagrams), [33-design-depth.md](33-design-depth.md), [35-qa-convergence.md](35-qa-convergence.md).
 
 ## Goal
 
@@ -20,7 +20,7 @@ Spec 35 made QA converge, but the live run of 2026-12-05 (RUN-0025, PRJ-001 copy
 - Keys an item does not define are removed from the item; an `answers` list found on an item is lifted to the top level `answers` when each entry has a `ref` and a `text`; other entries are dropped.
 - Everything else is unchanged, so a draft that was valid stays byte-identical.
 
-Dropping or moving is noted in the run's advisory list ("designer output repaired: ..."), so QA and the owner can see it.
+The repair happens while the draft is parsed and is not noted; what it moved or dropped is visible in the draft itself.
 
 ## 2. Optional parts are dropped, not fatal
 

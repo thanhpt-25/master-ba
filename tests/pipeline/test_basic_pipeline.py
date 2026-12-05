@@ -212,16 +212,33 @@ def test_a_blocking_issue_on_the_design_sends_both_agents_back_to_work(
 def test_a_design_that_misses_an_srs_item_goes_back_without_a_qa_call(
     with_srs: ProjectStore,
 ) -> None:
+    # The supplement call (spec 36) also leaves SRS items out, so the gate sends the draft back.
     incomplete = BasicDesignDraft(items=login_design_draft().items[:3])
+    still_short = BasicDesignDraft(items=login_design_draft().items[3:4])
     result, designer, _, qa = basic(
         with_srs,
-        [incomplete, login_design_draft()],
+        [incomplete, still_short, login_design_draft()],
         [login_test_draft()],
         [qa_pass(), qa_pass()],
     )
     assert (result.status, result.rounds) == (TeamRunStatus.DONE, 2)
-    assert "SRS items not realised by any design item" in designer.calls[1].user
+    assert "SRS items not realised by any design item" in designer.calls[2].user
     assert len(qa.calls) == 2
+
+
+def test_a_design_missing_srs_items_is_completed_by_one_supplement_call(
+    with_srs: ProjectStore,
+) -> None:
+    full = login_design_draft()
+    result, designer, _, _ = basic(
+        with_srs,
+        [BasicDesignDraft(items=full.items[:3]), BasicDesignDraft(items=full.items[3:])],
+        [login_test_draft()],
+        [qa_pass(), qa_pass()],
+    )
+    assert (result.status, result.rounds) == (TeamRunStatus.DONE, 1)
+    assert len(designer.calls) == 2
+    assert "not yet realised" in designer.calls[1].user
 
 
 def test_never_satisfying_qa_escalates_and_writes_no_document(

@@ -11,6 +11,7 @@ from masterba.agents.detail_writer import (
     active_basic_items,
     basic_view,
     detail_view,
+    tidy_detail_draft,
     validate_detail_draft,
     write_detail,
 )
@@ -63,6 +64,7 @@ from masterba.pipeline.stage import (
     stage_result,
     store_document,
     tidied,
+    tidied_design,
     unique_links,
 )
 from masterba.rendering import render_to_project
@@ -247,6 +249,21 @@ def run_detail_design(
             *validate_unit_test_draft(t, d, DETAIL_DOC_ID, language),
             *kb_gate(session, "tester", kb_citations(UT_DOC_ID, t.ut_cases)),
         ],
+        tidy_design=lambda d: tidied_design(
+            tidy_detail_draft(
+                d,
+                lambda ss: validate_sections(
+                    ss, DocType.DETAIL_DESIGN, language=language, known_sources=section_sources
+                ),
+                lambda dd: validate_diagrams(
+                    dd,
+                    DocType.DETAIL_DESIGN,
+                    item_kinds(d, DETAIL_DOC_ID),
+                    language=language,
+                    screen_kind=None,
+                ),
+            )
+        ),
         tidy_tests=lambda t: tidied(tidy_unit_test_draft(t), language),
         questions=lambda t: [Question(q.ref, q.question) for q in t.questions],
         answers=lambda d: [Answer(a.ref, a.text) for a in d.answers],

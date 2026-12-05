@@ -199,15 +199,17 @@ def test_issues_are_routed_by_document(with_basic: ProjectStore) -> None:
 def test_a_detail_design_missing_a_basic_item_goes_back_without_a_qa_call(
     with_basic: ProjectStore,
 ) -> None:
+    # The supplement call (spec 36) also leaves Basic Design items out, so the gate sends it back.
     incomplete = DetailDesignDraft(items=login_detail_draft().items[:3])
+    still_short = DetailDesignDraft(items=login_detail_draft().items[3:4])
     result, designer, _, qa = detail(
         with_basic,
-        [incomplete, login_detail_draft()],
+        [incomplete, still_short, login_detail_draft()],
         [login_unit_draft()],
         [qa_pass(), qa_pass()],
     )
     assert (result.status, result.rounds) == (TeamRunStatus.DONE, 2)
-    assert "not refined by any detail item" in designer.calls[1].user
+    assert "not refined by any detail item" in designer.calls[2].user
     assert len(qa.calls) == 2
 
 

@@ -18,6 +18,7 @@ from masterba.team import (
     TaskStatus,
     Team,
     Tidied,
+    TidiedDesign,
     run_design_test_team,
 )
 from masterba.trace_store import ProjectStore
@@ -426,6 +427,21 @@ def test_the_tidy_hook_settles_a_test_draft_before_its_gate(team: Team) -> None:
         ("gate", "tester", MessageType.FEEDBACK)
     ]
     assert [q.text for q in team.collected_questions()] == ["Is the open part in scope?"]
+
+
+def test_the_design_tidy_hook_runs_before_the_gate_and_notes_the_advisory(team: Team) -> None:
+    script = Script()
+    seen: list[int] = []
+
+    def tidy(design: Design) -> TidiedDesign[Design]:
+        seen.append(design.version)
+        return TidiedDesign(design.model_copy(update={"version": 7}), notes=("diagram dropped",))
+
+    result = run_design_test_team(team, replace(script.hooks(), tidy_design=tidy))
+    assert result is not None
+    assert seen == [1]
+    assert result.design.version == 7
+    assert team.advisory == ["diagram dropped"]
 
 
 def test_a_later_clean_draft_withdraws_the_tidy_questions(team: Team) -> None:

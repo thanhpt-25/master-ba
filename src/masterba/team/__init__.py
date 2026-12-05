@@ -8,6 +8,7 @@ from masterba.team.design_test_loop import (
     DesignTestStart,
     Question,
     Tidied,
+    TidiedDesign,
     run_design_test_team,
 )
 from masterba.team.loop import format_issue, run_writer_review
@@ -29,6 +30,7 @@ __all__ = [
     "DesignTestStart",
     "Question",
     "Tidied",
+    "TidiedDesign",
     "run_design_test_team",
     "MessageType",
     "RecordingLLM",

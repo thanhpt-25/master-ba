@@ -11,6 +11,7 @@ from masterba.agents.design_writer import (
     brd_view,
     design_view,
     srs_view,
+    tidy_design_draft,
     validate_design_draft,
     write_design,
 )
@@ -63,6 +64,7 @@ from masterba.pipeline.stage import (
     stage_result,
     store_document,
     tidied,
+    tidied_design,
     unique_links,
 )
 from masterba.rendering import render_to_project
@@ -263,6 +265,21 @@ def run_basic_design(
                 [*kb_citations(IT_DOC_ID, t.it_cases), *kb_citations(ST_DOC_ID, t.st_cases)],
             ),
         ],
+        tidy_design=lambda d: tidied_design(
+            tidy_design_draft(
+                d,
+                lambda ss: validate_sections(
+                    ss, DocType.BASIC_DESIGN, language=language, known_sources=section_sources
+                ),
+                lambda dd: validate_diagrams(
+                    dd,
+                    DocType.BASIC_DESIGN,
+                    item_kinds(d, DESIGN_DOC_ID),
+                    language=language,
+                    screen_kind="screen",
+                ),
+            )
+        ),
         tidy_tests=lambda t: tidied(tidy_test_draft(t), language),
         questions=lambda t: [Question(q.ref, q.question) for q in t.questions],
         answers=lambda d: [Answer(a.ref, a.text) for a in d.answers],
