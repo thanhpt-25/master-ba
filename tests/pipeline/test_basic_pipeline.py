@@ -28,6 +28,8 @@ from masterba.agents import (
     QaReport,
     TestDraft,
 )
+from masterba.agents.design_writer import BasicDesignPatch, DesignItemReplacement
+from masterba.agents.test_writer import TestPatch
 from masterba.llm import FakeLLM
 from masterba.models import BasicDesignContent, TestSpecContent
 from masterba.models.enums import BasicDesignKind, TeamRunStatus
@@ -416,3 +418,25 @@ def test_the_designer_sees_the_brd_and_the_stored_design_keeps_its_depth(
     assert design.items[0].data_fields == login_design_draft().items[0].data_fields
     sheet = load_workbook(with_srs.path / "xlsx" / "basic_design" / f"{DESIGN_DOC_ID}.v1.xlsx")
     assert "項目定義" in sheet.sheetnames
+
+
+def test_a_patch_revision_lets_qa_review_only_the_changed_item(projects_root: Path) -> None:
+    # Spec 38: the designer patches item 2; QA's second design review shows the rest unchanged.
+    store = build_srs(create_project(projects_root, make_config(revision_mode="patch")))
+    fixed = login_design_draft().items[1].model_copy(update={"description": "Limits: 8-64."})
+    patch = BasicDesignPatch(replace=[DesignItemReplacement(ref=design_ref(2), item=fixed)])
+    blocked = qa_block("BD-02", design_ref(2), "No limits stated.")
+    result, designer, tester, qa = basic(
+        store,
+        [login_design_draft(), patch],  # type: ignore[list-item]
+        [login_test_draft(), TestPatch()],  # type: ignore[list-item]
+        [blocked, qa_pass(), qa_pass(), qa_pass()],
+    )
+    assert result.status is TeamRunStatus.DONE
+    assert designer.calls[1].tool_name == "submit_basic_design_patch"
+    second_review = qa.calls[2].user
+    assert f"{design_ref(1)} (unchanged)" in second_review
+    assert "Limits: 8-64." in second_review
+    _, content = get_document(store, DESIGN_DOC_ID)
+    assert isinstance(content, BasicDesignContent)
+    assert content.items[1].description == "Limits: 8-64."

@@ -127,11 +127,25 @@ Tokens per run, issues and the questions of the run are already in the run summa
 - [x] A review is full when more than half of the items changed.
 - [x] Old `project.json` and run files without the new fields load with the defaults.
 - [x] `docs/architecture/04-team-runtime-control-flow.md`, `07-customer-questions.md` and `11-code-map.md` describe the new behaviour.
-- [ ] The live check of section 4 is run and recorded.
+- [x] The live check of section 4 is run and recorded (section 6: `done`, 0 questions, but 612k tokens, above the 300k gate).
 
 ## 6. Live results
 
-Not run yet.
+**2026-12-05, Basic Design of PRJ-001 (timesheet), copy reset to 40698d9, `cx/gpt-6-luna` as designer, tester and QA, `team_max_rounds` 6, code fe107e5 (specs 35, 36 and 37).** Status `done` in 5 rounds, **612,403 tokens**, **0 customer questions**, no escalation. The 2026-11-30 run (spec 33 only) used 717k tokens and stopped `waiting_for_input` with 28 questions.
+
+| Round | What happened |
+|---|---|
+| 1 | Design gate sent back once (one item missing four facets). |
+| 2 | First QA: 8 blocking on the design, 3 on the tests. |
+| 3 | QA raised 17 + 1 blocking; 16 + 1 downgraded as new after the first review (`Team.settle`, spec 11 section 1.5), 1 left. Two wireframes dropped by the tidy hook (spec 36). |
+| 4 | Design revised; test gate failed (two SRS items with no ST case). |
+| 5 | QA raised 9 + 2 blocking, all downgraded as new; accepted. |
+
+Output: Basic Design 23 items, 2 diagrams; IT 10 cases, ST 48 cases.
+
+Against section 4: the stage finished with no questions, but **the 300k gate is not met**. Delta review never applied: no QA request had an `(unchanged)` line, because the designer rewrites the whole design each round, more than half the item blocks change, and `delta_view` falls back to a full review. QA requests stayed at 100–150k characters; by transcript characters the designer, the tester and QA each took about a third of the run. 28 issues were downgraded as new after the first review, some of them substantive (a contradiction with an approved DR); they are in the run's advisory list, not fixed.
+
+Follow-ups: designer revisions as patches (so delta review can apply), progress lines on the CLI (the delta and budget lines are only visible in the dashboard), and a review of what `Team.settle` downgrades.
 
 ## 7. Decisions of the owner (2026-12-05)
 

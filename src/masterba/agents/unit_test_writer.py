@@ -10,12 +10,14 @@ from masterba.agents.detail_writer import (
     detail_refs,
     detail_view,
 )
+from masterba.agents.patch import PATCH_INSTRUCTION, apply_items, keep, run_patch
 from masterba.agents.requirements_analyst import (
     REPO_ROOT,
     language_problem,
     load_system_prompt,
 )
 from masterba.agents.test_writer import (
+    CaseReplacement,
     DesignQuestion,
     DraftExclusion,
     DraftTestCase,
@@ -28,9 +30,11 @@ from masterba.llm import LLM, LLMResult
 from masterba.models import BasicDesignItem
 from masterba.models.base import FrozenModel
 from masterba.models.enums import DocLanguage
+from masterba.models.ids import ItemRef
 
 PROMPT_PATH = REPO_ROOT / "agents" / "unit-test-design.md"
 TOOL_NAME = "submit_unit_tests"
+PATCH_TOOL_NAME = "submit_unit_tests_patch"
 _LANGUAGE_INSTRUCTION = {
     DocLanguage.JA: "Write every precondition, input, step, expected result, reason and question "
     "in Japanese (日本語).",
@@ -43,6 +47,33 @@ class UnitTestDraft(FrozenModel):
     ut_cases: list[DraftTestCase] = Field(default_factory=list)
     exclusions: list[DraftExclusion] = Field(default_factory=list)
     questions: list[DesignQuestion] = Field(default_factory=list)
+
+
+class UnitTestPatch(FrozenModel):
+    """A revision (spec 38): changed, added and removed cases; None keeps a list as it was."""
+
+    replace: list[CaseReplacement] = Field(default_factory=list)
+    add_ut: list[DraftTestCase] = Field(default_factory=list)
+    remove: list[ItemRef] = Field(default_factory=list)
+    exclusions: list[DraftExclusion] | None = None
+    questions: list[DesignQuestion] | None = None
+
+
+def apply_unit_patch(
+    previous: UnitTestDraft, patch: UnitTestPatch, ut_doc_id: str
+) -> UnitTestDraft:
+    """`previous` with `patch` applied."""
+    return UnitTestDraft(
+        ut_cases=apply_items(
+            previous.ut_cases,
+            ut_doc_id,
+            [(r.ref, r.case) for r in patch.replace],
+            patch.remove,
+            patch.add_ut,
+        ),
+        exclusions=keep(patch.exclusions, previous.exclusions),
+        questions=keep(patch.questions, previous.questions),
+    )
 
 
 def unit_cases_view(draft: UnitTestDraft, ut_doc_id: str) -> str:
@@ -127,6 +158,7 @@ def write_unit_tests(
     system_prompt: str | None = None,
     *,
     references: str = "",
+    patch: bool = False,
 ) -> LLMResult[UnitTestDraft]:
     """One tester call: first unit tests, or a revision with the pending feedback."""
     user = (
@@ -140,11 +172,15 @@ def write_unit_tests(
         user += (
             f"\n\n<previous_tests>\n{unit_cases_view(previous, ut_doc_id)}\n"
             f"</previous_tests>\n\nThe previous tests were sent back for these reasons:\n"
-            f"{listing}\nReturn corrected, complete tests."
+            f"{listing}\n{PATCH_INSTRUCTION if patch else 'Return corrected, complete tests.'}"
         )
-    return llm.generate(
-        system=system_prompt_for(language, system_prompt),
-        user=user,
-        output=UnitTestDraft,
-        tool_name=TOOL_NAME,
-    )
+    system = system_prompt_for(language, system_prompt)
+    if previous is not None and patch:
+        before = previous
+        return run_patch(
+            lambda: llm.generate(
+                system=system, user=user, output=UnitTestPatch, tool_name=PATCH_TOOL_NAME
+            ),
+            lambda p: apply_unit_patch(before, p, ut_doc_id),
+        )
+    return llm.generate(system=system, user=user, output=UnitTestDraft, tool_name=TOOL_NAME)

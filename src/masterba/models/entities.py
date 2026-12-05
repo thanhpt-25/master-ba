@@ -171,6 +171,8 @@ class ProjectConfig(FrozenModel):
     )
     # Spec 35: from the second review of an artifact QA sees only what changed ("delta").
     qa_scope: Literal["delta", "full"] = "delta"
+    # Spec 38: from the second draft on, designers and testers return a patch ("full" rewrites).
+    revision_mode: Literal["patch", "full"] = "patch"
     # Spec 15: false for project.json files written before review gates, so they run as before;
     # init-project and the dashboard write true unless asked not to.
     review_gates: bool = False

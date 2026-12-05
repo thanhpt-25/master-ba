@@ -125,6 +125,7 @@ def open_team(
         team = Team.open(store, stage, limit, config.team_token_budget)
         team.question_budget = config.question_budget_for(stage)
         team.qa_scope = config.qa_scope
+        team.revision_mode = config.revision_mode
         team.upstream = dict(upstream)
         attach_facts(team)
         return team, None
@@ -133,6 +134,7 @@ def open_team(
     )
     team.question_budget = config.question_budget_for(stage)
     team.qa_scope = config.qa_scope
+    team.revision_mode = config.revision_mode
     if checkpoint.upstream != upstream:
         raise ResumeError(
             f"the inputs of {resume.run_id} changed since it ran "

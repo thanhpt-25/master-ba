@@ -172,6 +172,8 @@ class Team:
     deferred: set[tuple[str, str | None]] = field(default_factory=set)
     # Spec 35: "delta" shows QA only what changed since the artifact's previous review.
     qa_scope: str = "full"
+    # Spec 38: "patch" asks designers and testers for patches from the second draft on.
+    revision_mode: str = "full"
     reviewed_lines: dict[str, dict[str, str]] = field(default_factory=dict)
     # Spec 39: refs whose view block changed since the artifact's previous review.
     changed_refs: dict[str, set[str]] = field(default_factory=dict)
