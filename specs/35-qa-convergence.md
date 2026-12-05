@@ -1,6 +1,6 @@
 # Spec 35 — QA that converges: a question budget, test checks on the document, delta review
 
-Status: draft v0.1 (2026-12-05), not implemented. Sources: [04-srs-qa-and-team-runtime.md](04-srs-qa-and-team-runtime.md), [05-basic-design-and-tests.md](05-basic-design-and-tests.md), [11-hardening.md](11-hardening.md) (section 1.5), [13-customer-questions.md](13-customer-questions.md), [16-escalation-efficiency.md](16-escalation-efficiency.md), [33-design-depth.md](33-design-depth.md). Background: the assessment of spec-driven tools (GitHub Spec Kit, Kiro, BMAD, OpenSpec) of 2026-12-05, which recommended adopting three of their ideas here rather than taking any of them as a dependency.
+Status: v0.2 (2026-12-05), approved by the owner with the decisions of section 7, not implemented. Sources: [04-srs-qa-and-team-runtime.md](04-srs-qa-and-team-runtime.md), [05-basic-design-and-tests.md](05-basic-design-and-tests.md), [11-hardening.md](11-hardening.md) (section 1.5), [13-customer-questions.md](13-customer-questions.md), [16-escalation-efficiency.md](16-escalation-efficiency.md), [33-design-depth.md](33-design-depth.md). Background: the assessment of spec-driven tools (GitHub Spec Kit, Kiro, BMAD, OpenSpec) of 2026-12-05, which recommended adopting three of their ideas here rather than taking any of them as a dependency.
 
 ## Goal
 
@@ -45,16 +45,16 @@ In `tests.toml` and `unit_tests.toml` every check except TS-05 and UT-04 (whethe
 
 ### 1.3 The budget
 
-`ProjectConfig` gains `qa_question_budget: int = 5` (ge 0) and `qa_question_budget_by_stage: dict[DocType, int]`, read like `team_max_rounds_by_stage`. The budget counts distinct keys (1.1) recorded for the customer in one run, across all rounds and resumes.
+`ProjectConfig` gains `qa_question_budget: int = 8` (between 5 and 10, owner decision 2026-12-05) and `qa_question_budget_by_stage: dict[DocType, int]` (same range), read like `team_max_rounds_by_stage`. The budget counts distinct keys (1.1) that QA may ask **in the run**, that is, questions that can stop the run as `qa_blocker` and that the writer is told are being asked, across all rounds and resumes.
 
 When QA raises more questions than the budget allows:
 
 1. Order the candidates: blocking (`qa_blocker`) before advisory, then QA's own order in the report (the prompt asks QA to list customer questions most important first, "the one whose answer changes the most of the draft").
 2. Keep the first ones up to the remaining budget as questions, as today.
-3. Every question beyond the budget is **withheld**: it is not written to the question ledger, it does not block (a blocking one becomes advisory), and it is kept in the run record as `withheld_questions` (text, refs, checklist id). The writer is told, as feedback, to keep the point marked 未定 / open in the draft, which spec 33 already requires for facts the input leaves open.
-4. The dashboard run view and the run's quality report list withheld questions under "not asked (budget)", with a **Ask the customer** action (API and `masterba question raise --run RUN-#### --withheld N`) that records it in the ledger as an ordinary open question, outside the budget, because a person chose it.
+3. Every question beyond the budget is **deferred**, not dropped (owner decision: every question is an official customer matter): it is still written to the question ledger as an ordinary open question (origin `agent`, run id and ref recorded), it does not block (a blocking one becomes advisory), and it appears in the QA管理表 like any open question. The writer is told, as feedback, to keep the point marked 未定 / open in the draft, which spec 33 already requires for facts the input leaves open. The run record keeps their ids as `deferred_questions`.
+4. The dashboard run view and the run's quality report list deferred questions under "deferred (over the budget)". There is no special action to raise them: they are already in the ledger and are answered like any other question.
+5. **Answers are decisions.** Answering a question, deferred or not, records a clarification Decision Record exactly as spec 13 section 4 does today, so every answer is a traceable, official decision of the customer and reaches the agents as a confirmed fact on the next run.
 
-A budget of 0 means QA never asks the customer during the run; everything goes to `withheld_questions`.
 
 ### 1.4 What stays
 
@@ -107,9 +107,9 @@ The run record gains, per review: input and output tokens, the number of blockin
 
 - [ ] The same `(checklist_id, ref)` customer question raised in two rounds of one run is recorded once (FakeLLM test for both team loops).
 - [ ] An issue with `customer_question: true` on a check with `may_ask_customer = false` is recorded as writer feedback, not as a question, with a mailbox note.
-- [ ] With a budget of 2 and four candidate questions (one blocking), the blocking one and the first advisory one are recorded and two are withheld; a withheld blocking question does not stop the run. Resume does not reset the count.
-- [ ] Budget 0 records no QA question and withholds all.
-- [ ] A withheld question can be raised to the ledger by a person (API and CLI) and does not count toward the budget.
+- [ ] With a budget of 5 and eight candidate questions (two blocking), the five first in order are asked in the run and three are deferred; a deferred blocking question does not stop the run. All eight are in the ledger and in the QA管理表. Resume does not reset the count.
+- [ ] A budget outside 5 to 10 in `project.json` is rejected on load of the config and on admin edit.
+- [ ] Answering a deferred question records a clarification Decision Record like any other answer.
 - [ ] TS-07 phrases are found by the gate; the `tests` checklist no longer contains TS-07; checklist texts of TS-01 and TS-02 match section 2.
 - [ ] In `delta` mode the second QA request of an artifact contains the changed items in full, the rest as index lines, and the open issues; a test asserts the request text. In `full` mode the request is unchanged from today.
 - [ ] An issue reported on an indexed item is downgraded to advisory with a note.
@@ -122,7 +122,7 @@ The run record gains, per review: input and output tokens, the number of blockin
 
 Not run yet.
 
-## 7. Open questions
+## 7. Decisions of the owner (2026-12-05)
 
-1. Is 5 the right default budget for a Japanese SIer pilot, or should Basic and Detail Design get more (for example 8) because they cover more items?
-2. Should withheld questions be written into the workbook's QA管理表 as "未確認 (社内判断)" so the customer can see them, or stay internal to the run?
+1. The question budget is between 5 and 10 per run (default 8), per stage if configured.
+2. Every question QA raises is recorded in the ledger and printed in the QA管理表, within the budget or not, and its answer is stored as a Decision Record, because it is an official decision of the customer. The budget limits what stops the run, not what is kept.
