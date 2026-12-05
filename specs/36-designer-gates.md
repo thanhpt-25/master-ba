@@ -41,4 +41,4 @@ No change to the checklists, the question budget or the ledger. No retry with an
 3. A first draft covering part of the SRS is completed by one supplement call; the merged draft passes the coverage gate; token use is the sum of both calls.
 4. A supplement that fails leaves the original draft and the old coverage error.
 5. `uv run pytest`, `ruff`, `mypy` pass; docs `04` and `11-code-map` describe the three steps.
-6. Live: a Basic Design run on the PRJ-001 copy reaches the first QA review (to be recorded here when measured).
+6. Live: a Basic Design run on the PRJ-001 copy reaches the first QA review. Met on 2026-12-05: the draft passed the gate in round 1 and QA first ran in round 2; the run ended `done` (spec 35 section 6).
