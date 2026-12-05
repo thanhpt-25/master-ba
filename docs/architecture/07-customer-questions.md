@@ -26,7 +26,7 @@ questions remain a side result, and the stage continues.
 | SRS writer | its open questions, with the requirement ids they name |
 | QA | an issue it marked `customer_question` |
 | Tester | a question about an item the designer already answered |
-| QA blocker | an issue marked `customer_question` that remains blocking after checklist severity is applied; recorded as `qa_blocker` and pauses the run |
+| QA blocker | an issue marked `customer_question` that remains blocking after checklist severity is applied; recorded as `qa_blocker` and pauses the run. At most `qa_question_budget` (5 to 10, default 8, spec 35) distinct `(check, ref)` questions may pause one run; a further one is **deferred**: still recorded in the ledger (origin `agent`) and printed in the QA register, but it does not block. The same `(check, ref)` raised again in a later round is one record. Checks with `may_ask_customer = false` (the test checks) never produce a customer question |
 | QA, at other stops | up to 10 blocking issues still held, as `qa_blocker` questions |
 
 `Team` collects these as structured drafts while the loops run (the run record keeps its plain strings). After `team.finish`, `stage_result` records them. A waiting run checkpoints the draft and feedback first; Activity unlocks resume when all its QA blocker questions are answered or withdrawn. Gate errors are not recorded: they tell the writer what to fix, not a person what to decide.

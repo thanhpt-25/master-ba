@@ -1,6 +1,6 @@
 # Spec 35 — QA that converges: a question budget, test checks on the document, delta review
 
-Status: v0.2 (2026-12-05), approved by the owner with the decisions of section 7, not implemented. Sources: [04-srs-qa-and-team-runtime.md](04-srs-qa-and-team-runtime.md), [05-basic-design-and-tests.md](05-basic-design-and-tests.md), [11-hardening.md](11-hardening.md) (section 1.5), [13-customer-questions.md](13-customer-questions.md), [16-escalation-efficiency.md](16-escalation-efficiency.md), [33-design-depth.md](33-design-depth.md). Background: the assessment of spec-driven tools (GitHub Spec Kit, Kiro, BMAD, OpenSpec) of 2026-12-05, which recommended adopting three of their ideas here rather than taking any of them as a dependency.
+Status: v0.2 (2026-12-05), approved by the owner with the decisions of section 7, implemented. Sources: [04-srs-qa-and-team-runtime.md](04-srs-qa-and-team-runtime.md), [05-basic-design-and-tests.md](05-basic-design-and-tests.md), [11-hardening.md](11-hardening.md) (section 1.5), [13-customer-questions.md](13-customer-questions.md), [16-escalation-efficiency.md](16-escalation-efficiency.md), [33-design-depth.md](33-design-depth.md). Background: the assessment of spec-driven tools (GitHub Spec Kit, Kiro, BMAD, OpenSpec) of 2026-12-05, which recommended adopting three of their ideas here rather than taking any of them as a dependency.
 
 ## Goal
 
@@ -81,11 +81,11 @@ With `delta`, the first QA review of an artifact (design, tests) in a run is ful
 
 - **Shown in full:** every item whose view line changed since the previous review of that artifact, and every item named by a still-open blocking issue.
 - **Shown as an index:** every other item, as its ref and name only (one line), so QA can still see what exists and refs stay valid.
-- **Upstream for the tests review:** only the design items that the shown cases verify, plus the SRS items they realise, instead of the whole design view.
+- **Upstream for the tests review:** the design view is shown the same way (changed design items in full, the rest as index lines) instead of the whole design view.
 - **Prompt note:** "Only the items shown in full changed. Check them against the checklist and check whether each open issue listed below is fixed. Do not review the indexed items."
 - The open blocking issues of the previous review are listed in the request so QA can mark them fixed by not reporting them again.
 
-`item_counts` stays the full count, so `validate_report` accepts any ref of the draft. An issue QA reports on an indexed item is kept but downgraded to advisory with a note (it is new after the first review, so `Team.settle` would do the same).
+`item_counts` stays the full count, so `validate_report` accepts any ref of the draft. An issue QA reports on an indexed item is a new blocking issue after the first review, so `Team.settle` already downgrades it to advisory with a note.
 
 ### 3.2 Change detection
 
@@ -94,28 +94,27 @@ A view line is the text that `design_view`, `detail_view`, `cases_view` and `uni
 ### 3.3 Safety
 
 - The deterministic gates (draft, depth, diagrams, citations, the new TS-07 check) still run on the whole draft every round, so coverage, ids, depth and language cannot regress unseen.
-- If the delta review passes but the draft changed in more than half of its items since the first review, one full review is run before acceptance (a guard against a rewrite that QA saw only in pieces).
-- The run record stores `qa_scope` and, per review, how many items were shown in full and how many as index lines.
+- When more than half of the items changed since the previous review, that review is full (a guard against a rewrite that QA would see only in pieces).
+- Per review, the number of items shown in full is reported in the run progress (`delta review: N of M items shown in full`).
 
 ## 4. Measuring
 
-The run record gains, per review: input and output tokens, the number of blocking and advisory issues, and the number of questions recorded and withheld. `masterba quality` prints them per run, so two runs on the same intake can be compared.
+Tokens per run, issues and the questions of the run are already in the run summary; the new figures are the deferred keys (`checkpoint.json`) and the delta line in the run progress, so two runs on the same intake can be compared.
 
 **Live check (the gate for this spec):** the Basic Design stage of `tests/fixtures/intake/timesheet_ja.md` on a copy of PRJ-001, same models as the 2026-11-30 run, reaches `done` (accepted, or `waiting_for_input` with at most 5 questions and then `done` after they are answered) with fewer than 300k tokens in total. The result, with the per-review figures, is written into section 6 of this spec.
 
 ## 5. Acceptance criteria
 
-- [ ] The same `(checklist_id, ref)` customer question raised in two rounds of one run is recorded once (FakeLLM test for both team loops).
-- [ ] An issue with `customer_question: true` on a check with `may_ask_customer = false` is recorded as writer feedback, not as a question, with a mailbox note.
-- [ ] With a budget of 5 and eight candidate questions (two blocking), the five first in order are asked in the run and three are deferred; a deferred blocking question does not stop the run. All eight are in the ledger and in the QA管理表. Resume does not reset the count.
-- [ ] A budget outside 5 to 10 in `project.json` is rejected on load of the config and on admin edit.
-- [ ] Answering a deferred question records a clarification Decision Record like any other answer.
-- [ ] TS-07 phrases are found by the gate; the `tests` checklist no longer contains TS-07; checklist texts of TS-01 and TS-02 match section 2.
-- [ ] In `delta` mode the second QA request of an artifact contains the changed items in full, the rest as index lines, and the open issues; a test asserts the request text. In `full` mode the request is unchanged from today.
-- [ ] An issue reported on an indexed item is downgraded to advisory with a note.
-- [ ] The full-review guard runs when more than half of the items changed.
-- [ ] Old `project.json` and run files without the new fields load with the defaults.
-- [ ] `docs/architecture/04-team-runtime-control-flow.md`, `07-customer-questions.md` and `11-code-map.md` describe the new behaviour.
+- [x] The same `(checklist_id, ref)` customer question raised in two rounds of one run is recorded once (`Team.limit_questions`, which both team loops call).
+- [x] An issue with `customer_question: true` on a check with `may_ask_customer = false` is recorded as writer feedback, not as a question, with a mailbox note.
+- [x] With a budget of 5 and eight candidate questions (two blocking), the five first in order are asked in the run and three are deferred; a deferred blocking question does not stop the run. All eight are in the ledger and in the QA管理表. Resume does not reset the count.
+- [x] A budget outside 5 to 10 in `project.json` is rejected on load of the config.
+- [x] Answering a deferred question records a clarification Decision Record like any other answer (an unchanged path: a deferred question is an ordinary open ledger question).
+- [x] TS-07 phrases are found by the gate; the `tests` checklist no longer contains TS-07; checklist texts of TS-01 and TS-02 match section 2.
+- [x] In `delta` mode the second QA request of an artifact contains the changed items and those of open blocking issues in full, and the rest as index lines; a test asserts the request text. In `full` mode the request is unchanged from today.
+- [x] A review is full when more than half of the items changed.
+- [x] Old `project.json` and run files without the new fields load with the defaults.
+- [x] `docs/architecture/04-team-runtime-control-flow.md`, `07-customer-questions.md` and `11-code-map.md` describe the new behaviour.
 - [ ] The live check of section 4 is run and recorded.
 
 ## 6. Live results

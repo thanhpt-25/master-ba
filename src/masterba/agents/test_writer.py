@@ -173,6 +173,28 @@ def scope_question(dropped: DroppedExclusion, language: DocLanguage) -> Question
     return QuestionDraft(refs=[dropped.item_ref], text=text)
 
 
+# Spec 35 section 2: an expected result that says nothing a tester can observe (was TS-07).
+EMPTY_RESULTS = (
+    "正常に動作すること",
+    "正常に動作する",
+    "問題がないこと",
+    "問題ないこと",
+    "正しく表示されること",
+    "エラーにならないこと",
+    "期待通りであること",
+    "works correctly",
+    "no problem",
+    "as expected",
+)
+_SLACK = 6  # characters around the phrase that still leave it the whole answer
+
+
+def empty_result(text: str) -> bool:
+    """True when the expected result is only a vague phrase, not something to observe."""
+    plain = text.strip().strip("。.!").lower()
+    return any(p in plain and len(plain) <= len(p) + _SLACK for p in EMPTY_RESULTS)
+
+
 def validate_test_draft(
     draft: TestDraft,
     design: BasicDesignDraft,
@@ -196,6 +218,11 @@ def validate_test_draft(
                     kind = "a design item" if level == "IT" else "an active SRS item"
                     errors.append(f"{level} case {index}: {ref} is not {kind}")
                 tested.setdefault(ref, []).append(f"{level} case {index}")
+            if empty_result(case.expected):
+                errors.append(
+                    f"{level} case {index}: the expected result names nothing a tester observes "
+                    "(a screen, message, value or record); state what is observed"
+                )
             if language is not None:
                 for text in (case.precondition, case.input, case.expected, *case.steps):
                     if text and (problem := language_problem(text, language)):

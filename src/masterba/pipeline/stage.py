@@ -111,12 +111,16 @@ def open_team(
     limit = config.max_rounds_for(stage)
     if resume is None:
         team = Team.open(store, stage, limit, config.team_token_budget)
+        team.question_budget = config.question_budget_for(stage)
+        team.qa_scope = config.qa_scope
         team.upstream = dict(upstream)
         attach_facts(team)
         return team, None
     team, checkpoint = Team.reopen(
         store, stage, resume.run_id, resume.rounds or limit, config.team_token_budget
     )
+    team.question_budget = config.question_budget_for(stage)
+    team.qa_scope = config.qa_scope
     if checkpoint.upstream != upstream:
         raise ResumeError(
             f"the inputs of {resume.run_id} changed since it ran "

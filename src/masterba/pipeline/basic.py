@@ -271,7 +271,7 @@ def run_basic_design(
             checklist=design_checklist,
             item_counts={DESIGN_DOC_ID: len(d.items)},
             upstream="\n\n".join(filter(None, (srs_text, srs_sections))),
-            draft_view=design_view(d, DESIGN_DOC_ID),
+            draft_view=team.review_view("design", design_view(d, DESIGN_DOC_ID), "designer"),
             language=language,
             references=kb_text(session, "designer", srs_text),
             reference_refs=kb_refs(session, "designer", srs_text),
@@ -280,8 +280,11 @@ def run_basic_design(
             reviewer,
             checklist=tests_checklist,
             item_counts={IT_DOC_ID: len(t.it_cases), ST_DOC_ID: len(t.st_cases)},
-            upstream=f"{srs_text}\n\nBasic Design:\n{design_view(d, DESIGN_DOC_ID)}",
-            draft_view=cases_view(t, IT_DOC_ID, ST_DOC_ID),
+            upstream=(
+                f"{srs_text}\n\nBasic Design:\n"
+                f"{team.review_view('design-for-tests', design_view(d, DESIGN_DOC_ID))}"
+            ),
+            draft_view=team.review_view("tests", cases_view(t, IT_DOC_ID, ST_DOC_ID), "tester"),
             language=language,
             references=kb_text(session, "tester", f"{srs_text}\n{design_view(d, DESIGN_DOC_ID)}"),
             reference_refs=kb_refs(

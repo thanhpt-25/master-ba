@@ -137,6 +137,8 @@ flowchart LR
   checklist severity is applied is also visible as advisory to the report, but is separately
   recorded as a `qa_blocker`; the run checkpoints and waits for input instead of asking the writer
   to guess. Other customer questions remain informational. Downgrades are mailbox notes.
+- **Questions have a budget (spec 35).** `Team.limit_questions` keeps one record per `(checklist id, ref)`, lets at most `qa_question_budget` of them stop the run and defers the rest into the ledger. `Check.may_ask_customer = false` (the `tests` and `unit_tests` checks) turns a customer question into an ordinary issue.
+- **From the second review of an artifact QA sees what changed (spec 35).** With `qa_scope = "delta"` (default) `Team.review_view` passes QA the items whose view block changed, and those of open blocking issues, in full and every other item as one `(unchanged)` line (`agents/delta.py`); the review is full when more than half changed. `Team.reviewed_lines` is in the checkpoint. The deterministic gates still read the whole draft.
 - **Facts the upstream leaves open are not defects.** The QA prompt (rule 6) and the `tests`
   checklist (TS-02, TS-05) tell the reviewer not to demand a case, a check or an exclusion for a
   detail the upstream material does not state, such as the event a deadline is counted from.
