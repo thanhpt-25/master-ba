@@ -204,3 +204,13 @@ def test_a_dropped_exclusion_becomes_a_note_and_a_customer_question() -> None:
     assert "Lockout period not stated." in english.text
     japanese = scope_question(dropped, DocLanguage.JA)
     assert japanese.text.startswith(f"{design_ref(1)} はテストケースで検証していますが")
+
+
+def test_a_vague_expected_result_fails_the_gate_with_its_case() -> None:
+    base = login_test_draft()
+    vague = base.it_cases[0].model_copy(update={"expected": "Works correctly."})
+    draft = base.model_copy(update={"it_cases": [vague, *base.it_cases[1:]]})
+    assert check(draft) == [
+        "IT case 1: the expected result names nothing a tester observes "
+        "(a screen, message, value or record); state what is observed"
+    ]

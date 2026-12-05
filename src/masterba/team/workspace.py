@@ -8,13 +8,14 @@ import json
 import re
 from collections.abc import Callable, Sequence
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel
 
-from masterba.agents.qa_reviewer import QaIssue
+from masterba.agents.delta import delta_view, item_lines
+from masterba.agents.qa_reviewer import QaIssue, QaReview
 from masterba.guard import Masker, masker_for
 from masterba.llm import LLM, LLMResult
 from masterba.llm.base import T
@@ -45,6 +46,11 @@ OBJECTION_CAP = 10  # objections recorded as questions per escalated run (spec 1
 _RUN_GITIGNORE = f"transcripts/\n{CHECKPOINT}\n"
 # The text `_objections` writes; `objection_key` reads it back (spec 13 section 6.1).
 _OBJECTION = re.compile(r"^QA \(([^)]+)\), (RUN-\d{4}), (?:(\S+) of the draft|the draft): ")
+
+
+def _key_of(draft: QuestionDraft) -> tuple[str, str | None]:
+    """(check id, ref) of a QA question built without keys: its text starts with `ID: `."""
+    return draft.text.split(":", 1)[0], draft.refs[0] if draft.refs else None
 
 
 def objection_key(text: str) -> tuple[str, str, str | None] | None:
@@ -104,6 +110,14 @@ class Team:
     budget_warning_emitted: bool = False
     blocking_seen: dict[str, set[tuple[str, str | None]]] = field(default_factory=dict)
     question_sources: dict[str, list[QuestionDraft]] = field(default_factory=dict)
+    # Spec 35: the QA question budget of the run, the keys asked in it and those deferred.
+    question_budget: int = 8
+    qa_asked: set[tuple[str, str | None]] = field(default_factory=set)
+    qa_questions: dict[tuple[str, str | None], QuestionDraft] = field(default_factory=dict)
+    deferred: set[tuple[str, str | None]] = field(default_factory=set)
+    # Spec 35: "delta" shows QA only what changed since the artifact's previous review.
+    qa_scope: str = "full"
+    reviewed_lines: dict[str, dict[str, str]] = field(default_factory=dict)
     facts: Callable[[], str] = lambda: ""  # the confirmed block for model calls (spec 13 section 5)
     objections: dict[str, list[QaIssue]] = field(default_factory=dict)
     # (checklist id, ref) -> the question whose answer accepted the draft as it is
@@ -185,6 +199,9 @@ class Team:
             ),
             blocking_seen={a: set(pairs) for a, pairs in checkpoint.blocking_seen.items()},
             kb_seen_refs={r: set(refs) for r, refs in checkpoint.kb_seen_refs.items()},
+            qa_asked={(c, r) for c, r in checkpoint.qa_asked},
+            deferred={(c, r) for c, r in checkpoint.qa_deferred},
+            reviewed_lines={a: dict(lines) for a, lines in checkpoint.reviewed_lines.items()},
         )
         team.masker = project_masker(store)
         team.transcripts_dir.mkdir(parents=True, exist_ok=True)
@@ -283,6 +300,9 @@ class Team:
                 for artifact, pairs in self.blocking_seen.items()
             },
             kb_seen_refs={role: sorted(refs) for role, refs in self.kb_seen_refs.items()},
+            qa_asked=sorted(self.qa_asked, key=lambda k: (k[0], k[1] or "")),
+            qa_deferred=sorted(self.deferred, key=lambda k: (k[0], k[1] or "")),
+            reviewed_lines={a: dict(lines) for a, lines in self.reviewed_lines.items()},
         )
         _dump(self.run_dir / CHECKPOINT, checkpoint.model_dump(mode="json"))
 
@@ -324,6 +344,57 @@ class Team:
         """Questions for the customer, by the role that raised them (spec 13 section 3)."""
         kept = [] if replace else self.question_sources.get(source, [])
         self.question_sources[source] = [*kept, *drafts]
+
+    def limit_questions(self, outcome: QaReview) -> QaReview:
+        """Spec 35 section 1: one record per (check, ref), and a budget for what stops the run.
+
+        A blocking customer question beyond the budget is deferred: it stays a question in the
+        ledger (the customer decides it, spec 35 section 7) but no longer blocks the run.
+        """
+        notes = list(outcome.notes)
+        blocking_keys = outcome.blocking_keys or tuple(
+            _key_of(q) for q in outcome.blocking_questions
+        )
+        question_keys = outcome.question_keys or tuple(_key_of(q) for q in outcome.question_drafts)
+        kept: list[QuestionDraft] = []
+        kept_keys: list[tuple[str, str | None]] = []
+        over: set[tuple[str, str | None]] = set()
+        for draft, key in zip(outcome.blocking_questions, blocking_keys, strict=True):
+            if key in self.qa_asked or len(self.qa_asked) < self.question_budget:
+                self.qa_asked.add(key)
+                kept.append(draft)
+                kept_keys.append(key)
+            else:
+                over.add(key)
+                self.deferred.add(key)
+                notes.append(
+                    f"[{key[0]}] {key[1] or 'document'}: question deferred "
+                    f"(budget of {self.question_budget} used); it stays in the ledger"
+                )
+        for draft, key in zip(outcome.question_drafts, question_keys, strict=True):
+            if key in over and draft.origin is QuestionOrigin.QA_BLOCKER:
+                draft = draft.model_copy(update={"origin": QuestionOrigin.AGENT})
+            self.qa_questions[key] = draft
+        return replace(
+            outcome,
+            notes=tuple(notes),
+            blocking_questions=tuple(kept),
+            blocking_keys=tuple(kept_keys),
+            question_drafts=tuple(self.qa_questions.values()),
+            question_keys=tuple(self.qa_questions),
+        )
+
+    def review_view(self, artifact: str, view: str, owner: str | None = None) -> str:
+        """The view QA gets: all of it at first, then what changed (spec 35 section 3).
+
+        `owner` is the role whose open blocking issues keep their items in full.
+        """
+        open_refs = {i.ref for i in self.objections.get(owner or "", []) if i.ref}
+        shown = delta_view(view, self.reviewed_lines.get(artifact), open_refs)
+        self.reviewed_lines[artifact] = item_lines(view)
+        if shown.note:
+            self.emit(f"{self.run_id} QA {artifact}: {shown.note}")
+        return shown.text if self.qa_scope == "delta" else view
 
     def hold_objection(self, owner: str, issues: Sequence[QaIssue]) -> None:
         """The blocking issues of the owner's latest review; they matter if the run escalates."""

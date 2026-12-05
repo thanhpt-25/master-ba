@@ -301,6 +301,7 @@ class _Loop(Generic[D, T]):
             self._stop([request_failed("qa", exc)])
             return None
         team.charge(outcome.input_tokens + outcome.output_tokens)
+        outcome = team.limit_questions(outcome)
         team.write("qa", "qa-report", outcome.report)
         self._done(task)
         blocking: list[QaIssue] = []
@@ -314,7 +315,7 @@ class _Loop(Generic[D, T]):
             else:
                 blocking.append(issue)
         team.note_review(owner, [*outcome.notes, *limited], outcome.customer_questions)
-        team.offer_questions("qa", outcome.question_drafts)
+        team.offer_questions("qa", outcome.question_drafts, replace=True)
         team.hold_objection(owner, blocking)
         return blocking
 

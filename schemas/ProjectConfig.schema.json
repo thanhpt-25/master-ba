@@ -67,6 +67,34 @@
       "$ref": "#/$defs/PropagationMode",
       "default": "manual_gate"
     },
+    "qa_question_budget": {
+      "default": 8,
+      "maximum": 10,
+      "minimum": 5,
+      "title": "Qa Question Budget",
+      "type": "integer"
+    },
+    "qa_question_budget_by_stage": {
+      "additionalProperties": {
+        "maximum": 10,
+        "minimum": 5,
+        "type": "integer"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/DocType"
+      },
+      "title": "Qa Question Budget By Stage",
+      "type": "object"
+    },
+    "qa_scope": {
+      "default": "delta",
+      "enum": [
+        "delta",
+        "full"
+      ],
+      "title": "Qa Scope",
+      "type": "string"
+    },
     "review_gates": {
       "default": false,
       "title": "Review Gates",

@@ -3,21 +3,25 @@ stage = "TESTS"
 [[checks]]
 id = "TS-01"
 severity = "blocking"
-text = "Each case has a concrete precondition, input and steps (one operation per step) and an observable expected result a tester can judge OK or NG."
+may_ask_customer = false
+text = "Each case has a concrete precondition, input and steps a tester can follow, and an observable expected result a tester can judge OK or NG. Several related operations in one case or one step are acceptable when the expected result can still be judged; do not ask to split cases or steps only to make them finer. ST cases may be written at the level of a user scenario."
 
 [[checks]]
 id = "TS-02"
 severity = "blocking"
-text = "Where a design or SRS item states a limit or an error behaviour, boundary cases (at, just inside, just outside) and error cases exist, not only the normal case. A limit that cannot be measured because a fact it depends on is left open (such as the event a period starts from) needs no boundary cases."
+may_ask_customer = false
+text = "Where a design or SRS item states a limit with a value, or names an error behaviour, a boundary case (at, just inside, just outside) or an error case exists, not only the normal case. A limit or error behaviour that is left open (未定) needs no case, and it is not a question for the customer."
 
 [[checks]]
 id = "TS-03"
 severity = "blocking"
+may_ask_customer = false
 text = "Each case verifies exactly the items it names and relies on no behaviour, figure or message that the design or the SRS does not state."
 
 [[checks]]
 id = "TS-04"
 severity = "advisory"
+may_ask_customer = false
 text = "ST cases are black-box and written from the user's or operator's point of view against SRS items; IT cases check design-level interactions between design items."
 
 [[checks]]
@@ -28,12 +32,8 @@ text = "Every exclusion has a convincing reason (a fact the design or the SRS le
 [[checks]]
 id = "TS-06"
 severity = "advisory"
+may_ask_customer = false
 text = "Cases are not duplicated and do not test several unrelated things at once."
-
-[[checks]]
-id = "TS-07"
-severity = "advisory"
-text = "An expected result names what the tester observes (a screen, message, value or record), not phrases such as 正常に動作すること, 問題がないこと or 'works correctly'."
 
 [[checks]]
 id = "TS-KB"

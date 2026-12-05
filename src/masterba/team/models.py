@@ -60,3 +60,7 @@ class RunCheckpoint(FrozenModel):
     blocking_seen: dict[str, list[tuple[str, str | None]]] = Field(default_factory=dict)
     # Chunk_Refs shown to each writer role in this run (spec 12, Requirement 10.5)
     kb_seen_refs: dict[str, list[str]] = Field(default_factory=dict)
+    # Spec 35: QA questions asked and deferred in the run, and the lines QA last reviewed
+    qa_asked: list[tuple[str, str | None]] = Field(default_factory=list)
+    qa_deferred: list[tuple[str, str | None]] = Field(default_factory=list)
+    reviewed_lines: dict[str, dict[str, str]] = Field(default_factory=dict)

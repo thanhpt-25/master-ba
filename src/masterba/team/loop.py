@@ -115,6 +115,7 @@ def run_writer_review(
             stop([request_failed("qa", exc)])
             return None
         team.charge(outcome.input_tokens + outcome.output_tokens)
+        outcome = team.limit_questions(outcome)
         team.write("qa", "qa-report", outcome.report)
         team.set_status(review_task, TaskStatus.DONE)
         previous_task = review_task
@@ -126,7 +127,7 @@ def run_writer_review(
             if issue.severity == "advisory":
                 team.advisory.append(format_issue(issue))
         team.note_review("writer", [*outcome.notes, *limited], outcome.customer_questions)
-        team.offer_questions("qa", outcome.question_drafts)
+        team.offer_questions("qa", outcome.question_drafts, replace=True)
         team.hold_objection("writer", blocking)
         team.issues_raised += len(blocking)
         open_blocking = len(blocking)

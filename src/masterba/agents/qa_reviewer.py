@@ -24,6 +24,7 @@ CHECKLIST_DIR = REPO_ROOT / "skills" / "qa-review" / "checklists"
 TOOL_NAME = "submit_qa_report"
 MAX_ATTEMPTS = 2
 Severity = Literal["blocking", "advisory"]
+QuestionKey = tuple[str, str | None]
 _RANK = {"advisory": 0, "blocking": 1}
 _LANGUAGE_INSTRUCTION = {
     DocLanguage.JA: "Write the `message` of every issue in Japanese (日本語).",
@@ -36,6 +37,8 @@ class Check(FrozenModel):
     severity: Severity
     text: str = Field(min_length=1)
     requires_reference: bool = False
+    # Spec 35: false for checks about test detail, which the customer does not decide.
+    may_ask_customer: bool = True
 
 
 class Checklist(FrozenModel):
@@ -88,6 +91,9 @@ class QaReview:
     customer_questions: tuple[str, ...] = ()
     question_drafts: tuple[QuestionDraft, ...] = ()
     blocking_questions: tuple[QuestionDraft, ...] = ()
+    # Spec 35: the (checklist id, ref) of each question above, in the same order.
+    question_keys: tuple[QuestionKey, ...] = ()
+    blocking_keys: tuple[QuestionKey, ...] = ()
 
 
 def checklist_path(stage: DocType | str) -> Path:
@@ -125,6 +131,23 @@ def cap_severity(report: QaReport, checklist: Checklist) -> QaReport:
         for i in report.issues
     ]
     return QaReport(issues=issues)
+
+
+def drop_forbidden_questions(report: QaReport, checklist: Checklist) -> tuple[QaReport, list[str]]:
+    """A check that may not ask the customer turns its questions into plain issues (spec 35 1.2)."""
+    allowed = {c.id: c.may_ask_customer for c in checklist.checks}
+    issues: list[QaIssue] = []
+    notes: list[str] = []
+    for issue in report.issues:
+        if issue.customer_question and not allowed.get(issue.checklist_id, True):
+            issues.append(issue.model_copy(update={"customer_question": False}))
+            notes.append(
+                f"[{issue.checklist_id}] {issue.ref or 'document'}: "
+                "not a customer question (the tester decides test detail)"
+            )
+        else:
+            issues.append(issue)
+    return QaReport(issues=issues), notes
 
 
 def _downgrade_reason(issue: QaIssue) -> str | None:
@@ -249,7 +272,9 @@ def review(
         tokens_out += result.output_tokens
         errors = validate_report(result.value, checklist, item_counts)
         if not errors:
-            capped = cap_severity(result.value, checklist)
+            capped, asked_notes = drop_forbidden_questions(
+                cap_severity(result.value, checklist), checklist
+            )
             blocking_questions = tuple(
                 QuestionDraft(
                     origin=QuestionOrigin.QA_BLOCKER,
@@ -261,7 +286,7 @@ def review(
             )
             report, notes, questions = normalise_report(capped)
             report, kb_notes = normalise_contradictions(report, kb_checks, reference_refs)
-            notes = [*notes, *kb_notes]
+            notes = [*asked_notes, *notes, *kb_notes]
             drafts = tuple(
                 QuestionDraft(
                     origin=QuestionOrigin.QA_BLOCKER
@@ -282,5 +307,11 @@ def review(
                 tuple(questions),
                 drafts,
                 blocking_questions,
+                tuple((i.checklist_id, i.ref) for i in capped.issues if i.customer_question),
+                tuple(
+                    (i.checklist_id, i.ref)
+                    for i in capped.issues
+                    if i.customer_question and i.severity == "blocking"
+                ),
             )
     raise QaOutputInvalidError(errors, tokens_in, tokens_out)

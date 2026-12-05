@@ -1,7 +1,7 @@
 """Core entities (specs/01-data-contracts.md section 2)."""
 
 import datetime as dt
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import Field, model_validator
 
@@ -164,6 +164,13 @@ class ProjectConfig(FrozenModel):
         default_factory=dict
     )
     team_token_budget: int | None = Field(default=100_000, ge=1)
+    # Spec 35: customer questions QA may ask inside one run (5 to 10); the rest are deferred.
+    qa_question_budget: int = Field(default=8, ge=5, le=10)
+    qa_question_budget_by_stage: dict[DocType, Annotated[int, Field(ge=5, le=10)]] = Field(
+        default_factory=dict
+    )
+    # Spec 35: from the second review of an artifact QA sees only what changed ("delta").
+    qa_scope: Literal["delta", "full"] = "delta"
     # Spec 15: false for project.json files written before review gates, so they run as before;
     # init-project and the dashboard write true unless asked not to.
     review_gates: bool = False
@@ -181,6 +188,10 @@ class ProjectConfig(FrozenModel):
         if isinstance(data, dict) and "dashboard_roles" in data:
             return {k: v for k, v in data.items() if k != "dashboard_roles"}
         return data
+
+    def question_budget_for(self, stage: DocType) -> int:
+        """The QA question budget of one stage: its own entry, else `qa_question_budget`."""
+        return self.qa_question_budget_by_stage.get(stage, self.qa_question_budget)
 
     def max_rounds_for(self, stage: DocType) -> int:
         """The round limit of one stage: its own entry, else `team_max_rounds` (spec 11 2.1)."""

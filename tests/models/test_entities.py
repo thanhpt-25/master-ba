@@ -135,3 +135,22 @@ def test_a_stage_round_limit_overrides_the_default() -> None:
         ProjectConfig.model_validate(
             {"project_id": "PRJ-001", "company_id": "d", "team_max_rounds_by_stage": {"SRS": 0}}
         )
+
+
+def test_the_qa_question_budget_is_between_5_and_10_and_defaults_to_8() -> None:
+    cfg = ProjectConfig.model_validate({"project_id": "PRJ-001", "company_id": "default"})
+    assert (cfg.question_budget_for(DocType.BASIC_DESIGN), cfg.qa_scope) == (8, "delta")
+    cfg = ProjectConfig.model_validate(
+        {
+            "project_id": "PRJ-001",
+            "company_id": "default",
+            "qa_question_budget_by_stage": {"BASIC_DESIGN": 10},
+        }
+    )
+    assert cfg.question_budget_for(DocType.BASIC_DESIGN) == 10
+    assert cfg.question_budget_for(DocType.SRS) == 8
+    for bad in (4, 11):
+        with pytest.raises(ValidationError):
+            ProjectConfig.model_validate(
+                {"project_id": "PRJ-001", "company_id": "d", "qa_question_budget": bad}
+            )
