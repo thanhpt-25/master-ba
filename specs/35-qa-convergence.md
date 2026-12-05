@@ -1,0 +1,128 @@
+# Spec 35 — QA that converges: a question budget, test checks on the document, delta review
+
+Status: draft v0.1 (2026-12-05), not implemented. Sources: [04-srs-qa-and-team-runtime.md](04-srs-qa-and-team-runtime.md), [05-basic-design-and-tests.md](05-basic-design-and-tests.md), [11-hardening.md](11-hardening.md) (section 1.5), [13-customer-questions.md](13-customer-questions.md), [16-escalation-efficiency.md](16-escalation-efficiency.md), [33-design-depth.md](33-design-depth.md). Background: the assessment of spec-driven tools (GitHub Spec Kit, Kiro, BMAD, OpenSpec) of 2026-12-05, which recommended adopting three of their ideas here rather than taking any of them as a dependency.
+
+## Goal
+
+After spec 33 the design drafts are deep enough, but the Basic Design stage does not converge. The live run of 2026-11-30 (PRJ-001 copy, one gateway model as designer and QA) passed the depth gate in every round, then stopped `waiting_for_input` after 717k tokens with 28 customer questions (Q-0053..Q-0080), almost all raised by QA about IT/ST test steps. This spec makes that stage finish within a fixed question budget and a much smaller token count, without weakening the checks that matter.
+
+Three ideas are taken from Spec Kit:
+
+| Idea | Spec Kit source | Here |
+|---|---|---|
+| A fixed, ranked question budget | `/speckit.clarify` asks at most 5 questions, ranked by impact × uncertainty | Section 1 |
+| A checklist tests the writing, not the implementation ("unit tests for English") | `/speckit.checklist` | Section 2 |
+| Converge on what changed | `/speckit.converge`, OpenSpec deltas | Section 3 |
+
+## Diagnosis
+
+Read from the code at e6d602c:
+
+1. **Customer questions pile up across rounds.** `qa_reviewer.review()` turns every issue with `customer_question: true` into a `QuestionDraft`, and `Team.offer_questions("qa", ...)` *appends* them to the run's list each round. Nothing removes a question QA asks again in round 2 or 3, and nothing limits how many there are (`OBJECTION_CAP = 10` applies only to objections of an escalated run).
+2. **Test-detail points are allowed to become customer questions.** TS-01 asks for "steps (one operation per step)" and TS-02 for boundary cases. When the design leaves a step or a figure open, QA rule 6 tells the reviewer to send it to the customer. How a tester operates a screen, or which test data an IT case uses, is the SIer's own decision, not the customer's; asking the customer about it is noise. PR #42 fixed the same over-asking for UT-01 only.
+3. **QA re-reads everything every round.** `review_design` and `review_tests` in `pipeline/basic.py` pass the whole `design_view` and the whole `cases_view`, and the tests review also gets the whole design again as upstream. Since spec 11 section 1.5 (`Team.settle`), a blocking issue that is new after the first review is downgraded anyway, so from round 2 a full re-read can only clear old blockers or add advisories. It costs as much as round 1. With ~78 項目定義 rows per Basic Design this is the largest share of the 717k tokens.
+4. **TS-07 is a phrase check done by a model.** "正常に動作すること / 問題がないこと / works correctly" can be found by code.
+
+## Non-goals
+
+- No pre-writing clarify pass (asking the customer before the first draft) and no deterministic analyze report. Those are phase 2 of the assessment and get their own spec.
+- No EARS sentence patterns and no per-project constitution (phase 3).
+- No change to Spec Kit, OpenSpec or any other tool as a dependency.
+- No change to the BRD and SRS checklists. The question budget (section 1) applies to every stage; delta review (section 3) only to `basic` and `detail` in this spec.
+- No automatic answer or waiver of a question.
+
+## 1. A question budget per run
+
+### 1.1 Deduplicate
+
+Customer questions raised by QA are keyed by `(checklist_id, ref)`. Within one run a key is recorded once: a later round that raises the same key replaces the text of the earlier draft and does not add a second question. `Team.offer_questions` gets a `key` per draft (or the QA source is stored as a dict by key); questions from other sources (writer, tester, scope questions) are unchanged.
+
+### 1.2 Checks that may not ask the customer
+
+`Check` gains `may_ask_customer: bool = True`. When it is false, an issue on that check with `customer_question: true` is not a customer question: `customer_question` is cleared, the issue keeps its severity (it is then an ordinary blocking or advisory point for the writer, with rule 7 still applying), and a mailbox note says `[TS-01] ref: not a customer question (test detail is decided by the tester)`. The QA prompt lists those checks as "do not ask the customer about these".
+
+In `tests.toml` and `unit_tests.toml` every check except TS-05 and UT-04 (whether an item may be left untested, which can depend on the customer's scope) and the `*-KB` checks gets `may_ask_customer = false`. Design and requirement checklists keep the default.
+
+### 1.3 The budget
+
+`ProjectConfig` gains `qa_question_budget: int = 5` (ge 0) and `qa_question_budget_by_stage: dict[DocType, int]`, read like `team_max_rounds_by_stage`. The budget counts distinct keys (1.1) recorded for the customer in one run, across all rounds and resumes.
+
+When QA raises more questions than the budget allows:
+
+1. Order the candidates: blocking (`qa_blocker`) before advisory, then QA's own order in the report (the prompt asks QA to list customer questions most important first, "the one whose answer changes the most of the draft").
+2. Keep the first ones up to the remaining budget as questions, as today.
+3. Every question beyond the budget is **withheld**: it is not written to the question ledger, it does not block (a blocking one becomes advisory), and it is kept in the run record as `withheld_questions` (text, refs, checklist id). The writer is told, as feedback, to keep the point marked 未定 / open in the draft, which spec 33 already requires for facts the input leaves open.
+4. The dashboard run view and the run's quality report list withheld questions under "not asked (budget)", with a **Ask the customer** action (API and `masterba question raise --run RUN-#### --withheld N`) that records it in the ledger as an ordinary open question, outside the budget, because a person chose it.
+
+A budget of 0 means QA never asks the customer during the run; everything goes to `withheld_questions`.
+
+### 1.4 What stays
+
+Spec 16 is unchanged: a `qa_blocker` within the budget still checkpoints the run as `waiting_for_input`, and Resume after the answer continues the same run. Answered and withdrawn questions still count toward the budget, so a resumed run cannot ask five more.
+
+## 2. Test checks that test the document
+
+Following Spec Kit's rule that a checklist item asks "is X clearly specified?" and never "does it do X?", the `tests` checklist is rewritten so that it judges whether a tester can execute and judge each case from what is written, not how finely the steps are cut.
+
+- **TS-01** (blocking) becomes, like UT-01 after PR #42: "Each case has a concrete precondition, input and steps a tester can follow, and an observable expected result a tester can judge OK or NG. Several related operations in one case or one step are acceptable when the expected result can still be judged; do not ask to split cases or steps only to make them finer. ST cases may be written at the level of a user scenario."
+- **TS-02** (blocking) is limited to limits and error behaviours the design or SRS **states with a value or a named error**: "Where a design or SRS item states a limit with a value, or names an error behaviour, a boundary or error case exists. An open (未定) limit needs no boundary case and is not a question for the customer."
+- **TS-07** leaves the QA checklist and becomes a deterministic check in `validate_test_draft`: an expected result that is one of a fixed list of empty phrases (正常に動作すること, 問題がないこと, 正しく表示されること, エラーにならないこと, works correctly, no problem, as expected) is a gate error naming the case. The list lives next to the gate and is unit tested.
+- TS-03, TS-04, TS-05, TS-06 and TS-KB keep their text.
+
+`unit_tests.toml` gets the same `may_ask_customer` flags (1.2); its texts were already fixed by PR #42.
+
+## 3. Delta review from the second round
+
+### 3.1 Scope
+
+`ProjectConfig` gains `qa_scope: Literal["delta", "full"] = "delta"`. With `full`, everything stays as today.
+
+With `delta`, the first QA review of an artifact (design, tests) in a run is full, as today. From the second review of the same artifact on:
+
+- **Shown in full:** every item whose view line changed since the previous review of that artifact, and every item named by a still-open blocking issue.
+- **Shown as an index:** every other item, as its ref and name only (one line), so QA can still see what exists and refs stay valid.
+- **Upstream for the tests review:** only the design items that the shown cases verify, plus the SRS items they realise, instead of the whole design view.
+- **Prompt note:** "Only the items shown in full changed. Check them against the checklist and check whether each open issue listed below is fixed. Do not review the indexed items."
+- The open blocking issues of the previous review are listed in the request so QA can mark them fixed by not reporting them again.
+
+`item_counts` stays the full count, so `validate_report` accepts any ref of the draft. An issue QA reports on an indexed item is kept but downgraded to advisory with a note (it is new after the first review, so `Team.settle` would do the same).
+
+### 3.2 Change detection
+
+A view line is the text that `design_view`, `detail_view`, `cases_view` and `unit_cases_view` print for one ref. Two lines are compared after the same normalisation `diff/changes.py` uses. Refs are positions (`#item.N`), so an item inserted in the middle shifts the following refs and they count as changed; the review is then larger, never wrong. The previous view per artifact is kept in the team state and in the checkpoint, so a resumed run continues in delta mode.
+
+### 3.3 Safety
+
+- The deterministic gates (draft, depth, diagrams, citations, the new TS-07 check) still run on the whole draft every round, so coverage, ids, depth and language cannot regress unseen.
+- If the delta review passes but the draft changed in more than half of its items since the first review, one full review is run before acceptance (a guard against a rewrite that QA saw only in pieces).
+- The run record stores `qa_scope` and, per review, how many items were shown in full and how many as index lines.
+
+## 4. Measuring
+
+The run record gains, per review: input and output tokens, the number of blocking and advisory issues, and the number of questions recorded and withheld. `masterba quality` prints them per run, so two runs on the same intake can be compared.
+
+**Live check (the gate for this spec):** the Basic Design stage of `tests/fixtures/intake/timesheet_ja.md` on a copy of PRJ-001, same models as the 2026-11-30 run, reaches `done` (accepted, or `waiting_for_input` with at most 5 questions and then `done` after they are answered) with fewer than 300k tokens in total. The result, with the per-review figures, is written into section 6 of this spec.
+
+## 5. Acceptance criteria
+
+- [ ] The same `(checklist_id, ref)` customer question raised in two rounds of one run is recorded once (FakeLLM test for both team loops).
+- [ ] An issue with `customer_question: true` on a check with `may_ask_customer = false` is recorded as writer feedback, not as a question, with a mailbox note.
+- [ ] With a budget of 2 and four candidate questions (one blocking), the blocking one and the first advisory one are recorded and two are withheld; a withheld blocking question does not stop the run. Resume does not reset the count.
+- [ ] Budget 0 records no QA question and withholds all.
+- [ ] A withheld question can be raised to the ledger by a person (API and CLI) and does not count toward the budget.
+- [ ] TS-07 phrases are found by the gate; the `tests` checklist no longer contains TS-07; checklist texts of TS-01 and TS-02 match section 2.
+- [ ] In `delta` mode the second QA request of an artifact contains the changed items in full, the rest as index lines, and the open issues; a test asserts the request text. In `full` mode the request is unchanged from today.
+- [ ] An issue reported on an indexed item is downgraded to advisory with a note.
+- [ ] The full-review guard runs when more than half of the items changed.
+- [ ] Old `project.json` and run files without the new fields load with the defaults.
+- [ ] `docs/architecture/04-team-runtime-control-flow.md`, `07-customer-questions.md` and `11-code-map.md` describe the new behaviour.
+- [ ] The live check of section 4 is run and recorded.
+
+## 6. Live results
+
+Not run yet.
+
+## 7. Open questions
+
+1. Is 5 the right default budget for a Japanese SIer pilot, or should Basic and Detail Design get more (for example 8) because they cover more items?
+2. Should withheld questions be written into the workbook's QA管理表 as "未確認 (社内判断)" so the customer can see them, or stay internal to the run?
