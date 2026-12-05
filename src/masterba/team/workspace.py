@@ -4,6 +4,7 @@ Files live in ``projects/<project_id>/runs/RUN-####/`` (spec 04 section 2). Summ
 mailbox are committed once at the end; ``transcripts/`` stays local.
 """
 
+import itertools
 import json
 import re
 from collections.abc import Callable, Sequence
@@ -84,6 +85,59 @@ def _load(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+GATE_STALL_DRAFTS = 3  # consecutive failing drafts of one role that end a run (spec 37)
+QA_STALL_REVIEWS = 3  # reviews whose blocker counts never go down that end a run (spec 37)
+
+
+@dataclass
+class Stall:
+    """Spec 37: signs that a run is not getting closer, and the last cost of each role's call."""
+
+    gate_errors: dict[str, list[int]] = field(default_factory=dict)
+    blockers: dict[str, list[int]] = field(default_factory=dict)
+    last_cost: dict[str, int] = field(default_factory=dict)
+
+    def gate(self, role: str, errors: int) -> str | None:
+        """Record a draft's gate result (0 errors = passed); a reason when the gate stalls."""
+        if errors == 0:
+            self.gate_errors.pop(role, None)
+            return None
+        counts = [*self.gate_errors.get(role, []), errors][-GATE_STALL_DRAFTS:]
+        self.gate_errors[role] = counts
+        if len(counts) == GATE_STALL_DRAFTS and counts[-1] >= counts[0]:
+            return (
+                f"no progress: the {role} gate failed {GATE_STALL_DRAFTS} times "
+                "without fewer errors"
+            )
+        return None
+
+    def reviewed(self, artifact: str, blocking: int) -> str | None:
+        """Record one artifact's blocker count; a reason when it did not go down twice in a row.
+
+        `Team.settle` keeps later blockers within the first review's set, so the count can only
+        stay level by swapping blockers: the identical-set rule of spec 16 does not see that.
+        """
+        counts = [*self.blockers.get(artifact, []), blocking][-QA_STALL_REVIEWS:]
+        self.blockers[artifact] = counts
+        rising = all(x <= y for x, y in itertools.pairwise(counts))
+        if blocking and len(counts) == QA_STALL_REVIEWS and rising:
+            return (
+                f"no progress: QA blockers of the {artifact} did not go down in "
+                f"{QA_STALL_REVIEWS - 1} reviews"
+            )
+        return None
+
+    def spent(self, role: str, tokens: int) -> None:
+        self.last_cost[role] = tokens
+
+    def would_exceed(self, role: str, used: int, budget: int | None) -> str | None:
+        """A reason when the role's next call, priced as its last one, would pass the budget."""
+        estimate = self.last_cost.get(role)
+        if budget is None or estimate is None or used + estimate <= budget:
+            return None
+        return f"token budget would be exceeded ({used} + ~{estimate} > {budget})"
+
+
 @dataclass
 class Team:
     store: ProjectStore
@@ -126,6 +180,7 @@ class Team:
     kb_seen_refs: dict[str, set[str]] = field(default_factory=dict)
     # Spec 30: one value-to-token table per run, for model requests and transcripts.
     masker: Masker = field(default_factory=Masker)
+    stall: Stall = field(default_factory=Stall)
 
     @classmethod
     def open(

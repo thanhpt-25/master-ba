@@ -133,12 +133,24 @@ class _Loop(Generic[D, T]):
         team.escalate([*reasons, *self.to_designer, *self.to_tester])
         return _Next.ESCALATED
 
-    def _out_of_budget(self) -> bool:
+    def _out_of_budget(self, role: str | None = None) -> bool:
         team = self.team
-        if not team.budget_exhausted():
-            return False
-        self._stop([f"token budget exhausted ({team.tokens_used}/{team.token_budget})"])
-        return True
+        if team.budget_exhausted():
+            self._stop([f"token budget exhausted ({team.tokens_used}/{team.token_budget})"])
+            return True
+        if role is not None and (
+            reason := team.stall.would_exceed(role, team.tokens_used, team.token_budget)
+        ):
+            self._stop([reason])
+            return True
+        return False
+
+    def _gate_stalled(self, role: str, errors: int) -> bool:
+        """Spec 37: escalate when a role's gate keeps failing without fewer errors."""
+        if reason := self.team.stall.gate(role, errors):
+            self._stop([reason])
+            return True
+        return False
 
     def _task(self, title: str, owner: str) -> str:
         deps = (self.last_task,) if self.last_task else ()
@@ -157,7 +169,7 @@ class _Loop(Generic[D, T]):
     # -- steps ---------------------------------------------------------------------------------
     def _designer(self) -> _Next | None:
         team = self.team
-        if self._out_of_budget():
+        if self._out_of_budget("designer"):
             return _Next.ESCALATED
         first = self.design is None
         title = "Draft design" if first else f"Revise design (round {team.rounds})"
@@ -166,11 +178,14 @@ class _Loop(Generic[D, T]):
             written = self.hooks.write_design(self.design, list(self.to_designer))
         except LLMOutputError as exc:
             team.charge(exc.input_tokens + exc.output_tokens)
+            team.stall.spent("designer", exc.input_tokens + exc.output_tokens)
             self._done(task)
             message = unusable_answer(exc)
             self._gate_failed([message], "designer")
             if message not in self.to_designer:
                 self.to_designer = [*self.to_designer, message]
+            if self._gate_stalled("designer", 1):
+                return _Next.ESCALATED
             return _Next.END_CYCLE
         except LLMConfigError:
             raise
@@ -178,6 +193,7 @@ class _Loop(Generic[D, T]):
             self._done(task)
             return self._stop([request_failed("designer", exc)])
         team.charge(written.input_tokens + written.output_tokens)
+        team.stall.spent("designer", written.input_tokens + written.output_tokens)
         self.design = self._tidy_design(written.value)
         team.write("designer", "design-draft", self.design)
         self._done(task)
@@ -189,7 +205,10 @@ class _Loop(Generic[D, T]):
         if errors:
             self._gate_failed(errors, "designer")
             self.to_designer = errors
+            if self._gate_stalled("designer", len(errors)):
+                return _Next.ESCALATED
             return _Next.END_CYCLE
+        team.stall.gate("designer", 0)
         self.to_designer = []
         if self.tests is not None:
             self.to_tester = [
@@ -202,7 +221,7 @@ class _Loop(Generic[D, T]):
     def _tester(self) -> _Next | None:
         team = self.team
         assert self.design is not None
-        if self._out_of_budget():
+        if self._out_of_budget("tester"):
             return _Next.ESCALATED
         title = "Write tests" if self.tests is None else f"Revise tests (round {team.rounds})"
         task = self._task(title, "tester")
@@ -210,11 +229,14 @@ class _Loop(Generic[D, T]):
             written = self.hooks.write_tests(self.design, self.tests, list(self.to_tester))
         except LLMOutputError as exc:
             team.charge(exc.input_tokens + exc.output_tokens)
+            team.stall.spent("tester", exc.input_tokens + exc.output_tokens)
             self._done(task)
             message = unusable_answer(exc)
             self._gate_failed([message], "tester")
             if message not in self.to_tester:
                 self.to_tester = [*self.to_tester, message]
+            if self._gate_stalled("tester", 1):
+                return _Next.ESCALATED
             return _Next.END_CYCLE
         except LLMConfigError:
             raise
@@ -222,6 +244,7 @@ class _Loop(Generic[D, T]):
             self._done(task)
             return self._stop([request_failed("tester", exc)])
         team.charge(written.input_tokens + written.output_tokens)
+        team.stall.spent("tester", written.input_tokens + written.output_tokens)
         self.tests = self._tidy(written.value)
         team.write("tester", "test-draft", self.tests)
         self._done(task)
@@ -229,7 +252,10 @@ class _Loop(Generic[D, T]):
         if errors:
             self._gate_failed(errors, "tester")
             self.to_tester = errors
+            if self._gate_stalled("tester", len(errors)):
+                return _Next.ESCALATED
             return _Next.END_CYCLE
+        team.stall.gate("tester", 0)
         self.to_tester = []
         return None
 
@@ -303,7 +329,7 @@ class _Loop(Generic[D, T]):
     ) -> list[QaIssue] | None:
         """One QA review; return its blocking issues, or None when the team escalated."""
         team = self.team
-        if self._out_of_budget():
+        if self._out_of_budget(f"qa-{owner}"):
             return None
         task = self._task(f"{title} (round {team.rounds})", "qa")
         try:
@@ -321,6 +347,7 @@ class _Loop(Generic[D, T]):
             self._stop([request_failed("qa", exc)])
             return None
         team.charge(outcome.input_tokens + outcome.output_tokens)
+        team.stall.spent(f"qa-{owner}", outcome.input_tokens + outcome.output_tokens)
         outcome = team.limit_questions(outcome)
         team.write("qa", "qa-report", outcome.report)
         self._done(task)
@@ -373,7 +400,9 @@ class _Loop(Generic[D, T]):
             # Spec 35 section 1.4: the designer fixes its own issues before the run waits; the
             # tests are written against a design that is about to change, so QA skips them.
             in_tests: list[QaIssue] = []
+            tests_reviewed = False
         else:
+            tests_reviewed = True
             reviewed = self._review_one(
                 "tester", "Review tests", lambda: self.hooks.review_tests(design, tests)
             )
@@ -399,6 +428,17 @@ class _Loop(Generic[D, T]):
             team.escalate(["no progress: the same QA blockers remained after a targeted revision"])
             return _Next.ESCALATED
         self.previous_blocking = current_blocking
+        stalled = [
+            reason
+            for artifact, issues, reviewed in (
+                ("design", in_design, True),
+                ("tests", in_tests, tests_reviewed),
+            )
+            if reviewed and (reason := team.stall.reviewed(artifact, len(issues)))
+        ]
+        if stalled:
+            team.escalate(stalled)
+            return _Next.ESCALATED
         return _Next.END_CYCLE
 
     def run(self) -> DesignTestResult[D, T] | None:

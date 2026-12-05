@@ -238,7 +238,10 @@ def test_an_escalated_document_stops_the_propagation_and_a_rerun_retries_it(
     first = propagate_dr(chain, TEMPLATES, dr.id, FakeLLM([bad_patch()] * 3))
     assert first.escalated
     assert [(d.doc_id, d.outcome) for d in first.documents] == [(DOCS[0], "escalated")]
-    assert first.documents[0].escalations[0] == "max rounds reached (3)"
+    # Three bad patches in a row are a gate stall (spec 37).
+    assert first.documents[0].escalations[0] == (
+        "no progress: the writer gate failed 3 times without fewer errors"
+    )
     assert get_decision_record(chain, dr.id).status is DrStatus.APPROVED
     assert get_dr_extra(chain, dr.id, "propagation") is None
     assert get_document(chain, DOCS[0])[0].version == 1

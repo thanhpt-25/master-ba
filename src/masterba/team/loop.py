@@ -60,6 +60,9 @@ def run_writer_review(
         if team.budget_exhausted():
             stop([f"token budget exhausted ({team.tokens_used}/{team.token_budget})"])
             return None
+        if reason := team.stall.would_exceed("writer", team.tokens_used, team.token_budget):
+            stop([reason])
+            return None
         team.begin_round()
         title = "Draft" if team.rounds == 1 else f"Revise (round {team.rounds})"
         draft_task = team.add_task(title, "writer", (previous_task,) if previous_task else ())
@@ -68,11 +71,15 @@ def run_writer_review(
             written = write(draft, feedback)
         except LLMOutputError as exc:
             team.charge(exc.input_tokens + exc.output_tokens)
+            team.stall.spent("writer", exc.input_tokens + exc.output_tokens)
             message = unusable_answer(exc)
             team.post("gate", "writer", MessageType.FEEDBACK, None, message)
             feedback = feedback if message in feedback else [*feedback, message]
             team.set_status(draft_task, TaskStatus.DONE)
             previous_task = draft_task
+            if reason := team.stall.gate("writer", 1):
+                stop([reason])
+                return None
             continue
         except LLMConfigError:
             raise
@@ -80,6 +87,7 @@ def run_writer_review(
             stop([request_failed("writer", exc)])
             return None
         team.charge(written.input_tokens + written.output_tokens)
+        team.stall.spent("writer", written.input_tokens + written.output_tokens)
         draft = written.value
         team.write("writer", "draft", draft)
         team.set_status(draft_task, TaskStatus.DONE)
@@ -90,7 +98,11 @@ def run_writer_review(
             for error in errors:
                 team.post("gate", "writer", MessageType.FEEDBACK, None, error)
             feedback = errors
+            if reason := team.stall.gate("writer", len(errors)):
+                stop([reason])
+                return None
             continue
+        team.stall.gate("writer", 0)
         if writer_questions is not None:
             team.offer_questions("writer", writer_questions(draft), replace=True)
         team.save_checkpoint({"draft": draft}, {"writer": []})
@@ -98,6 +110,10 @@ def run_writer_review(
         if team.budget_exhausted():
             feedback = []
             stop([f"token budget exhausted ({team.tokens_used}/{team.token_budget})"])
+            return None
+        if reason := team.stall.would_exceed("qa", team.tokens_used, team.token_budget):
+            feedback = []
+            stop([reason])
             return None
         review_task = team.add_task(f"Review (round {team.rounds})", "qa", (draft_task,))
         team.set_status(review_task, TaskStatus.IN_PROGRESS)
@@ -115,6 +131,7 @@ def run_writer_review(
             stop([request_failed("qa", exc)])
             return None
         team.charge(outcome.input_tokens + outcome.output_tokens)
+        team.stall.spent("qa", outcome.input_tokens + outcome.output_tokens)
         outcome = team.limit_questions(outcome)
         team.write("qa", "qa-report", outcome.report)
         team.set_status(review_task, TaskStatus.DONE)
@@ -153,3 +170,6 @@ def run_writer_review(
             team.escalate(["no progress: the same QA blockers remained after a targeted revision"])
             return None
         previous_blocking = current_blocking
+        if reason := team.stall.reviewed("draft", len(blocking)):
+            team.escalate([reason])
+            return None
