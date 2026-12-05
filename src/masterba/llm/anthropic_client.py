@@ -1,6 +1,10 @@
 """Anthropic Messages API adapter: one forced tool call returns the structured output."""
 
+import logging
 import os
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 import anthropic
@@ -14,6 +18,13 @@ REQUEST_TIMEOUT_SECONDS = 600.0  # spec 33 section 7
 MAX_TOKENS = 32000  # deeper design items need room (spec 33 section 7)
 TIMEOUT_ENV = "MASTERBA_REQUEST_TIMEOUT"
 MAX_TOKENS_ENV = "MASTERBA_MAX_TOKENS"
+RETRIES_ENV = "MASTERBA_RATE_LIMIT_RETRIES"
+RATE_LIMIT_RETRIES = 3  # spec 40 section 3
+BACKOFF_SECONDS = (15.0, 30.0, 60.0)  # spec 40 section 2, without a hint
+MAX_WAIT_SECONDS = 300.0  # a longer hint escalates at once
+RETRYABLE = (anthropic.RateLimitError, anthropic.OverloadedError, anthropic.ServiceUnavailableError)
+
+log = logging.getLogger(__name__)
 
 
 def _positive(name: str, default: float) -> float:
@@ -30,6 +41,57 @@ def _positive(name: str, default: float) -> float:
     return value
 
 
+def _retries() -> int:
+    raw = os.environ.get(RETRIES_ENV, "").strip()
+    if not raw:
+        return RATE_LIMIT_RETRIES
+    if not raw.isdigit():
+        raise LLMConfigError(f"{RETRIES_ENV} must be a whole number of 0 or more, got {raw!r}")
+    return int(raw)
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value.strip())
+        except ValueError:
+            return None
+    return None
+
+
+def _hint(exc: anthropic.APIStatusError, now: datetime) -> float | None:
+    """The wait the endpoint asks for, in seconds (spec 40 section 2), or None."""
+    body = exc.body if isinstance(exc.body, dict) else {}
+    for scope in (body, body.get("error")):
+        if not isinstance(scope, dict):
+            continue
+        at = scope.get("retry_after")
+        if isinstance(at, str):
+            try:
+                when = datetime.fromisoformat(at.replace("Z", "+00:00"))
+            except ValueError:
+                when = None
+            if when is not None:
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=UTC)
+                return (when - now).total_seconds() + 1.0
+        seconds = _number(scope.get("reset_seconds"))
+        if seconds is not None:
+            return seconds + 1.0
+    headers = getattr(getattr(exc, "response", None), "headers", None) or {}
+    millis = _number(headers.get("retry-after-ms"))
+    if millis is not None:
+        return millis / 1000.0 + 1.0
+    seconds = _number(headers.get("retry-after"))
+    if seconds is not None:
+        return seconds + 1.0
+    return None
+
+
 class AnthropicLLM:
     def __init__(
         self,
@@ -37,6 +99,8 @@ class AnthropicLLM:
         max_tokens: int | None = None,
         client: Any = None,
         timeout: float | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         # A large intake needs more for the design tester calls (spec 11 section 1.6).
         if timeout is None:
@@ -51,6 +115,37 @@ class AnthropicLLM:
                 raise LLMConfigError(f"{API_KEY_ENV} is not set")
             client = anthropic.Anthropic(api_key=api_key, timeout=timeout)
         self._client = client
+        self._retries = _retries()
+        self._sleep = sleep
+        self._now = now
+
+    def _create(self, **kwargs: Any) -> Any:
+        """Send one request, waiting and retrying on a rate limit (spec 40)."""
+        attempt = 0
+        while True:
+            try:
+                return self._client.messages.create(**kwargs)
+            except RETRYABLE as exc:
+                if attempt >= self._retries:
+                    suffix = f" (after {attempt} retries)" if attempt else ""
+                    raise LLMError(
+                        f"model request failed: {type(exc).__name__}: {exc}{suffix}"
+                    ) from exc
+                hint = _hint(exc, self._now())
+                if hint is None:
+                    wait = BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)]
+                else:
+                    wait = max(hint, 1.0)
+                if wait > MAX_WAIT_SECONDS:
+                    raise LLMError(
+                        f"model request failed: {type(exc).__name__}: {exc}"
+                        f" (wait of {wait:.0f}s is too long to retry)"
+                    ) from exc
+                attempt += 1
+                log.warning("%s; retry %d in %.0fs", type(exc).__name__, attempt, wait)
+                self._sleep(wait)
+            except anthropic.APIError as exc:
+                raise LLMError(f"model request failed: {type(exc).__name__}: {exc}") from exc
 
     def generate(self, *, system: str, user: str, output: type[T], tool_name: str) -> LLMResult[T]:
         tool = {
@@ -58,17 +153,14 @@ class AnthropicLLM:
             "description": f"Submit the result as a {output.__name__} object.",
             "input_schema": output.model_json_schema(),
         }
-        try:
-            response = self._client.messages.create(
-                model=self._model,
-                max_tokens=self._max_tokens,
-                system=system,
-                messages=[{"role": "user", "content": user}],
-                tools=[tool],
-                tool_choice={"type": "tool", "name": tool_name},
-            )
-        except anthropic.APIError as exc:
-            raise LLMError(f"model request failed: {type(exc).__name__}: {exc}") from exc
+        response = self._create(
+            model=self._model,
+            max_tokens=self._max_tokens,
+            system=system,
+            messages=[{"role": "user", "content": user}],
+            tools=[tool],
+            tool_choice={"type": "tool", "name": tool_name},
+        )
         block = next(
             (b for b in response.content if b.type == "tool_use" and b.name == tool_name), None
         )
