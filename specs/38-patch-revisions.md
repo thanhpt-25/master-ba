@@ -48,3 +48,15 @@ No patch for the BRD/SRS writers, no change to delta review itself, no change to
 5. `revision_mode = "full"` keeps today's requests and results; old `project.json` files load with `"patch"`.
 6. `uv run pytest`, `ruff`, `mypy` pass; docs `04` and `11-code-map` describe the patch; schemas regenerated.
 7. Live: Basic Design on the PRJ-001 copy, recorded in section 6 of this spec, with the token count against 612k and 300k.
+
+## 6. Live results (2026-12-06)
+
+Basic Design of PRJ-001 (copy reset to 40698d9, `team_max_rounds` 6, `revision_mode` patch), main with specs 35 to 42. All three roles used `claude-sonnet-5-5` through the signed-in Claude Code CLI (spec 42), because the local gateway had no working strong model (`gpt-6-luna` gone, `gpt-5.6-luna` out of quota, `gemini-3.5-flash-lite` approved everything with 0 issues and is not usable as QA). The earlier 612k run used `gpt-6-luna`, so the two runs are not strictly comparable.
+
+- **Outcome:** escalated after 3 rounds in 22 minutes on the spec 37 budget check (`1,278,670 + ~146,933 > 1,300,000`). Nothing failed in the backend: 11 calls, no CLI errors, no 429.
+- **Patch mode works:** after the first full drafts, all 3 designer revisions and both tester revisions were patches.
+- **Delta review works:** round 2 QA requests carried 36 (design) and 137 (tests) `(unchanged)` lines and were 40 to 55 % smaller than round 1 (design 157k to 96k characters, tests 270k to 119k).
+- **Tokens did not go down:** 1.28M tokens in 3 rounds against 612k in 5. The count is real input (input + cache creation + cache read of the CLI, about 1.9M characters of prompts), not overhead. Patch mode saves output, but the input is dominated by context that every call repeats: a designer patch request was 166k to 171k characters (the first draft request was 72k) and a tester patch request 266k to 276k (the first 153k), because the whole design and the whole test set travel with every revision.
+- **QA quality:** Sonnet's reviews were substantive. 18 issues raised (13 resolved), 11 customer questions Q-0053 to Q-0063 (within the spec 35 budget), 4 late blockers kept by spec 39 (TS-03: expected results the design does not support, IT items 42, 58, 59, 60) and 15 downgraded to advisories.
+
+Acceptance 7 is therefore met as a measurement, not as a saving: the 300k target is out of reach while revision requests resend the full documents. The next lever is the input of revision calls (send only the flagged items and what they trace to, and the design delta to the tester), not the output.
