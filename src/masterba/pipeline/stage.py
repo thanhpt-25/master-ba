@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypeVar
+from typing import Generic, TypeVar
 
 from pydantic import BaseModel
 
@@ -263,3 +263,22 @@ def stage_summary(result: StageResult) -> dict[str, object]:
         "question_ids": list(result.question_ids),
         "reasked": result.reasked,
     }
+
+
+R = TypeVar("R")
+V = TypeVar("V")
+
+
+class LastSeen(Generic[V]):
+    """The design a tester last wrote against, for focused revisions (spec 43 section 3).
+
+    Kept in memory only: after a resume the first tester revision gets full views.
+    """
+
+    def __init__(self) -> None:
+        self.value: V | None = None
+
+    def call(self, design: V, write: Callable[[V | None], R]) -> R:
+        result = write(self.value)
+        self.value = design
+        return result

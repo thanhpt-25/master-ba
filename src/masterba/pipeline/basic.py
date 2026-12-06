@@ -47,6 +47,7 @@ from masterba.pipeline.brd import BRD_DOC_ID
 from masterba.pipeline.srs import SRS_DOC_ID
 from masterba.pipeline.stage import (
     KnowledgeOpener,
+    LastSeen,
     Resume,
     StageResult,
     attach_knowledge,
@@ -218,6 +219,7 @@ def run_basic_design(
         *(section_ref(SRS_DOC_ID, s.key) for s in content.sections),
     }
 
+    tests_seen: LastSeen[BasicDesignDraft] = LastSeen()
     hooks: DesignTestHooks[BasicDesignDraft, TestDraft] = DesignTestHooks(
         write_design=lambda previous, feedback: write_design(
             designer,
@@ -231,20 +233,24 @@ def run_basic_design(
             brd=brd_text,
             patch=team.revision_mode == "patch",
         ),
-        write_tests=lambda design, previous, feedback: write_tests(
-            tester,
+        write_tests=lambda design, previous, feedback: tests_seen.call(
             design,
-            srs_items,
-            language,
-            previous,
-            feedback,
-            DESIGN_DOC_ID,
-            IT_DOC_ID,
-            ST_DOC_ID,
-            references=kb_block(
-                session, "tester", f"{srs_text}\n{design_view(design, DESIGN_DOC_ID)}"
+            lambda before: write_tests(
+                tester,
+                design,
+                srs_items,
+                language,
+                previous,
+                feedback,
+                DESIGN_DOC_ID,
+                IT_DOC_ID,
+                ST_DOC_ID,
+                references=kb_block(
+                    session, "tester", f"{srs_text}\n{design_view(design, DESIGN_DOC_ID)}"
+                ),
+                patch=team.revision_mode == "patch",
+                design_before=before,
             ),
-            patch=team.revision_mode == "patch",
         ),
         gate_design=lambda d: [
             *validate_design_draft(d, srs_items, DESIGN_DOC_ID, language),

@@ -10,6 +10,7 @@ from masterba.agents.detail_writer import (
     detail_refs,
     detail_view,
 )
+from masterba.agents.focus import maybe_focus, tester_focus
 from masterba.agents.patch import PATCH_INSTRUCTION, apply_items, keep, run_patch
 from masterba.agents.requirements_analyst import (
     REPO_ROOT,
@@ -159,18 +160,39 @@ def write_unit_tests(
     *,
     references: str = "",
     patch: bool = False,
+    design_before: DetailDesignDraft | None = None,
 ) -> LLMResult[UnitTestDraft]:
-    """One tester call: first unit tests, or a revision with the pending feedback."""
+    """One tester call: first unit tests, or a revision with the pending feedback.
+
+    `design_before` is the detail design the previous tests were written against (spec 43).
+    """
+    detail_text = detail_view(detail, detail_doc_id)
+    tests_text = unit_cases_view(previous, ut_doc_id) if previous is not None else ""
+    if previous is not None and patch and design_before is not None:
+        cases = [
+            (f"{ut_doc_id}#item.{n}", case.verifies)
+            for n, case in enumerate(previous.ut_cases, start=1)
+        ]
+        design_keep, test_keep = tester_focus(
+            feedback,
+            detail_view(design_before, detail_doc_id),
+            detail_text,
+            detail_doc_id,
+            cases,
+            (ut_doc_id,),
+        )
+        detail_text = maybe_focus(detail_text, design_keep)
+        tests_text = maybe_focus(tests_text, test_keep)
     user = (
         f"<basic_design>\n{basic_view(basic_items)}\n</basic_design>\n\n"
-        f"<detail_design>\n{detail_view(detail, detail_doc_id)}\n</detail_design>"
+        f"<detail_design>\n{detail_text}\n</detail_design>"
     )
     if references:  # the Reference_Block (spec 12); empty keeps the prompt unchanged
         user += f"\n\n{references}"
     if previous is not None:
         listing = "\n".join(f"- {f}" for f in feedback)
         user += (
-            f"\n\n<previous_tests>\n{unit_cases_view(previous, ut_doc_id)}\n"
+            f"\n\n<previous_tests>\n{tests_text}\n"
             f"</previous_tests>\n\nThe previous tests were sent back for these reasons:\n"
             f"{listing}\n{PATCH_INSTRUCTION if patch else 'Return corrected, complete tests.'}"
         )
