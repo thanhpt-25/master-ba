@@ -47,7 +47,7 @@ from masterba.cli_library import (
 )
 from masterba.cli_review import REVIEW_ERRORS, add_review_parsers, dispatch_review
 from masterba.doctor import init_root, run_checks
-from masterba.llm import DEFAULT_MODEL, LLM, AnthropicLLM, LLMError
+from masterba.llm import DEFAULT_MODEL, LLM, LLMError, make_llm
 from masterba.models import ProjectConfig
 from masterba.models.enums import (
     DocLanguage,
@@ -549,7 +549,7 @@ def _propagate_command(
 
 
 def _default_llm(model: str) -> LLM:
-    return AnthropicLLM(model)
+    return make_llm(model)
 
 
 def _emit(data: dict[str, object]) -> None:
