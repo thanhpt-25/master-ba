@@ -2,7 +2,9 @@
 
 import fcntl
 import os
+import re
 import subprocess
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -34,6 +36,36 @@ def _run(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)
 
 
+# Spec 41: maintenance that a commit starts runs in the foreground, inside the commit lock.
+FOREGROUND_MAINTENANCE = ["-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false"]
+# Spec 41 section 2: waits before running a command again while another process holds a lock.
+LOCK_WAITS = (0.2, 0.5, 1.0, 2.0, 4.0, 8.0, 15.0, 30.0)
+sleep = time.sleep  # replaced in tests
+_LOCK_FILE = re.compile(r"Unable to create '([^']+\.lock)': File exists")
+
+
+def _locked(result: subprocess.CompletedProcess[str]) -> bool:
+    return ".lock': File exists" in result.stderr or "cannot lock ref" in result.stderr
+
+
+def _run_waiting(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    """Run a writing git command; while a lock file blocks it, wait and run it again."""
+    result = _run([*FOREGROUND_MAINTENANCE, *args], cwd)
+    for wait in LOCK_WAITS:
+        if result.returncode == 0 or not _locked(result):
+            return result
+        sleep(wait)
+        result = _run([*FOREGROUND_MAINTENANCE, *args], cwd)
+    if result.returncode != 0 and _locked(result):
+        found = _LOCK_FILE.search(result.stderr)
+        where = found.group(1) if found else "a git lock file"
+        raise GitError(
+            f"{result.stderr.strip()}\n{where} is still held after waiting; it may be stale "
+            "(left by a git process that crashed) and can be removed once no git process runs"
+        )
+    return result
+
+
 @contextmanager
 def _commit_lock(cwd: Path) -> Iterator[None]:
     """One add/commit at a time per repository, across threads and processes.
@@ -58,7 +90,7 @@ def commit_paths(cwd: Path, paths: list[Path], message: str) -> bool:
     """Commit exactly `paths` as one commit; return False when nothing changed."""
     rels = [str(p) for p in paths]
     with _commit_lock(cwd):
-        added = _run(["add", "--", *rels], cwd)
+        added = _run_waiting(["add", "--", *rels], cwd)
         if added.returncode != 0:
             raise GitError(added.stderr.strip())
         staged = _run(["diff", "--cached", "--quiet", "--", *rels], cwd)
@@ -68,7 +100,7 @@ def commit_paths(cwd: Path, paths: list[Path], message: str) -> bool:
             raise GitError(staged.stderr.strip())
         author = _AUTHOR.get()
         extra = [f"--author={author}"] if author else []
-        committed = _run(["commit", "-q", *extra, "-m", message, "--", *rels], cwd)
+        committed = _run_waiting(["commit", "-q", *extra, "-m", message, "--", *rels], cwd)
         if committed.returncode != 0:
             raise GitError(committed.stderr.strip() or committed.stdout.strip())
         return True
