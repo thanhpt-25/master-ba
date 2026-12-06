@@ -5,14 +5,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from masterba.llm import DEFAULT_MODEL, LLM, AnthropicLLM
+from masterba.llm import DEFAULT_MODEL, LLM, make_llm
 
 MAX_UPLOAD_CHARS = 200_000
 LLMFactory = Callable[[str], LLM]
 
 
 def _default_factory(model: str) -> LLM:
-    return AnthropicLLM(model)
+    return make_llm(model)
 
 
 @dataclass(frozen=True)
