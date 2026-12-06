@@ -440,3 +440,9 @@ def test_a_patch_revision_lets_qa_review_only_the_changed_item(projects_root: Pa
     _, content = get_document(store, DESIGN_DOC_ID)
     assert isinstance(content, BasicDesignContent)
     assert content.items[1].description == "Limits: 8-64."
+    # Spec 43: the designer saw item 2 in full, the tester the changed item and its case.
+    assert f"{design_ref(1)} (unchanged)" in designer.calls[1].user
+    revision = tester.calls[1].user
+    assert "Limits: 8-64." in revision
+    assert "DOC-TEST_IT-0001#item.2 [IT]" in revision
+    assert "DOC-TEST_IT-0001#item.1 (unchanged)" in revision

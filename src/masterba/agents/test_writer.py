@@ -11,6 +11,7 @@ from masterba.agents.design_writer import (
     design_view,
     srs_view,
 )
+from masterba.agents.focus import maybe_focus, tester_focus
 from masterba.agents.patch import PATCH_INSTRUCTION, apply_items, keep, route, run_patch
 from masterba.agents.requirements_analyst import (
     REPO_ROOT,
@@ -320,18 +321,37 @@ def write_tests(
     *,
     references: str = "",
     patch: bool = False,
+    design_before: BasicDesignDraft | None = None,
 ) -> LLMResult[TestDraft]:
-    """One tester call: first tests, or a revision with the pending feedback."""
-    user = (
-        f"<srs>\n{srs_view(srs_items)}\n</srs>\n\n"
-        f"<design>\n{design_view(design, design_doc_id)}\n</design>"
-    )
+    """One tester call: first tests, or a revision with the pending feedback.
+
+    `design_before` is the design the previous tests were written against (spec 43).
+    """
+    design_text = design_view(design, design_doc_id)
+    tests_text = cases_view(previous, it_doc_id, st_doc_id) if previous is not None else ""
+    if previous is not None and patch and design_before is not None:
+        cases = [
+            (f"{doc}#item.{n}", case.verifies)
+            for doc, level in ((it_doc_id, previous.it_cases), (st_doc_id, previous.st_cases))
+            for n, case in enumerate(level, start=1)
+        ]
+        design_keep, test_keep = tester_focus(
+            feedback,
+            design_view(design_before, design_doc_id),
+            design_text,
+            design_doc_id,
+            cases,
+            (it_doc_id, st_doc_id),
+        )
+        design_text = maybe_focus(design_text, design_keep)
+        tests_text = maybe_focus(tests_text, test_keep)
+    user = f"<srs>\n{srs_view(srs_items)}\n</srs>\n\n<design>\n{design_text}\n</design>"
     if references:  # the Reference_Block (spec 12); empty keeps the prompt unchanged
         user += f"\n\n{references}"
     if previous is not None:
         listing = "\n".join(f"- {f}" for f in feedback)
         user += (
-            f"\n\n<previous_tests>\n{cases_view(previous, it_doc_id, st_doc_id)}\n"
+            f"\n\n<previous_tests>\n{tests_text}\n"
             f"</previous_tests>\n\nThe previous tests were sent back for these reasons:\n"
             f"{listing}\n{PATCH_INSTRUCTION if patch else 'Return corrected, complete tests.'}"
         )

@@ -8,6 +8,7 @@ from pydantic import Field, model_validator
 from masterba.agents.depth import depth_view
 from masterba.agents.design_writer import DesignAnswer
 from masterba.agents.diagrams import DraftDiagram, diagrams_view
+from masterba.agents.focus import maybe_focus, refs_in
 from masterba.agents.patch import PATCH_INSTRUCTION, PatchError, apply_items, keep, run_patch
 from masterba.agents.requirements_analyst import (
     REPO_ROOT,
@@ -198,8 +199,11 @@ def write_detail(
     if previous is not None:
         listing = "\n".join(f"- {f}" for f in feedback)
         ask_for = _PATCH_REVISION if patch else _FULL_REVISION
+        shown = detail_view(previous, doc_id)
+        if patch:  # spec 43 section 2: only the items the feedback names in full
+            shown = maybe_focus(shown, refs_in(feedback, doc_id))
         user += (
-            f"\n\n<previous_design>\n{detail_view(previous, doc_id)}\n</previous_design>\n\n"
+            f"\n\n<previous_design>\n{shown}\n</previous_design>\n\n"
             f"The previous detail design was sent back for these reasons:\n{listing}\n{ask_for}"
         )
     system = system_prompt_for(language, system_prompt)
