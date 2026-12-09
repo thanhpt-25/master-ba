@@ -88,6 +88,7 @@ RULES: dict[str, str] = {
     "STY-04": "an expected result a tester cannot judge OK or NG",
     "STY-05": "a non-functional statement without a measurable figure",
     "STY-06": "polite です/ます style in a document written in である style",
+    "UTQ-01": "a UT case that names nothing the intake's acceptance steps observe (spec 44)",
 }
 
 
