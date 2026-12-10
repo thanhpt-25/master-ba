@@ -66,8 +66,9 @@ A revision does not regenerate a document; it patches it, so untouched items kee
 
 ```python
 class PatchOp(FrozenModel):
-    op: Literal["update", "add", "remove"]
+    op: Literal["update", "add", "remove", "section"]
     item_id: ItemRef | None = None  # required for update and remove
+    section: SectionKey | None = None  # required for section (section 4.3)
     fields: dict[str, Any] = {}  # update: only the changed fields; add: all fields
     reason: str
     drops: list[str] = []  # deletions on purpose: dropped sentences, or the removed item id
@@ -99,6 +100,15 @@ A patch may only delete what the DR requires. Seen live (2026-11-29): a DR chang
 - **Removed items.** Every `remove` drops the whole item.
 - **Declaring.** A dropped sentence is declared when one of the operation's `drops` entries contains it or is contained in it (6 characters or more); a `remove` is declared when `drops` names its `item_id`. Undeclared drops are gate errors (`change.losses.undeclared_drops`, part of `validate_patch`), sent back to the reviser with the sentence: keep it, or quote it in `drops` if the DR requires the deletion.
 - **QA sees them.** `patch_view` adds `drops (declared): "..."` to an `UPDATE` line and prints a removed item in full on its `REMOVE` line, so the reviewer judges each deletion against the DR. The reviser prompt says the same: never drop a sentence, condition, figure or test case the DR does not make obsolete.
+
+### 4.3 Section text (`op: "section"`)
+
+Sections (背景・目的, 制約事項, システム概要, 結合テスト観点; spec 19 section 7) are not items: they have no id, no trace link and no place in impact analysis. Seen live (2026-12-10, copy of PRJ-001, Sonnet 5.5 reviser and Opus 5.5 QA): DR-0130 changed 50名 to 100名 and every traced item followed, but Basic Design v4's 結合テスト観点 section still said 「50名同時利用時は…」. The reviser never saw the section, and a patch had no way to change one.
+
+- **The reviser sees sections.** After the items, `<document>` lists each section of the document as one JSON line `{"section": <key>, "body": "..."}` (sources are not shown). The prompt asks the reviser to check them in every document it revises, as it checks the items.
+- **`section` operation.** `op: "section"` names an existing `section` key of the document and gives `fields: {"body": "..."}` and nothing else; `item_id` stays empty. A key the document does not have, a field other than `body`, an empty body, or the same section twice in one patch is a gate error. `key` and `sources` stay as they are. A section cannot be added or removed by a patch. Test documents have no sections.
+- **Same rules as an update.** The change is recorded under the name `<DOC_ID>#<key>` (for example `DOC-BASIC_DESIGN-0001#it_viewpoints`). Section 4.2 applies to the body: a dropped sentence must be quoted in `drops`. `patch_view` prints a `SECTION` line with `body: [before, ...] "old" [after, ...] "new"`, so QA reviews it like an item.
+- **Not yet shown elsewhere.** `dr diff`, the 改訂履歴 sheet and the upstream-change summary list items only, so a section change shows up in the QA view and in the new version, but not in those lists.
 
 ## 5. Propagation (`masterba.change.propagate`)
 
