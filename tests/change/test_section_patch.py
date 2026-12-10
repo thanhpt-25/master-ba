@@ -2,7 +2,13 @@
 
 from masterba.change import PatchContext, PatchOp, RevisionPatch, apply_patch, validate_patch
 from masterba.change.reviser import document_view, patch_view
-from masterba.models import BasicDesignContent, BasicDesignItem, DocumentSection, TestSpecContent
+from masterba.models import (
+    BasicDesignContent,
+    BasicDesignItem,
+    DocumentSection,
+    TestSpecContent,
+    payload_sections,
+)
 from masterba.models.enums import BasicDesignKind, DocType, SectionKey
 
 DOC = "DOC-BASIC_DESIGN-0001"
@@ -52,7 +58,7 @@ def test_the_reviser_sees_the_sections_after_the_items() -> None:
 def test_a_section_operation_changes_only_the_body() -> None:
     new = BODY.replace("50名", "100名")
     result = apply_patch(content(), run(section_op(new)), CTX, {})
-    [section] = result.content.sections
+    [section] = payload_sections(result.content)
     assert section.body == new
     assert section.sources == ["REQ-0019"]
     assert result.content.items == content().items
