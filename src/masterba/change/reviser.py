@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from masterba.agents.requirements_analyst import REPO_ROOT, load_system_prompt
 from masterba.change.patch import ChangedItem, PatchResult, RevisionPatch
 from masterba.llm import LLM, LLMResult
-from masterba.models import DecisionRecord, Payload, payload_items
+from masterba.models import DecisionRecord, Payload, payload_items, payload_sections
 from masterba.models.enums import DocLanguage, DocType, ItemStatus
 from masterba.rendering.bindings import item_class
 
@@ -38,12 +38,17 @@ def dr_text(dr: DecisionRecord) -> str:
 
 
 def document_view(content: Payload) -> str:
-    """Active items, one JSON object per line."""
-    return "\n".join(
+    """Active items, then the sections (spec 07 section 4.3), one JSON object per line."""
+    items = [
         json.dumps(i.model_dump(mode="json"), ensure_ascii=False)
         for i in payload_items(content)
         if i.status is ItemStatus.ACTIVE
-    )
+    ]
+    sections = [
+        json.dumps({"section": s.key.value, "body": s.body}, ensure_ascii=False)
+        for s in payload_sections(content)
+    ]
+    return "\n".join([*items, *sections])
 
 
 def item_fields_view(doc_type: DocType) -> str:
@@ -81,15 +86,25 @@ def _changed_line(change: ChangedItem, drops: Sequence[str] = ()) -> str:
         fields.append(
             "drops (declared): " + ", ".join(json.dumps(d, ensure_ascii=False) for d in drops)
         )
-    return f"{change.item_id} UPDATE ({change.reason}): " + "; ".join(fields)
+    kind = "SECTION" if change.op == "section" else "UPDATE"
+    return f"{change.item_id} {kind} ({change.reason}): " + "; ".join(fields)
+
+
+def _drops_of(change: ChangedItem, drops: dict[str, list[str]]) -> list[str]:
+    if change.op == "section":
+        return drops.get("#" + change.item_id.rsplit("#", 1)[1], [])
+    return drops.get(change.item_id, [])
 
 
 def patch_view(result: PatchResult, content: Payload, patch: RevisionPatch | None = None) -> str:
     """What the reviewer reads: every change with its real item id, then the unchanged count."""
     touched = {c.item_id for c in result.changes}
     untouched = sum(1 for i in payload_items(content) if i.item_id not in touched)
-    drops = {op.item_id: op.drops for op in (patch.operations if patch else []) if op.item_id}
-    lines = [VIEW_NOTE, *(_changed_line(c, drops.get(c.item_id, ())) for c in result.changes)]
+    drops = {
+        (op.item_id or f"#{op.section.value if op.section else ''}"): op.drops
+        for op in (patch.operations if patch else [])
+    }
+    lines = [VIEW_NOTE, *(_changed_line(c, _drops_of(c, drops)) for c in result.changes)]
     lines.append(f"Unchanged items: {untouched}")
     return "\n".join(lines)
 
