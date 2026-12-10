@@ -103,6 +103,10 @@ def _long_sentence(text: str, language: DocLanguage) -> bool:
     return any(len(s.split()) > MAX_EN_WORDS for s in re.split(r"[.!?]\s", text))
 
 
+# A quoted screen message keeps its polite wording (spec 19 section 8, STY-06).
+_QUOTED = re.compile(r"「[^」]*」")
+
+
 def lint_text(ref: str, text: str, language: DocLanguage, *, vague: bool = True) -> list[Finding]:
     """Rules that apply to any prose: STY-01, STY-03, STY-06."""
     found: list[Finding] = []
@@ -119,7 +123,7 @@ def lint_text(ref: str, text: str, language: DocLanguage, *, vague: bool = True)
         )
     if _long_sentence(text, language):
         found.append(Finding("STY-03", ref, "a sentence is too long: split it, one point each"))
-    if language is DocLanguage.JA and _POLITE_JA.search(text):
+    if language is DocLanguage.JA and _POLITE_JA.search(_QUOTED.sub("「」", text)):
         found.append(Finding("STY-06", ref, "use the plain である style, not です/ます"))
     return found
 
@@ -198,9 +202,6 @@ def lint_srs_draft(draft: SrsDraft, language: DocLanguage) -> list[Finding]:
     for section in draft.sections:
         found += lint_text(f"section {section.key.value}", section.body, language, vague=False)
     return found
-
-
-_QUOTED = re.compile(r"「[^」]*」")
 
 
 def _facet_findings(
