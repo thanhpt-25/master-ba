@@ -27,6 +27,35 @@ RETRYABLE = (anthropic.RateLimitError, anthropic.OverloadedError, anthropic.Serv
 log = logging.getLogger(__name__)
 
 
+def inline_refs(schema: dict[str, Any]) -> dict[str, Any]:
+    """The schema with every local `$ref` replaced by its definition.
+
+    Some gateways drop `$defs`, so the model never sees nested fields and invents
+    its own keys. A recursive schema cannot be inlined and is returned as it is.
+    """
+    defs = schema.get("$defs", {})
+
+    def walk(node: Any, seen: tuple[str, ...]) -> Any:
+        if isinstance(node, list):
+            return [walk(item, seen) for item in node]
+        if not isinstance(node, dict):
+            return node
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/$defs/"):
+            name = ref.removeprefix("#/$defs/")
+            if name in seen:
+                raise RecursionError(name)
+            extra = {k: v for k, v in node.items() if k != "$ref"}
+            return {**walk(defs[name], (*seen, name)), **walk(extra, seen)}
+        return {k: walk(v, seen) for k, v in node.items() if k != "$defs"}
+
+    try:
+        inlined: dict[str, Any] = walk(schema, ())
+        return inlined
+    except RecursionError:
+        return schema
+
+
 def _positive(name: str, default: float) -> float:
     """A positive number from the environment, or `default` when the variable is unset."""
     raw = os.environ.get(name, "").strip()
@@ -151,7 +180,7 @@ class AnthropicLLM:
         tool = {
             "name": tool_name,
             "description": f"Submit the result as a {output.__name__} object.",
-            "input_schema": output.model_json_schema(),
+            "input_schema": inline_refs(output.model_json_schema()),
         }
         response = self._create(
             model=self._model,
