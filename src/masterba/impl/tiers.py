@@ -28,7 +28,7 @@ class Role(StrEnum):
 
 ROLE_TIERS: dict[Role, Tier] = {
     Role.ARCHITECT: Tier.STRONG,
-    Role.TEST_WRITER: Tier.LIGHT,
+    Role.TEST_WRITER: Tier.STANDARD,
     Role.CODER: Tier.STANDARD,
     Role.REVIEWER: Tier.STRONG,
     Role.E2E_WRITER: Tier.LIGHT,

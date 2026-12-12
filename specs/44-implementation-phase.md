@@ -136,7 +136,7 @@ All agents return structured data through a forced tool call, run through `LLM` 
 | Role | Model tier (section 5) | Input | Output |
 |---|---|---|---|
 | `architect` | strong | BRD, SRS, Basic and Detail Design (focused views, spec 43), test spec index, stack conventions | `DomainModel` and `SlicePlan` |
-| `test-writer` | light | one slice: its test cases (UT, IT), the domain model part, the stack conventions, the files the slice touches | test files only |
+| `test-writer` | standard | one slice: its test cases (UT, IT), the domain model part, the stack conventions, the files the slice touches | test files only |
 | `coder` | standard, upgraded on failure | one slice: the failing tests, their output, the domain model part, the files it may change | changed files only (patch, as spec 38) |
 | `reviewer` | strong | the slice's diff, the gate results, the DDD and security checklists | issues (blocker / advisory), as the QA reviewer |
 | `e2e-writer` | light | the ST cases and the screens of the Basic Design | Playwright tests |
@@ -383,6 +383,13 @@ The first live run showed a gap: a run that escalated because the design lacked 
 - **Kept in the checkpoint.** `ImplProgress` gains `change` (the DR id, the slices that run again, the changed test cases and the notes), so a plain `--resume` of this run keeps treating those slices as DR re-runs.
 - **Tokens.** A reopened run counts the tokens of the stopped attempts too (the larger of the checkpoint's and the summary's total), so `tokens_used` no longer drops after a resume.
 - **Done.** The finished run commits `change RUN-#### for DR-#### (...)` and writes `code/baseline.json` like any run. `GET code/changes` and `POST stages/impl/run` accept the same DR in this state. A DR that adds items no slice can take is refused as before.
+
+### 10.4 Test writer tier and test-only failures (PR 44.12)
+
+The live run on a copy of PRJ-001 (11 of 17 slices, `docs/live-runs/2026-12-12-impl-timesheet-ja.md`) showed that a light-tier test writer was the main cost: it used about 61% of the tokens of the DR run, and 6 of 11 slices had to move it to the strong tier. Tests drive the coder, so a wrong test costs the whole slice. Two rules follow.
+
+- **The test writer is a standard-tier role** (the `e2e-writer` stays light). `MASTERBA_IMPL_TEST_WRITER_MODEL` still pins it.
+- **A failure that lies only in test files goes back to the test writer.** When the type check or the lint step of the green loop fails and every file named in its output is a test file (the `test` layer of the profile), the loop asks the test writer to correct those files, as it answers a coder question (same rules: it may only write test files, every test case must keep its test, and a note starting with `KEEP` means the tests stay). The step then runs again in the same attempt, so the coder does not spend an attempt on errors it may not fix. This happens at most 3 times per slice; after that, or when the test writer changes nothing, the failure goes to the coder as before.
 
 ## 11. Delivery plan (phased PRs)
 

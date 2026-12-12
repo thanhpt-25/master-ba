@@ -77,6 +77,7 @@ RUN_OUTPUT_CHARS = 8_000  # tail of a step's stdout and stderr
 GREEN_STEPS = (SandboxStep.TYPECHECK, SandboxStep.LINT, SandboxStep.TEST_UNIT)
 DEFAULT_MAX_ATTEMPTS = 4
 MAX_QUESTIONS = 2  # questions of the coder to the test writer per slice
+MAX_TEST_FIXES = 3  # test-only type or lint failures sent to the test writer per slice
 MAX_ADVISORIES = 20  # advisories kept per slice in the checkpoint
 _T = TypeVar("_T", bound=BaseModel)
 GATE_STALL = 3  # green attempts in a row failing the gates without fewer problems
@@ -176,6 +177,7 @@ class _SliceState:
     test_files: list[str] = field(default_factory=list)
     test_hashes: dict[str, str] = field(default_factory=dict)
     gate_counts: list[int] = field(default_factory=list)
+    test_fixes: int = 0
 
 
 class _Stop(Exception):
@@ -470,15 +472,17 @@ def _answer(
     stats: SliceStats,
     state: _SliceState,
     questions: Sequence[CoderQuestion],
+    counted: bool = True,
 ) -> str:
     """Send the coder's questions to the test writer; returns what the coder is told."""
     team = ctx.team
-    if stats.questions >= MAX_QUESTIONS:
+    if counted and stats.questions >= MAX_QUESTIONS:
         return (
             f"No more questions on {item.id} ({MAX_QUESTIONS} were asked); "
             "make the tests pass as they are."
         )
-    stats.questions += 1
+    if counted:
+        stats.questions += 1
     asked = "; ".join(f"{q.test_id}: {q.question}" for q in questions)
     team.post("coder", "test-writer", MessageType.QUESTION, None, f"{item.id}: {cut(asked, 1000)}")
     brief = slice_brief(ctx, item, state.test_files)
@@ -560,6 +564,29 @@ def _gates(ctx: ImplContext, state: _SliceState) -> GateReport:
     return report
 
 
+_PATH_TOKEN = re.compile(r"[\w@./\-]+\.(?:tsx?|py)")
+
+
+def _failing_files(ctx: ImplContext, output: str) -> set[str]:
+    """The workspace files a type check or lint output names."""
+    files = workspace_files(ctx.workspace)
+    found: set[str] = set()
+    for token in set(_PATH_TOKEN.findall(output)):
+        name = token.lstrip("./")
+        hits = [f for f in files if f == name or f.endswith("/" + name) or name.endswith("/" + f)]
+        if len(hits) == 1:
+            found.add(hits[0])
+    return found
+
+
+def _only_in_tests(ctx: ImplContext, result: SandboxResult) -> bool:
+    """True when a failed type check or lint names test files and nothing else (spec 10.4)."""
+    if result.step not in (SandboxStep.TYPECHECK, SandboxStep.LINT) or result.passed:
+        return False
+    named = _failing_files(ctx, f"{result.stdout}\n{result.stderr}")
+    return bool(named) and all(layer_of(ctx.profile, f) is Layer.TEST for f in named)
+
+
 def _green(
     ctx: ImplContext,
     item: Slice,
@@ -597,11 +624,34 @@ def _green(
             continue
         failed: SandboxResult | None = None
         last: SandboxResult | None = None
-        for step in GREEN_STEPS:
-            last = run_step(ctx, step)
-            if not last.passed:
-                failed = last
+        test_note = ""
+        while True:
+            failed, last = None, None
+            for step in GREEN_STEPS:
+                last = run_step(ctx, step)
+                if not last.passed:
+                    failed = last
+                    break
+            if (
+                failed is None
+                or state.test_fixes >= MAX_TEST_FIXES
+                or not _only_in_tests(ctx, failed)
+            ):
                 break
+            # spec 44 section 10.4: the errors are in the tests, which only the test writer edits
+            state.test_fixes += 1
+            before = dict(state.test_hashes)
+            asked = CoderQuestion(
+                test_id=item.test_ids[0],
+                question=(
+                    f"The {failed.step.value} step fails inside the test files, not in the code. "
+                    "Correct the test files so they compile and lint against the code as it is "
+                    f"(do not change what they check):\n{cut(failure_text(failed), 3000)}"
+                ),
+            )
+            test_note = _answer(ctx, item, stats, state, [asked], counted=False)
+            if state.test_hashes == before:
+                break  # the test writer changed nothing: the coder gets the failure
         if failed is None and last is not None:
             by_tc = last.results_by_tc()
             missing = [tc for tc in required if by_tc.get(tc) is not TestResult.PASSED]
@@ -626,7 +676,7 @@ def _green(
             assert failed is not None
             text = failure_text(failed)
             team.log("green-run", text)
-            feedback = [text]
+            feedback = [text, test_note] if test_note else [text]
             state.gate_counts.clear()
         if answer:
             feedback.append(answer)
