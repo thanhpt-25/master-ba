@@ -91,3 +91,5 @@ unit_test_root = "backend/tests/unit/{context}"
 it_test_root = "backend/tests/it"
 protected = ["backend/requirements*.txt", "backend/constraints.txt", "backend/pyproject.toml", "*/package.json", "*/package-lock.json", "*/tsconfig*.json", "*/eslint.config.mjs", "*/vite.config.ts", "*/playwright.config.ts", "compose.yaml"]
 red_syntax = ["SyntaxError", "IndentationError", "error TS1\\d{3}"]
+import_roots = { app = "backend/app", tests = "backend/tests" }
+import_names = { pyjwt = ["jwt"], fastapi = ["fastapi", "starlette"], pydantic = ["pydantic", "pydantic_core"] }

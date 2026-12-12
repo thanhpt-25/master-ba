@@ -1,8 +1,9 @@
-"""The TDD loop of the implementation team, one slice at a time (spec 44 section 4.3).
+"""The TDD loop of the implementation team, one slice at a time (spec 44 sections 4.3 to 4.5).
 
 For each slice: the test writer writes failing tests (red), the coder writes code until every
-test written so far passes (green), then the slice is checkpointed. Code gates and review come
-in PR 44.4; frontend slices, IT and ST in 44.5.
+test written so far passes and the code gates pass (green), the reviewer reads the slice's diff
+and its blockers go back to the coder (refactor), then the slice is checkpointed. The coder may
+ask the test writer about a test through the mailbox. Frontend slices, IT and ST come in 44.5.
 """
 
 import re
@@ -10,13 +11,45 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 
-from masterba.impl.agents import FileChanges, write_code, write_tests
+from masterba.agents.qa_reviewer import Checklist
+from masterba.impl.agents import (
+    CodeReview,
+    CoderQuestion,
+    FileChanges,
+    answer_questions,
+    review_code,
+    write_code,
+    write_tests,
+)
 from masterba.impl.architecture import Architecture
-from masterba.impl.sandbox import Limits, Sandbox, SandboxResult, SandboxStep, cut
+from masterba.impl.code_gates import (
+    GateReport,
+    check_coverage,
+    check_imports,
+    check_secrets,
+    check_size,
+    check_tests_untouched,
+    check_trace,
+    hashes,
+    is_test_file,
+    snapshot,
+)
+from masterba.impl.paths import layer_of
+from masterba.impl.review import (
+    MAX_REVIEW_ROUNDS,
+    diff_text,
+    issue_line,
+    load_checklists,
+    normalise,
+    reviewer_system,
+    settle,
+    stalled,
+)
+from masterba.impl.sandbox import Limits, Sandbox, SandboxResult, SandboxStep, cut, tc_ids_in
 from masterba.impl.stack import StackProfile
 from masterba.impl.tiers import UPGRADE_AFTER, ModelPicker, Role
 from masterba.impl.workspace import (
@@ -31,9 +64,9 @@ from masterba.impl.workspace import (
 )
 from masterba.impl.workspace import Role as WriteRole
 from masterba.llm import LLM, LLMOutputError, LLMResult
-from masterba.models import DomainModel, Slice, TestCaseItem
+from masterba.models import DomainModel, Layer, Slice, TestCaseItem
 from masterba.models.base import FrozenModel
-from masterba.models.enums import Level, TestResult
+from masterba.models.enums import DocLanguage, Level, TestResult
 from masterba.models.ids import SliceId
 from masterba.team.models import MessageType, TaskStatus
 from masterba.team.workspace import RecordingLLM, Team
@@ -42,6 +75,10 @@ CASE_OUTPUT_CHARS = 4_000  # runner output per failing test shown to the coder
 RUN_OUTPUT_CHARS = 8_000  # tail of a step's stdout and stderr
 GREEN_STEPS = (SandboxStep.TYPECHECK, SandboxStep.LINT, SandboxStep.TEST_UNIT)
 DEFAULT_MAX_ATTEMPTS = 4
+MAX_QUESTIONS = 2  # questions of the coder to the test writer per slice
+MAX_ADVISORIES = 20  # advisories kept per slice in the checkpoint
+_T = TypeVar("_T", bound=BaseModel)
+GATE_STALL = 3  # green attempts in a row failing the gates without fewer problems
 
 
 @dataclass
@@ -49,13 +86,26 @@ class SliceStats:
     red_attempts: int = 0
     green_attempts: int = 0
     upgraded: list[str] = field(default_factory=list)
+    review_rounds: int = 0
+    questions: int = 0
+    gate_failures: int = 0
+    advisories: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "red_attempts": self.red_attempts,
             "green_attempts": self.green_attempts,
             "upgraded": list(self.upgraded),
+            "review_rounds": self.review_rounds,
+            "questions": self.questions,
+            "gate_failures": self.gate_failures,
+            "advisories": list(self.advisories),
         }
+
+    def advise(self, lines: Sequence[str]) -> None:
+        for line in lines:
+            if line not in self.advisories and len(self.advisories) < MAX_ADVISORIES:
+                self.advisories.append(line)
 
 
 @dataclass
@@ -75,33 +125,55 @@ class ImplContext:
     limits: Limits = field(default_factory=Limits)
     stats: dict[str, SliceStats] = field(default_factory=dict)
     tokens_by_model: dict[str, int] = field(default_factory=dict)
+    language: DocLanguage = DocLanguage.JA
+    checklists: Sequence[Checklist] = field(default_factory=load_checklists)
+    # The tokens each role spent on its last call: the estimate of its next one (spec 37 s. 3).
+    last_cost: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass
+class _SliceState:
+    """What the loop compares a slice against: the workspace before it and its test files."""
+
+    before: dict[str, str]
+    test_files: list[str] = field(default_factory=list)
+    test_hashes: dict[str, str] = field(default_factory=dict)
+    gate_counts: list[int] = field(default_factory=list)
 
 
 class _Stop(Exception):
     """The run cannot go on (budget, unusable answers); the message is the escalation."""
 
 
+def _spend(ctx: ImplContext, role: Role, model: str, spent: int) -> None:
+    ctx.team.charge(spent)
+    ctx.tokens_by_model[model] = ctx.tokens_by_model.get(model, 0) + spent
+    ctx.last_cost[role.value] = spent
+
+
 def _call(
     ctx: ImplContext,
     role: Role,
     upgraded: bool,
-    ask: Callable[[LLM], LLMResult[FileChanges]],
-) -> FileChanges | None:
+    ask: Callable[[LLM], LLMResult[_T]],
+) -> _T | None:
     team = ctx.team
     if team.budget_exhausted():
         raise _Stop(f"token budget exhausted ({team.tokens_used}/{team.token_budget})")
+    estimate = ctx.last_cost.get(role.value, 0)
+    if team.token_budget is not None and team.tokens_used + estimate > team.token_budget:
+        raise _Stop(
+            f"token budget would be exceeded ({team.tokens_used} + ~{estimate} > "
+            f"{team.token_budget})"
+        )
     model, llm = ctx.picker.llm(role, upgraded)
     try:
         result = ask(RecordingLLM(llm, team))
     except LLMOutputError as error:
-        spent = error.input_tokens + error.output_tokens
-        team.charge(spent)
-        ctx.tokens_by_model[model] = ctx.tokens_by_model.get(model, 0) + spent
+        _spend(ctx, role, model, error.input_tokens + error.output_tokens)
         team.log(f"{role.value}-unusable", str(error))
         return None
-    spent = result.input_tokens + result.output_tokens
-    team.charge(spent)
-    ctx.tokens_by_model[model] = ctx.tokens_by_model.get(model, 0) + spent
+    _spend(ctx, role, model, result.input_tokens + result.output_tokens)
     return result.value
 
 
@@ -221,6 +293,25 @@ def _apply(ctx: ImplContext, role: WriteRole, changes: FileChanges) -> tuple[lis
         return [], [str(refused)]
 
 
+def _test_layer(ctx: ImplContext) -> list[str]:
+    return [p for p in workspace_files(ctx.workspace) if layer_of(ctx.profile, p) is Layer.TEST]
+
+
+def _unnamed_test_files(ctx: ImplContext, item: Slice, files: Sequence[str]) -> list[str]:
+    """Test files of this slice that name none of its cases (spec 44 section 7.1)."""
+    wanted = set(item.test_ids)
+    out: list[str] = []
+    for rel in files:
+        path = ctx.workspace / rel
+        if (
+            is_test_file(rel)
+            and path.is_file()
+            and not wanted & set(tc_ids_in(path.read_text(encoding="utf-8", errors="replace")))
+        ):
+            out.append(f"{rel} names no test case of {item.id}")
+    return out
+
+
 def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
     """Run the test writer until the slice's tests are a valid red; returns the test files."""
     team = ctx.team
@@ -249,6 +340,7 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
         written = list(dict.fromkeys([*written, *touched]))
         named = tests_naming(ctx.workspace, written)
         problems += [f"{tc} has no test named after it" for tc in wanted if tc not in named]
+        problems += _unnamed_test_files(ctx, item, touched)
         if not problems:
             result = ctx.sandbox.run(ctx.workspace, SandboxStep.TEST_UNIT, ctx.limits)
             team.log("red-run", failure_text(result))
@@ -275,18 +367,97 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
     )
 
 
-def _green(
-    ctx: ImplContext, item: Slice, stats: SliceStats, test_files: list[str], required: list[str]
-) -> None:
+def _answer(
+    ctx: ImplContext,
+    item: Slice,
+    stats: SliceStats,
+    state: _SliceState,
+    questions: Sequence[CoderQuestion],
+) -> str:
+    """Send the coder's questions to the test writer; returns what the coder is told."""
     team = ctx.team
-    feedback: list[str] = ["The tests of this slice fail; write the code that makes them pass."]
+    if stats.questions >= MAX_QUESTIONS:
+        return (
+            f"No more questions on {item.id} ({MAX_QUESTIONS} were asked); "
+            "make the tests pass as they are."
+        )
+    stats.questions += 1
+    asked = "; ".join(f"{q.test_id}: {q.question}" for q in questions)
+    team.post("coder", "test-writer", MessageType.QUESTION, None, f"{item.id}: {cut(asked, 1000)}")
+    brief = slice_brief(ctx, item, state.test_files)
+    answer = _call(
+        ctx,
+        Role.TEST_WRITER,
+        False,
+        partial(answer_questions, brief=brief, questions=tuple(questions)),
+    )
+    if answer is None:
+        return "The test writer could not answer; make the tests pass as they are."
+    team.log("test-writer-answer", answer.model_dump_json(indent=2))
+    note = answer.note.strip() or "(no explanation)"
+    problems = change_problems(ctx.profile, TEST_WRITER, answer)
+    if not problems:
+        names: set[str] = set()
+        changed = {f.path for f in answer.files}
+        for f in answer.files:
+            names.update(tc_ids_in(f.content))
+        others = [p for p in state.test_files if p not in changed and p not in answer.delete]
+        names |= tests_naming(ctx.workspace, others)
+        problems = [f"{tc} would have no test" for tc in item.test_ids if tc not in names]
+    if problems:
+        team.post("sandbox", "test-writer", MessageType.FEEDBACK, None, "; ".join(problems))
+        return (
+            f"Answer of the test writer: {note} (its change of the tests was refused: "
+            f"{'; '.join(problems)}; the tests stay as they are)"
+        )
+    touched, _ = _apply(ctx, TEST_WRITER, answer)
+    state.test_files = list(dict.fromkeys([*state.test_files, *touched]))
+    state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
+    team.post("test-writer", "coder", MessageType.ANSWER, None, f"{item.id}: {cut(note, 1000)}")
+    changed_text = f" Tests changed: {', '.join(touched)}." if touched else ""
+    return f"Answer of the test writer: {note}{changed_text}"
+
+
+def _touched(ctx: ImplContext, state: _SliceState) -> list[str]:
+    now = snapshot(ctx.workspace, workspace_files(ctx.workspace))
+    return sorted(p for p in now if state.before.get(p) != now[p])
+
+
+def _gates(ctx: ImplContext, state: _SliceState) -> GateReport:
+    """Section 7: the static gates over the touched files, then coverage when they pass."""
+    profile, workspace = ctx.profile, ctx.workspace
+    touched = _touched(ctx, state)
+    domain_refs = {e.ref for e in ctx.architecture.model.elements()}
+    report = check_tests_untouched(state.test_hashes, hashes(workspace, _test_layer(ctx)))
+    report.extend(check_imports(workspace, profile, touched))
+    report.extend(
+        check_trace(workspace, profile, touched, set(ctx.design_lines), domain_refs, state.before)
+    )
+    report.extend(check_secrets(workspace, profile, touched))
+    report.extend(check_size(workspace, profile, touched))
+    if report.passed:
+        coverage = ctx.sandbox.run(workspace, SandboxStep.COVERAGE, ctx.limits)
+        report.extend(check_coverage(profile, coverage, touched, failure_text(coverage)))
+    return report
+
+
+def _green(
+    ctx: ImplContext,
+    item: Slice,
+    stats: SliceStats,
+    state: _SliceState,
+    required: list[str],
+    feedback: list[str],
+) -> list[str]:
+    """Run the coder until the tests and the code gates pass; returns the gate advisories."""
+    team = ctx.team
     for attempt in range(1, ctx.max_attempts + 1):
-        stats.green_attempts = attempt
+        stats.green_attempts += 1
         upgraded = attempt > UPGRADE_AFTER
         if upgraded and "coder" not in stats.upgraded:
             stats.upgraded.append("coder")
             team.emit(f"{team.run_id} {item.id}: coder moved to the strong tier")
-        brief = slice_brief(ctx, item, test_files)
+        brief = slice_brief(ctx, item, state.test_files)
         changes = _call(
             ctx,
             Role.CODER,
@@ -298,8 +469,9 @@ def _green(
             continue
         team.log("coder-files", changes.model_dump_json(indent=2))
         _, problems = _apply(ctx, CODER, changes)
+        answer = _answer(ctx, item, stats, state, changes.questions) if changes.questions else ""
         if problems:
-            feedback = problems
+            feedback = [*problems, answer] if answer else problems
             team.post(
                 "sandbox", "coder", MessageType.FEEDBACK, None, f"{item.id}: " + "; ".join(problems)
             )
@@ -314,18 +486,114 @@ def _green(
         if failed is None and last is not None:
             by_tc = last.results_by_tc()
             missing = [tc for tc in required if by_tc.get(tc) is not TestResult.PASSED]
-            if not missing:
-                return
-            feedback = [f"{tc} did not pass ({(by_tc.get(tc) or 'not run')})" for tc in missing]
+            if missing:
+                feedback = [f"{tc} did not pass ({(by_tc.get(tc) or 'not run')})" for tc in missing]
+                state.gate_counts.clear()
+            else:
+                gates = _gates(ctx, state)
+                if gates.passed:
+                    return gates.advisories
+                stats.gate_failures += 1
+                team.log("code-gates", "\n".join(gates.problems))
+                feedback = ["The tests pass, but the code gates failed:", *gates.problems]
+                state.gate_counts.append(len(gates.problems))
+                recent = state.gate_counts[-GATE_STALL:]
+                if len(recent) == GATE_STALL and recent[-1] >= recent[0]:
+                    raise _Stop(
+                        f"{item.id}: no progress: the code gates failed {GATE_STALL} times "
+                        f"without fewer problems: " + "; ".join(gates.problems[:5])
+                    )
         else:
             assert failed is not None
             text = failure_text(failed)
             team.log("green-run", text)
             feedback = [text]
+            state.gate_counts.clear()
+        if answer:
+            feedback.append(answer)
         team.post(
             "sandbox", "coder", MessageType.FEEDBACK, None, f"{item.id}: {cut(feedback[0], 500)}"
         )
-    raise _Stop(f"{item.id}: still red after {ctx.max_attempts} attempts of the coder")
+    raise _Stop(f"{item.id}: still not green after {ctx.max_attempts} attempts of the coder")
+
+
+def review_brief(ctx: ImplContext, item: Slice) -> str:
+    """The slice as the reviewer sees it: no file contents (the diff carries the code)."""
+    brief = slice_brief(ctx, item)
+    return brief.split("\n## Workspace files\n", 1)[0]
+
+
+def _review(
+    ctx: ImplContext, item: Slice, system: str, diff: str, advisories: Sequence[str]
+) -> CodeReview:
+    for _ in range(2):
+        review = _call(
+            ctx,
+            Role.REVIEWER,
+            False,
+            partial(
+                review_code,
+                system=system,
+                brief=review_brief(ctx, item),
+                diff=diff,
+                gates=tuple(advisories),
+            ),
+        )
+        if review is not None:
+            return review
+    raise _Stop(f"{item.id}: the reviewer's answer could not be read twice")
+
+
+def _refactor(
+    ctx: ImplContext,
+    item: Slice,
+    stats: SliceStats,
+    state: _SliceState,
+    required: list[str],
+    advisories: list[str],
+) -> None:
+    """Review rounds: blockers go back to the coder until a review has none (section 4.5)."""
+    team = ctx.team
+    system = reviewer_system(ctx.checklists, ctx.language)
+    counts: list[int] = []
+    previous: frozenset[tuple[str, str | None]] = frozenset()
+    last_seen: dict[str, str] = {}
+    for round_no in range(1, MAX_REVIEW_ROUNDS + 1):
+        stats.review_rounds = round_no
+        now = snapshot(ctx.workspace, workspace_files(ctx.workspace))
+        diff, paths = diff_text(state.before, now)
+        stats.advise(advisories)
+        review = _review(ctx, item, system, diff, advisories)
+        team.log("review", review.model_dump_json(indent=2))
+        issues, notes = normalise(review, ctx.checklists, ctx.profile, paths)
+        changed = [p for p in paths if round_no == 1 or last_seen.get(p) != now.get(p)]
+        settled = settle(
+            issues, ctx.checklists, first=round_no == 1, previous=previous, changed=changed
+        )
+        for note in [*notes, *settled.notes]:
+            team.log("review-note", note)
+        stats.advise([issue_line(i) for i in settled.advisories])
+        if not settled.blockers:
+            team.post("reviewer", "team", MessageType.DONE, None, f"{item.id}: no blockers")
+            return
+        lines = [issue_line(i) for i in settled.blockers]
+        counts.append(len(lines))
+        reason = stalled(counts, round_no > 1 and settled.keys == previous)
+        if reason is None and round_no == MAX_REVIEW_ROUNDS:
+            reason = f"blockers remain after {MAX_REVIEW_ROUNDS} reviews"
+        if reason is not None:
+            raise _Stop(f"{item.id}: {reason}: " + "; ".join(lines[:5]))
+        previous, last_seen = settled.keys, now
+        team.post("reviewer", "coder", MessageType.FEEDBACK, None, cut("; ".join(lines), 2000))
+        state.gate_counts.clear()
+        advisories = _green(
+            ctx,
+            item,
+            stats,
+            state,
+            required,
+            ["The reviewer found these blocking issues; change the code:", *lines],
+        )
 
 
 def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
@@ -339,17 +607,30 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
         stats = ctx.stats.setdefault(item.id, SliceStats())
         tests_task = team.add_task(f"{item.id} tests (red)", "test-writer")
         code_task = team.add_task(f"{item.id} code (green)", "coder", (tests_task,))
+        review_task = team.add_task(f"{item.id} review", "reviewer", (code_task,))
         team.begin_round()
+        state = _SliceState(before=snapshot(ctx.workspace, workspace_files(ctx.workspace)))
         try:
             team.set_status(tests_task, TaskStatus.IN_PROGRESS)
-            test_files = _red(ctx, item, stats)
+            state.test_files = _red(ctx, item, stats)
+            state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
             team.set_status(tests_task, TaskStatus.DONE)
             team.set_status(code_task, TaskStatus.IN_PROGRESS)
             required += _ut_ids(item, ctx.cases)
-            _green(ctx, item, stats, test_files, required)
+            advisories = _green(
+                ctx,
+                item,
+                stats,
+                state,
+                required,
+                ["The tests of this slice fail; write the code that makes them pass."],
+            )
+            team.set_status(code_task, TaskStatus.DONE)
+            team.set_status(review_task, TaskStatus.IN_PROGRESS)
+            _refactor(ctx, item, stats, state, required, advisories)
         except _Stop as stop:
             return [str(stop)]
-        team.set_status(code_task, TaskStatus.DONE)
+        team.set_status(review_task, TaskStatus.DONE)
         done.append(item.id)
         ctx.checkpoint(item, ctx.stats)
         upgraded = f", upgraded: {', '.join(stats.upgraded)}" if stats.upgraded else ""
@@ -358,7 +639,8 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
             "team",
             MessageType.DONE,
             None,
-            f"{item.id} green after {stats.green_attempts} coder attempt(s){upgraded}",
+            f"{item.id} green after {stats.green_attempts} coder attempt(s) and "
+            f"{stats.review_rounds} review(s){upgraded}",
         )
         team.emit(f"{team.run_id} {item.id}: green")
     return []
@@ -384,6 +666,8 @@ def stats_from(data: dict[str, Any] | None) -> tuple[list[str], dict[str, SliceS
 
 __all__ = [
     "DEFAULT_MAX_ATTEMPTS",
+    "MAX_QUESTIONS",
+    "review_brief",
     "ImplContext",
     "SliceStats",
     "failure_text",

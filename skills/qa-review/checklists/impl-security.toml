@@ -1,0 +1,29 @@
+stage = "IMPL_SECURITY"
+
+[[checks]]
+id = "SEC-01"
+severity = "blocking"
+keeps_blocking = true
+text = "No secret, key, password or token is written in production code; configuration is read from the environment, and a missing required value stops the start with a clear error."
+
+[[checks]]
+id = "SEC-02"
+severity = "blocking"
+keeps_blocking = true
+text = "Input from a request is validated at the interface boundary (types, lengths, formats the design states), and database access goes through the ORM or bound parameters, never a query built from strings."
+
+[[checks]]
+id = "SEC-03"
+severity = "blocking"
+keeps_blocking = true
+text = "Every new API route is protected by the scaffold's JWT guard or dependency unless its @trace header marks it public as the design says, and the role or permission checks the design names are enforced."
+
+[[checks]]
+id = "SEC-04"
+severity = "blocking"
+text = "Passwords are hashed with the scaffold's hasher and never returned, logged or compared in plain text; error responses and logs carry no stack trace, password, token or personal data."
+
+[[checks]]
+id = "SEC-05"
+severity = "advisory"
+text = "The code runs no shell command, eval or dynamic import, and reads or writes no file the design does not need."

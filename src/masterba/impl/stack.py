@@ -49,6 +49,12 @@ class WorkspaceRules(FrozenModel):
     red_syntax: list[str] = Field(default_factory=list)
     # Contexts the scaffold already has; the architect may not create them again.
     reserved_contexts: list[str] = Field(default_factory=lambda: ["identity", "shared", "health"])
+    # Absolute imports that point into the workspace (`app` -> `backend/app` for Python).
+    import_roots: dict[str, str] = Field(default_factory=dict)
+    # Import names of a dependency whose name differs (`pyjwt` -> `jwt`), for the dependency gate.
+    import_names: dict[str, list[str]] = Field(default_factory=dict)
+    # Third-party packages the domain layer may import (none by default: plain language only).
+    domain_packages: list[str] = Field(default_factory=list)
 
     def folder(self, name: str) -> str:
         """The folder name of a context (`order_history` -> `order-history` in kebab case)."""

@@ -82,6 +82,30 @@
           "title": "Context Root",
           "type": "string"
         },
+        "domain_packages": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Domain Packages",
+          "type": "array"
+        },
+        "import_names": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": "Import Names",
+          "type": "object"
+        },
+        "import_roots": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Import Roots",
+          "type": "object"
+        },
         "it_test_root": {
           "default": "backend/test/it",
           "title": "It Test Root",

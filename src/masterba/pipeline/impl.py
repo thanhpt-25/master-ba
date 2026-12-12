@@ -1,7 +1,8 @@
 """Implementation stage: approved design + tests -> architect -> TDD slices -> code (spec 44).
 
-PR 44.3 scope: the architect and its gate, scaffold filling and the red/green loop of the
-backend unit tests. Code gates and review (44.4), frontend, IT, ST and reports (44.5) follow.
+Built so far: the architect and its gate, scaffold filling, the red/green loop of the backend
+unit tests (44.3), code gates, review and the coder's questions (44.4). Frontend, IT, ST and
+reports (44.5) follow.
 """
 
 import json
@@ -347,6 +348,7 @@ def run_impl(
         limits=limits or Limits(),
         stats=stats,
         tokens_by_model=tokens_by_model,
+        language=config.document_language,
     )
     escalations = run_slices(context, done)
     if escalations:
