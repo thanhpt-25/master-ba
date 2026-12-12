@@ -90,3 +90,15 @@ def test_whitespace_and_case_do_not_count_as_a_change() -> None:
     a = "The system lets   registered users sign in with email and password."
     b = "the system lets registered users SIGN IN with email and password."
     assert classify_change(a, b) is Classification.REWORDED_ONLY
+
+
+def test_a_new_test_result_is_result_only() -> None:
+    from factories import make_test_item, make_test_spec
+    from masterba.models.enums import Level, TestResult
+
+    doc = "DOC-TEST_UT-0001"
+    before = make_test_item(doc, 1, "TC-UT-0001", Level.UT)
+    after = before.model_copy(update={"last_result": TestResult.PASSED, "run_id": "RUN-0003"})
+    changes = diff_documents(make_test_spec(before), make_test_spec(after))
+    assert {c.field for c in changes} == {"last_result", "run_id"}
+    assert {c.classification for c in changes} == {Classification.RESULT_ONLY}

@@ -141,6 +141,7 @@ export const JA = {
   "Changed": "変更",
   "Structural": "内容の変更",
   "Rewording": "表現の修正",
+  "Test result": "テスト結果",
   "Seal boxes": "押印欄",
   "This sheet has no rows in this version.": "この版では、このシートに記載はありません。",
   "Workbook sheets": "ブックのシート",

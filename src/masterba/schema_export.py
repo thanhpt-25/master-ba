@@ -21,12 +21,15 @@ from masterba.agents import (
 from masterba.calibration import MappingDraft
 from masterba.change import RevisionPatch
 from masterba.diff import ItemChange
+from masterba.impl import StackProfile
 from masterba.models import (
     BasicDesignContent,
     BrdContent,
+    CodeIndex,
     DecisionRecord,
     DetailDesignContent,
     Document,
+    DomainModel,
     KbCitation,
     KbManifest,
     KbSource,
@@ -36,8 +39,10 @@ from masterba.models import (
     ReindexRecord,
     RequirementItem,
     Review,
+    SlicePlan,
     SourceIndexState,
     SrsContent,
+    StackChoice,
     TeamRun,
     TemplateDefinition,
     TestSpecContent,
@@ -80,6 +85,11 @@ SCHEMA_MODELS: tuple[type[BaseModel], ...] = (
     SourceIndexState,
     ReindexRecord,
     Review,
+    CodeIndex,
+    DomainModel,
+    SlicePlan,
+    StackChoice,
+    StackProfile,
 )
 
 

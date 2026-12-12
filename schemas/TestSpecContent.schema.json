@@ -69,12 +69,49 @@
           "title": "Kb Citations",
           "type": "array"
         },
+        "last_result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TestResult"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "level": {
           "$ref": "#/$defs/Level"
         },
         "precondition": {
           "title": "Precondition",
           "type": "string"
+        },
+        "run_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Run At"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "pattern": "^RUN-\\d{4}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Run Id"
         },
         "status": {
           "$ref": "#/$defs/ItemStatus",
@@ -134,6 +171,17 @@
       ],
       "title": "TestExclusion",
       "type": "object"
+    },
+    "TestResult": {
+      "description": "Outcome of one test case in a sandbox run (spec 44 section 2.4).",
+      "enum": [
+        "passed",
+        "failed",
+        "skipped",
+        "error"
+      ],
+      "title": "TestResult",
+      "type": "string"
     }
   },
   "additionalProperties": false,

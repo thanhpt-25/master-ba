@@ -1,0 +1,155 @@
+{
+  "$defs": {
+    "Layer": {
+      "description": "The DDD layers of spec 44 (`domain` depends on nothing else).",
+      "enum": [
+        "domain",
+        "application",
+        "infrastructure",
+        "interface",
+        "frontend",
+        "test",
+        "other"
+      ],
+      "title": "Layer",
+      "type": "string"
+    },
+    "LayerRule": {
+      "additionalProperties": false,
+      "properties": {
+        "may_import": {
+          "items": {
+            "$ref": "#/$defs/Layer"
+          },
+          "title": "May Import",
+          "type": "array"
+        },
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Paths",
+          "type": "array"
+        }
+      },
+      "required": [
+        "paths"
+      ],
+      "title": "LayerRule",
+      "type": "object"
+    },
+    "StackOption": {
+      "additionalProperties": false,
+      "description": "A choice the UI shows (frontend `react | none`); the first value is the default.",
+      "properties": {
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "values": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Values",
+          "type": "array"
+        }
+      },
+      "required": [
+        "label",
+        "values"
+      ],
+      "title": "StackOption",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "allowed_dependencies": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Allowed Dependencies",
+      "type": "object"
+    },
+    "commands": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Commands",
+      "type": "object"
+    },
+    "coverage_layers": {
+      "items": {
+        "$ref": "#/$defs/Layer"
+      },
+      "title": "Coverage Layers",
+      "type": "array"
+    },
+    "coverage_min": {
+      "default": 80,
+      "maximum": 100,
+      "minimum": 0,
+      "title": "Coverage Min",
+      "type": "integer"
+    },
+    "description": {
+      "default": "",
+      "title": "Description",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^[a-z0-9][a-z0-9-]{1,39}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "languages": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Languages",
+      "type": "array"
+    },
+    "layers": {
+      "additionalProperties": {
+        "$ref": "#/$defs/LayerRule"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/Layer"
+      },
+      "title": "Layers",
+      "type": "object"
+    },
+    "options": {
+      "additionalProperties": {
+        "$ref": "#/$defs/StackOption"
+      },
+      "title": "Options",
+      "type": "object"
+    },
+    "results": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Results",
+      "type": "object"
+    },
+    "title": {
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "title",
+    "languages",
+    "commands",
+    "layers"
+  ],
+  "title": "StackProfile",
+  "type": "object"
+}

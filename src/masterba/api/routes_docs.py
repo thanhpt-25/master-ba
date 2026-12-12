@@ -200,7 +200,9 @@ def diff_document(
     diff = diff_versions(store, doc_id, old, new)
     result = rows(diff)
     if structural_only:
-        result = [r for r in result if r["classification"] != Classification.REWORDED_ONLY.value]
+        result = [
+            r for r in result if r["classification"] == Classification.STRUCTURAL_CHANGE.value
+        ]
     return {"doc_id": doc_id, "from": old, "to": new, "rows": result}
 
 

@@ -1,0 +1,100 @@
+"""Stack profiles: a tech stack is data under `stacks/<profile_id>/` (spec 44 section 3)."""
+
+import tomllib
+from pathlib import Path
+from typing import Self
+
+from pydantic import Field, ValidationError, model_validator
+
+from masterba.models import Layer, StackChoice
+from masterba.models.base import FrozenModel
+
+PROFILE_FILE = "profile.toml"
+REQUIRED_COMMANDS = ("typecheck", "lint", "test_unit", "test_it", "test_st", "coverage")
+# Layers whose imports the layer gate checks; `domain` may import none of the others.
+CHECKED_LAYERS = (Layer.DOMAIN, Layer.APPLICATION, Layer.INFRASTRUCTURE, Layer.INTERFACE)
+
+
+class StackProfileError(ValueError):
+    """A profile folder is missing, unreadable or invalid."""
+
+
+class LayerRule(FrozenModel):
+    paths: list[str] = Field(min_length=1)
+    may_import: list[Layer] = Field(default_factory=list)
+
+
+class StackOption(FrozenModel):
+    """A choice the UI shows (frontend `react | none`); the first value is the default."""
+
+    label: str = Field(min_length=1)
+    values: list[str] = Field(min_length=1)
+
+
+class StackProfile(FrozenModel):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,39}$")
+    title: str = Field(min_length=1)
+    description: str = ""
+    languages: list[str] = Field(min_length=1)
+    commands: dict[str, str]
+    # Where each command leaves its machine-readable result, relative to the workspace.
+    results: dict[str, str] = Field(default_factory=dict)
+    layers: dict[Layer, LayerRule]
+    allowed_dependencies: dict[str, str] = Field(default_factory=dict)
+    options: dict[str, StackOption] = Field(default_factory=dict)
+    coverage_min: int = Field(default=80, ge=0, le=100)
+    coverage_layers: list[Layer] = Field(default_factory=lambda: [Layer.DOMAIN, Layer.APPLICATION])
+
+    @model_validator(mode="after")
+    def _rules(self) -> Self:
+        missing = [c for c in REQUIRED_COMMANDS if not self.commands.get(c, "").strip()]
+        if missing:
+            raise ValueError(f"commands missing: {missing}")
+        absent = [layer.value for layer in CHECKED_LAYERS if layer not in self.layers]
+        if absent:
+            raise ValueError(f"layers missing: {absent}")
+        if self.layers[Layer.DOMAIN].may_import:
+            raise ValueError("the domain layer may import no other layer")
+        if Layer.DOMAIN not in self.layers[Layer.APPLICATION].may_import:
+            raise ValueError("the application layer must be allowed to import the domain layer")
+        return self
+
+    def resolve(self, choice: StackChoice) -> StackChoice:
+        """Check a choice against this profile and fill in the default of every option."""
+        if choice.profile != self.id:
+            raise StackProfileError(f"choice is for {choice.profile}, not {self.id}")
+        unknown = sorted(set(choice.options) - set(self.options))
+        if unknown:
+            raise StackProfileError(f"unknown options {unknown} for {self.id}")
+        options: dict[str, str] = {}
+        for key, option in self.options.items():
+            value = choice.options.get(key, option.values[0])
+            if value not in option.values:
+                raise StackProfileError(f"{key}={value} is not one of {option.values}")
+            options[key] = value
+        return StackChoice(profile=self.id, options=options)
+
+
+def load_profile(stacks_dir: Path, profile_id: str) -> StackProfile:
+    folder = stacks_dir / profile_id
+    path = folder / PROFILE_FILE
+    if not path.is_file():
+        raise StackProfileError(f"no stack profile {profile_id!r} in {stacks_dir}")
+    try:
+        profile = StackProfile.model_validate(tomllib.loads(path.read_text(encoding="utf-8")))
+    except (tomllib.TOMLDecodeError, ValidationError) as error:
+        raise StackProfileError(f"invalid stack profile {profile_id!r}: {error}") from error
+    if profile.id != profile_id:
+        raise StackProfileError(f"profile {path} declares id {profile.id!r}")
+    return profile
+
+
+def list_profiles(stacks_dir: Path) -> list[StackProfile]:
+    """Every valid profile, sorted by id; an invalid folder raises (a broken stack is a bug)."""
+    if not stacks_dir.is_dir():
+        return []
+    return [
+        load_profile(stacks_dir, folder.name)
+        for folder in sorted(stacks_dir.iterdir())
+        if (folder / PROFILE_FILE).is_file()
+    ]

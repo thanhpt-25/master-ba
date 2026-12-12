@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from masterba.models import (
     LEVEL_BY_TEST_TYPE,
     PAYLOAD_BY_TYPE,
+    CodeIndex,
     DecisionRecord,
     Document,
     Payload,
@@ -317,11 +318,29 @@ def add_document(
     _commit(store, paths, f"doc({store.project_id}): create {doc.id} v{doc.version}")
 
 
+def code_index_path(store: ProjectStore) -> Path:
+    return store.path / "code" / "index.json"
+
+
+def get_code_index(store: ProjectStore) -> CodeIndex:
+    """`code/index.json` (spec 44 section 2.1); empty before the first implementation run."""
+    path = code_index_path(store)
+    return CodeIndex.model_validate(_read_json(path)) if path.exists() else CodeIndex()
+
+
+def write_code_index(store: ProjectStore, index: CodeIndex) -> Path:
+    """Write the index without committing: the implementation run commits it with the code."""
+    path = code_index_path(store)
+    _write_json(path, _data(index))
+    return path
+
+
 def known_nodes(store: ProjectStore) -> dict[str, str]:
     """Map every traceable id to its kind: requirement, document, item, test_case, test_id,
-    knowledge."""
+    knowledge, code_unit."""
     nodes: dict[str, str] = {r.id: "requirement" for r in list_requirements(store)}
     nodes.update({source_id: "knowledge" for source_id in knowledge_nodes(store)})
+    nodes.update({unit.id: "code_unit" for unit in get_code_index(store).units})
     for doc, content in latest_documents(store):
         nodes[doc.id] = "document"
         is_test = doc.type in LEVEL_BY_TEST_TYPE
