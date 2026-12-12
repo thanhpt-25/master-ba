@@ -190,28 +190,67 @@ class NothingToRerunError(InvalidDocumentError):
     """The Decision Record changed nothing the code is built from."""
 
 
+@dataclass(frozen=True)
+class StoppedRun:
+    """The newest `CODE` run that escalated (spec 44 section 10.3): what a DR can continue."""
+
+    run_id: str
+    upstream: dict[str, int]
+    plan: SlicePlan
+    done: tuple[str, ...]
+
+
+def stopped_run(store: ProjectStore) -> StoppedRun | None:
+    for path in sorted((store.path / "runs").glob("RUN-????/team-summary.json"), reverse=True):
+        summary = json.loads(path.read_text(encoding="utf-8"))
+        checkpoint = path.parent / "checkpoint.json"
+        if summary.get("stage") != "CODE" or not checkpoint.is_file():
+            continue
+        if summary.get("status") not in {"escalated", "waiting_for_input"}:
+            return None  # a later run ended some other way
+        data = json.loads(checkpoint.read_text(encoding="utf-8"))
+        drafts = data.get("drafts") or {}
+        if "slice_plan" not in drafts:
+            return None
+        done = (drafts.get("progress") or {}).get("done") or []
+        return StoppedRun(
+            str(summary["run_id"]),
+            dict(data.get("upstream") or {}),
+            SlicePlan.model_validate(drafts["slice_plan"]),
+            tuple(done),
+        )
+    return None
+
+
 def plan_dr(store: ProjectStore, dr_id: str) -> ChangePlan:
-    """The slices a propagated DR affects (spec 44 section 10.1); refuses when it cannot run."""
+    """The slices a propagated DR affects (spec 44 sections 10.1 and 10.3); refuses if it cannot."""
     dr = get_decision_record(store, dr_id)
     if dr.status is not DrStatus.PROPAGATED:
         raise InvalidDocumentError(
             f"{dr_id} is {dr.status.value}; only a propagated DR can be applied"
         )
     baseline, plan = read_baseline(store), read_slice_plan(store)
-    if baseline is None or plan is None or not get_code_index(store).units:
-        raise InvalidDocumentError("this project has no finished code run; run `masterba run impl`")
-    found = change_set(store, baseline.upstream, (*REQUIRED_DOCS, *OPTIONAL_DOCS))
+    if baseline is not None and plan is not None and get_code_index(store).units:
+        upstream = baseline.upstream
+    else:
+        stopped = stopped_run(store)
+        if stopped is None:
+            raise InvalidDocumentError(
+                "this project has no finished code run; run `masterba run impl`"
+            )
+        upstream, plan = stopped.upstream, stopped.plan
+    found = change_set(store, upstream, (*REQUIRED_DOCS, *OPTIONAL_DOCS))
     return plan_change(dr_id, plan, found)
 
 
-def _checked_change(store: ProjectStore, dr_id: str) -> ChangePlan:
+def _checked_change(store: ProjectStore, dr_id: str, *, stopped: bool = False) -> ChangePlan:
     change = plan_dr(store, dr_id)
     if change.uncovered:
         raise InvalidDocumentError(
             f"{dr_id} adds items no slice covers ({', '.join(change.uncovered)}); "
             "the architect does not re-plan yet"
         )
-    if not change.affected:
+    if not change.affected and not stopped:
         raise NothingToRerunError(f"{dr_id} changed no design item or test case of the code")
     return change
 
@@ -322,8 +361,13 @@ def _architect(
 
 
 def _open(
-    store: ProjectStore, upstream: dict[str, int], resume: Resume | None, trigger: str = "initial"
+    store: ProjectStore,
+    upstream: dict[str, int],
+    resume: Resume | None,
+    trigger: str = "initial",
+    adopt: bool = False,
 ) -> tuple[Team, dict[str, dict[str, Any]]]:
+    """Open or reopen the run; `adopt` takes the new document versions (a DR, section 10.3)."""
     config = get_config(store)
     if resume is None:
         team = Team.open(
@@ -338,7 +382,9 @@ def _open(
     team, checkpoint = Team.reopen(
         store, CodeStage.CODE, resume.run_id, 10_000, config.impl_token_budget
     )
-    if checkpoint.upstream != upstream:
+    if adopt:
+        team.upstream = dict(upstream)
+    elif checkpoint.upstream != upstream:
         raise ResumeError(
             f"the inputs of {resume.run_id} changed since it ran "
             f"(then {checkpoint.upstream}, now {upstream}); start a new run"
@@ -366,6 +412,14 @@ def run_impl(
     A run that reaches `done` writes its report and the test results as new versions of the
     test specifications, rendered when `templates_root` is given.
     """
+    stopped: StoppedRun | None = None
+    if from_dr is not None and resume is None and read_baseline(store) is None:
+        stopped = stopped_run(store)  # spec 44 section 10.3: a DR for a run that escalated
+        if stopped is None:
+            raise InvalidDocumentError(
+                "this project has no finished code run; run `masterba run impl`"
+            )
+        resume = Resume(stopped.run_id)
     if from_dr is None and resume is None:
         check_start(store)
     else:
@@ -378,8 +432,12 @@ def run_impl(
     change: ChangePlan | None = None
     if from_dr is not None and resume is None:
         change = _checked_change(store, from_dr)
-    team, saved = _open(store, inputs.versions, resume, from_dr or "initial")
-    if resume is not None and team.trigger.startswith("DR-"):
+    elif stopped is not None and from_dr is not None:
+        change = _checked_change(store, from_dr, stopped=True)
+    team, saved = _open(
+        store, inputs.versions, resume, from_dr or "initial", adopt=stopped is not None
+    )
+    if resume is not None and stopped is None and team.trigger.startswith("DR-"):
         from_dr = team.trigger
         change = _checked_change(store, from_dr)
     code = code_dir(store.path)
@@ -401,7 +459,9 @@ def run_impl(
     if "domain_model" in saved and "slice_plan" in saved:
         architecture = Architecture(
             DomainModel.model_validate(saved["domain_model"]),
-            SlicePlan.model_validate(saved["slice_plan"]),
+            change.plan
+            if stopped is not None and change is not None
+            else SlicePlan.model_validate(saved["slice_plan"]),
         )
     elif change is not None:  # a new DR run keeps the model and takes the refreshed plan
         architecture = Architecture(
@@ -439,8 +499,22 @@ def run_impl(
             f"contexts, {len(architecture.plan.slices)} slices)",
         )
     done, stats = stats_from(saved.get("progress"))
+    brief: ChangeBrief | None = None
     if change is not None and not saved:
         done = [i.id for i in architecture.plan.slices if i.id not in change.affected]
+        brief = ChangeBrief(
+            change.changed_tests, change.notes, frozenset(change.affected), from_dr or ""
+        )
+    elif stopped is not None and change is not None:
+        redo = frozenset(set(done) & set(change.affected))
+        done = [i for i in done if i not in change.affected]
+        brief = ChangeBrief(change.changed_tests, change.notes, redo, from_dr or "")
+    elif saved_progress.change:
+        brief = ChangeBrief.from_json(saved_progress.change)
+    elif change is not None:  # a DR run resumed from before the change was kept in the checkpoint
+        brief = ChangeBrief(
+            change.changed_tests, change.notes, frozenset(change.affected), from_dr or ""
+        )
     system = system_stats_from(saved_progress.system)
     system_done = saved_progress.system_done
 
@@ -472,7 +546,7 @@ def run_impl(
         results=dict(saved_progress.results),
         coverage=dict(saved_progress.coverage),
         tokens_by_role=tokens_by_role,
-        change=ChangeBrief(change.changed_tests, change.notes) if change else None,
+        change=brief,
     )
     save(progress_of(done, stats, system.as_dict(), system_done, context))
     escalations = run_slices(context, done)
@@ -509,9 +583,9 @@ def run_impl(
     report_file = write_report(store, report)
     baseline_file = write_baseline(store, team.run_id, inputs.versions)
     paths = [index_path, workspace, report_file, baseline_file]
-    if change is not None:
+    if brief is not None:
         paths.append(write_slice_plan(store, architecture.plan))
-        message = f"change {team.run_id} for {from_dr} ({len(change.affected)} slices re-run)"
+        message = f"change {team.run_id} for {brief.dr_id} ({len(brief.redo)} slices re-run)"
     else:
         message = f"implement {team.run_id} ({profile.id}, {len(architecture.plan.slices)} slices)"
     commit(paths, message)

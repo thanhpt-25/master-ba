@@ -202,6 +202,15 @@ def test_the_blocking_pairs_of_a_run_survive_a_resume(store: ProjectStore) -> No
     assert notes == ["[BRD-01] DOC-BRD-0001#item.2: downgraded (new after the first review)"]
 
 
+def test_tokens_spent_after_the_last_checkpoint_count_after_a_resume(store: ProjectStore) -> None:
+    team = open_team(store)
+    team.save_checkpoint({}, {})  # the checkpoint holds 0 tokens
+    team.tokens_used += 500  # a stopped slice spends them after it
+    team.finish(TeamRunStatus.ESCALATED)
+    reopened, _ = Team.reopen(store, DocType.BRD, team.run_id, 3, None)
+    assert reopened.tokens_used == 500
+
+
 def test_the_confirmed_block_is_added_to_every_model_call(store: ProjectStore) -> None:
     team = open_team(store)
     team.facts = lambda: "<confirmed>\nDR-0001: x\n</confirmed>"
