@@ -5,6 +5,7 @@ tests (44.3), code gates, review and the coder's questions (44.4), frontend file
 and the system step with IT and ST (44.5). Reports follow.
 """
 
+import datetime as dt
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -20,6 +21,7 @@ from masterba.impl.architecture import (
     domain_model_markdown,
 )
 from masterba.impl.index import assign_code_units
+from masterba.impl.report import build_report, record_results, write_report
 from masterba.impl.sandbox import Limits, Sandbox
 from masterba.impl.stack import STACKS_DIR, StackProfile, conventions, load_profile
 from masterba.impl.tiers import ModelPicker, Role
@@ -46,6 +48,7 @@ from masterba.models.enums import CodeStage, ItemStatus, ReviewStage, TeamRunSta
 from masterba.pipeline.basic import DESIGN_DOC_ID, IT_DOC_ID, ST_DOC_ID
 from masterba.pipeline.detail import DETAIL_DOC_ID, UT_DOC_ID
 from masterba.pipeline.stage import Resume, document_exists
+from masterba.rendering.project import render_to_project
 from masterba.review.gates import ReviewError, phase_state
 from masterba.team import RecordingLLM, ResumeError, Team
 from masterba.team.impl_loop import (
@@ -71,6 +74,7 @@ from masterba.trace_store.git import commit_paths
 ARCHITECT_ATTEMPTS = 3
 REQUIRED_DOCS = (DESIGN_DOC_ID, DETAIL_DOC_ID, UT_DOC_ID)
 OPTIONAL_DOCS = (IT_DOC_ID, ST_DOC_ID)
+TEST_DOCS = (UT_DOC_ID, IT_DOC_ID, ST_DOC_ID)
 
 
 @dataclass(frozen=True)
@@ -87,6 +91,8 @@ class ImplResult:
     code_units: int = 0
     # The system step (IT and ST after the last slice); empty when it did not run.
     system: dict[str, Any] = field(default_factory=dict)
+    report: str | None = None  # code/reports/RUN-####.json, relative to the project
+    results_written: tuple[str, ...] = ()  # "DOC-TEST_UT-0001 v2"
 
 
 @dataclass(frozen=True)
@@ -196,6 +202,7 @@ def _architect(
     profile: StackProfile,
     stack_conventions: str,
     tokens_by_model: dict[str, int],
+    tokens_by_role: dict[str, int],
 ) -> tuple[Architecture | None, list[str]]:
     view = documents_view(inputs, lines)
     detail_items = list(inputs.detail.items)
@@ -218,11 +225,13 @@ def _architect(
             spent = error.input_tokens + error.output_tokens
             team.charge(spent)
             tokens_by_model[model] = tokens_by_model.get(model, 0) + spent
+            tokens_by_role["architect"] = tokens_by_role.get("architect", 0) + spent
             feedback = ["your answer could not be read; call the tool with the full structure"]
             continue
         spent = result.input_tokens + result.output_tokens
         team.charge(spent)
         tokens_by_model[model] = tokens_by_model.get(model, 0) + spent
+        tokens_by_role["architect"] = tokens_by_role.get("architect", 0) + spent
         draft: ArchitectDraft = result.value
         architecture, errors = assign_architecture(draft)
         if architecture is not None:
@@ -282,8 +291,13 @@ def run_impl(
     stacks_dir: Path = STACKS_DIR,
     resume: Resume | None = None,
     limits: Limits | None = None,
+    templates_root: Path | None = None,
 ) -> ImplResult:
-    """Run the implementation team; commits per green slice and once at the end."""
+    """Run the implementation team; commits per green slice and once at the end.
+
+    A run that reaches `done` writes its report and the test results as new versions of the
+    test specifications, rendered when `templates_root` is given.
+    """
     _check_start(store)
     profile, choice = _stack(store, stacks_dir, stack)
     inputs = load_inputs(store)
@@ -299,6 +313,8 @@ def run_impl(
         commit_paths(store.root, list(paths), f"code({store.project_id}): {message}")
 
     tokens_by_model: dict[str, int] = {}
+    saved_progress = ImplProgress.model_validate(saved.get("progress") or {})
+    tokens_by_role: dict[str, int] = dict(saved_progress.tokens_by_role)
     if "domain_model" in saved and "slice_plan" in saved:
         architecture = Architecture(
             DomainModel.model_validate(saved["domain_model"]),
@@ -306,7 +322,7 @@ def run_impl(
         )
     else:
         found, reasons = _architect(
-            team, picker, inputs, lines, profile, stack_conventions, tokens_by_model
+            team, picker, inputs, lines, profile, stack_conventions, tokens_by_model, tokens_by_role
         )
         if found is None:
             team.escalate(reasons)
@@ -326,7 +342,6 @@ def run_impl(
             f"contexts, {len(architecture.plan.slices)} slices)",
         )
     done, stats = stats_from(saved.get("progress"))
-    saved_progress = ImplProgress.model_validate(saved.get("progress") or {})
     system = system_stats_from(saved_progress.system)
     system_done = saved_progress.system_done
 
@@ -336,9 +351,8 @@ def run_impl(
 
     def checkpoint(item: Slice, all_stats: dict[str, SliceStats]) -> None:
         commit([workspace], f"checkpoint {team.run_id} {item.id}")
-        save(progress_of(done, all_stats, system.as_dict(), system_done))
+        save(progress_of(done, all_stats, system.as_dict(), system_done, context))
 
-    save(progress_of(done, stats, system.as_dict(), system_done))
     context = ImplContext(
         team=team,
         picker=picker,
@@ -356,12 +370,16 @@ def run_impl(
         tokens_by_model=tokens_by_model,
         language=config.document_language,
         frontend=choice.options.get("frontend", "react") != "none",
+        results=dict(saved_progress.results),
+        coverage=dict(saved_progress.coverage),
+        tokens_by_role=tokens_by_role,
     )
+    save(progress_of(done, stats, system.as_dict(), system_done, context))
     escalations = run_slices(context, done)
     if not escalations and not system_done:
         escalations = run_system(context, system)
         system_done = not escalations
-        save(progress_of(done, stats, system.as_dict(), system_done))
+        save(progress_of(done, stats, system.as_dict(), system_done, context))
         if system_done:
             commit([workspace], f"system tests {team.run_id}")
     if escalations:
@@ -371,14 +389,43 @@ def run_impl(
         return ImplResult(**{**result.__dict__, "system": system.as_dict()})
     index = assign_code_units(get_code_index(store), scan_workspace(workspace, profile))
     index_path = write_code_index(store, index)
+    run_at = dt.datetime.now(dt.UTC).replace(microsecond=0)
+    report = build_report(
+        store,
+        run_id=team.run_id,
+        profile=profile,
+        choice=choice,
+        architecture=architecture,
+        cases=inputs.cases,
+        index=index,
+        results=context.results,
+        coverage=context.coverage,
+        stats={k: v.as_dict() for k, v in stats.items()},
+        system=system.as_dict(),
+        tokens_by_model=context.tokens_by_model,
+        tokens_by_role=context.tokens_by_role,
+        run_at=run_at,
+    )
+    report_file = write_report(store, report)
     commit(
-        [index_path, workspace],
+        [index_path, workspace, report_file],
         f"implement {team.run_id} ({profile.id}, {len(architecture.plan.slices)} slices)",
     )
+    test_docs = [d for d in TEST_DOCS if d in inputs.versions]
+    recorded = record_results(store, test_docs, context.results, team.run_id, run_at)
+    if templates_root is not None:
+        for doc_id, version in recorded:
+            render_to_project(store, doc_id, templates_root, version=version)
     run = team.finish(TeamRunStatus.DONE)
     result = _result(team, run, profile, architecture, done, stats, context.tokens_by_model)
     return ImplResult(
-        **{**result.__dict__, "code_units": len(index.units), "system": system.as_dict()}
+        **{
+            **result.__dict__,
+            "code_units": len(index.units),
+            "system": system.as_dict(),
+            "report": str(report_file.relative_to(store.path)),
+            "results_written": tuple(f"{d} v{v}" for d, v in recorded),
+        }
     )
 
 

@@ -40,6 +40,7 @@ from masterba.team.impl_loop import (
     _Stop,
     _test_layer,
     failure_text,
+    run_step,
 )
 from masterba.team.models import MessageType, TaskStatus
 
@@ -266,7 +267,7 @@ def _run(
     for step, wanted in ((SandboxStep.TEST_IT, it_ids), (SandboxStep.TEST_ST, st_ids)):
         if not wanted:
             continue
-        result = ctx.sandbox.run(ctx.workspace, step, ctx.limits)
+        result = run_step(ctx, step)
         by_tc = result.results_by_tc()
         stats.results.update({tc: str(by_tc.get(tc) or "not run") for tc in wanted})
         missing = [tc for tc in wanted if by_tc.get(tc) is not TestResult.PASSED]
@@ -363,7 +364,7 @@ def _fix(
         team.post("sandbox", "coder", MessageType.FEEDBACK, None, "system: " + "; ".join(problems))
         return failing, [*problems, *extra]
     for step in GREEN_STEPS:
-        result = ctx.sandbox.run(ctx.workspace, step, ctx.limits)
+        result = run_step(ctx, step)
         if not result.passed:
             team.log("green-run", failure_text(result))
             return failing, [failure_text(result), *extra]

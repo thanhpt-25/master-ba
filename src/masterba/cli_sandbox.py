@@ -100,6 +100,7 @@ def run_impl_cli(
     llm_factory: Callable[[str], LLM],
     stacks_dir: Path = STACKS_DIR,
     engine: Engine | None = None,
+    templates_root: Path | None = None,
 ) -> int:
     """`masterba run impl`: build the stack's image if needed, then run the team."""
     choice = StackChoice(profile=args.stack, options=dict(args.option)) if args.stack else None
@@ -121,6 +122,7 @@ def run_impl_cli(
         stack=choice,
         stacks_dir=stacks_dir,
         resume=Resume(args.resume) if args.resume else None,
+        templates_root=templates_root,
     )
     _emit(
         {
@@ -135,6 +137,9 @@ def run_impl_cli(
             "tokens_by_model": result.tokens_by_model,
             "slice_stats": result.stats,
             "code_units": result.code_units,
+            "system": result.system,
+            "report": result.report,
+            "results_written": list(result.results_written),
         }
     )
     return 3 if result.status is TeamRunStatus.ESCALATED else 0

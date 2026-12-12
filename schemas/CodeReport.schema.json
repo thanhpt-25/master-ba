@@ -1,0 +1,273 @@
+{
+  "$defs": {
+    "CaseReport": {
+      "additionalProperties": false,
+      "description": "One test case in a run's report: its result, its test files and the code it covers.",
+      "properties": {
+        "code_units": {
+          "items": {
+            "pattern": "^CODE-\\d{4}$",
+            "type": "string"
+          },
+          "title": "Code Units",
+          "type": "array"
+        },
+        "level": {
+          "title": "Level",
+          "type": "string"
+        },
+        "result": {
+          "title": "Result",
+          "type": "string"
+        },
+        "seconds": {
+          "default": 0.0,
+          "title": "Seconds",
+          "type": "number"
+        },
+        "slice_id": {
+          "anyOf": [
+            {
+              "pattern": "^SL-\\d{2}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Slice Id"
+        },
+        "test_files": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Test Files",
+          "type": "array"
+        },
+        "test_id": {
+          "pattern": "^TC-(?:UT|IT|ST|UAT)-\\d{4}$",
+          "title": "Test Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "test_id",
+        "level",
+        "result"
+      ],
+      "title": "CaseReport",
+      "type": "object"
+    },
+    "RtmRow": {
+      "additionalProperties": false,
+      "description": "Requirement -> design -> code -> test -> result, one row per test case (spec 44 2.3).",
+      "properties": {
+        "code_units": {
+          "items": {
+            "pattern": "^CODE-\\d{4}$",
+            "type": "string"
+          },
+          "title": "Code Units",
+          "type": "array"
+        },
+        "design_refs": {
+          "items": {
+            "pattern": "^DOC-(?:BRD|SRS|BASIC_DESIGN|DETAIL_DESIGN|TEST_IT|TEST_ST|TEST_UT|TEST_UAT)-\\d{4}#item\\.\\d+$",
+            "type": "string"
+          },
+          "title": "Design Refs",
+          "type": "array"
+        },
+        "requirements": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Requirements",
+          "type": "array"
+        },
+        "result": {
+          "title": "Result",
+          "type": "string"
+        },
+        "test_id": {
+          "pattern": "^TC-(?:UT|IT|ST|UAT)-\\d{4}$",
+          "title": "Test Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "test_id",
+        "result"
+      ],
+      "title": "RtmRow",
+      "type": "object"
+    },
+    "SliceReport": {
+      "additionalProperties": false,
+      "properties": {
+        "advisories": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Advisories",
+          "type": "array"
+        },
+        "gate_failures": {
+          "default": 0,
+          "title": "Gate Failures",
+          "type": "integer"
+        },
+        "green_attempts": {
+          "default": 0,
+          "title": "Green Attempts",
+          "type": "integer"
+        },
+        "id": {
+          "pattern": "^SL-\\d{2}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "questions": {
+          "default": 0,
+          "title": "Questions",
+          "type": "integer"
+        },
+        "red_attempts": {
+          "default": 0,
+          "title": "Red Attempts",
+          "type": "integer"
+        },
+        "review_rounds": {
+          "default": 0,
+          "title": "Review Rounds",
+          "type": "integer"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "upgraded": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Upgraded",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "title": "SliceReport",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "`code/reports/RUN-####.json`: what one implementation run built and proved (spec 44 s. 9).",
+  "properties": {
+    "cases": {
+      "items": {
+        "$ref": "#/$defs/CaseReport"
+      },
+      "title": "Cases",
+      "type": "array"
+    },
+    "coverage_contexts": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "title": "Coverage Contexts",
+      "type": "object"
+    },
+    "coverage_files": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "title": "Coverage Files",
+      "type": "object"
+    },
+    "coverage_layers": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "title": "Coverage Layers",
+      "type": "object"
+    },
+    "coverage_min": {
+      "default": 0.0,
+      "title": "Coverage Min",
+      "type": "number"
+    },
+    "options": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Options",
+      "type": "object"
+    },
+    "profile": {
+      "title": "Profile",
+      "type": "string"
+    },
+    "rtm": {
+      "items": {
+        "$ref": "#/$defs/RtmRow"
+      },
+      "title": "Rtm",
+      "type": "array"
+    },
+    "run_at": {
+      "title": "Run At",
+      "type": "string"
+    },
+    "run_id": {
+      "pattern": "^RUN-\\d{4}$",
+      "title": "Run Id",
+      "type": "string"
+    },
+    "slices": {
+      "items": {
+        "$ref": "#/$defs/SliceReport"
+      },
+      "title": "Slices",
+      "type": "array"
+    },
+    "system": {
+      "additionalProperties": true,
+      "title": "System",
+      "type": "object"
+    },
+    "tokens_by_model": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Tokens By Model",
+      "type": "object"
+    },
+    "tokens_by_role": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Tokens By Role",
+      "type": "object"
+    },
+    "totals": {
+      "additionalProperties": {
+        "additionalProperties": {
+          "type": "integer"
+        },
+        "type": "object"
+      },
+      "title": "Totals",
+      "type": "object"
+    }
+  },
+  "required": [
+    "run_id",
+    "profile",
+    "run_at"
+  ],
+  "title": "CodeReport",
+  "type": "object"
+}

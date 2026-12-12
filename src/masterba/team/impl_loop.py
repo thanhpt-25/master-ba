@@ -132,6 +132,10 @@ class ImplContext:
     last_cost: dict[str, int] = field(default_factory=dict)
     # False when the stack option `frontend` is `none`: no screens in the briefs, no ST step.
     frontend: bool = True
+    # The latest result of every test case and the latest coverage per file (the report).
+    results: dict[str, dict[str, Any]] = field(default_factory=dict)
+    coverage: dict[str, float] = field(default_factory=dict)
+    tokens_by_role: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -148,9 +152,28 @@ class _Stop(Exception):
     """The run cannot go on (budget, unusable answers); the message is the escalation."""
 
 
+RESULT_STEPS = (SandboxStep.TEST_UNIT, SandboxStep.TEST_IT, SandboxStep.TEST_ST)
+
+
+def run_step(ctx: ImplContext, step: SandboxStep) -> SandboxResult:
+    """Run one sandbox step and keep its case results and coverage for the run's report."""
+    result = ctx.sandbox.run(ctx.workspace, step, ctx.limits)
+    if step in RESULT_STEPS:
+        seconds: dict[str, float] = {}
+        for case in result.cases:
+            for tc in case.tc_ids:
+                seconds[tc] = round(seconds.get(tc, 0.0) + case.seconds, 3)
+        for tc, outcome in result.results_by_tc().items():
+            ctx.results[tc] = {"result": outcome.value, "seconds": seconds.get(tc, 0.0)}
+    elif step is SandboxStep.COVERAGE and result.coverage:
+        ctx.coverage = dict(result.coverage)
+    return result
+
+
 def _spend(ctx: ImplContext, role: Role, model: str, spent: int) -> None:
     ctx.team.charge(spent)
     ctx.tokens_by_model[model] = ctx.tokens_by_model.get(model, 0) + spent
+    ctx.tokens_by_role[role.value] = ctx.tokens_by_role.get(role.value, 0) + spent
     ctx.last_cost[role.value] = spent
 
 
@@ -351,7 +374,7 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
         problems += [f"{tc} has no test named after it" for tc in wanted if tc not in named]
         problems += _unnamed_test_files(ctx, item, touched)
         if not problems:
-            result = ctx.sandbox.run(ctx.workspace, SandboxStep.TEST_UNIT, ctx.limits)
+            result = run_step(ctx, SandboxStep.TEST_UNIT)
             team.log("red-run", failure_text(result))
             problems = red_problems(ctx.profile, result, ut_ids, written)
         if not problems:
@@ -445,7 +468,7 @@ def _gates(ctx: ImplContext, state: _SliceState) -> GateReport:
     report.extend(check_secrets(workspace, profile, touched))
     report.extend(check_size(workspace, profile, touched))
     if report.passed:
-        coverage = ctx.sandbox.run(workspace, SandboxStep.COVERAGE, ctx.limits)
+        coverage = run_step(ctx, SandboxStep.COVERAGE)
         report.extend(check_coverage(profile, coverage, touched, failure_text(coverage)))
     return report
 
@@ -488,7 +511,7 @@ def _green(
         failed: SandboxResult | None = None
         last: SandboxResult | None = None
         for step in GREEN_STEPS:
-            last = ctx.sandbox.run(ctx.workspace, step, ctx.limits)
+            last = run_step(ctx, step)
             if not last.passed:
                 failed = last
                 break
@@ -663,6 +686,10 @@ class ImplProgress(FrozenModel):
     # The system step after the last slice (IT and ST, spec 44 section 4.6).
     system_done: bool = False
     system: dict[str, Any] = Field(default_factory=dict)
+    # For the report: the latest result per test case, coverage per file, tokens per role.
+    results: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    coverage: dict[str, float] = Field(default_factory=dict)
+    tokens_by_role: dict[str, int] = Field(default_factory=dict)
 
 
 def progress_of(
@@ -670,12 +697,16 @@ def progress_of(
     stats: dict[str, SliceStats],
     system: dict[str, Any] | None = None,
     system_done: bool = False,
+    ctx: "ImplContext | None" = None,
 ) -> ImplProgress:
     return ImplProgress(
         done=list(done),
         stats={k: v.as_dict() for k, v in stats.items()},
         system_done=system_done,
         system=dict(system or {}),
+        results=dict(ctx.results) if ctx else {},
+        coverage=dict(ctx.coverage) if ctx else {},
+        tokens_by_role=dict(ctx.tokens_by_role) if ctx else {},
     )
 
 
@@ -697,6 +728,7 @@ __all__ = [
     "progress_of",
     "red_problems",
     "run_slices",
+    "run_step",
     "slice_brief",
     "stats_from",
 ]
