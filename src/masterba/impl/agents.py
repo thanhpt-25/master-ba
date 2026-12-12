@@ -5,6 +5,7 @@ architect names its elements and slices with keys and positions, never with `BC-
 """
 
 from collections.abc import Sequence
+from typing import Literal
 
 from pydantic import Field
 
@@ -18,6 +19,8 @@ PROMPTS = REPO_ROOT / "agents"
 ARCHITECT_TOOL = "submit_architecture"
 TESTS_TOOL = "submit_tests"
 CODE_TOOL = "submit_code"
+ANSWER_TOOL = "submit_answer"
+REVIEW_TOOL = "submit_code_review"
 _KEY = r"^[a-z][a-z0-9_]{0,39}$"
 
 
@@ -72,6 +75,31 @@ class FileChanges(FrozenModel):
     note: str = ""
 
 
+class CoderQuestion(FrozenModel):
+    """The coder thinks the test of this case is wrong; the test writer answers."""
+
+    test_id: TcId
+    question: str = Field(min_length=1)
+
+
+class CodeChanges(FileChanges):
+    """The coder's answer: files, and questions about tests it cannot change."""
+
+    questions: list[CoderQuestion] = Field(default_factory=list)
+
+
+class CodeIssue(FrozenModel):
+    checklist_id: str = Field(min_length=1)
+    severity: Literal["blocking", "advisory"]
+    path: str | None = None  # a file of the diff, or None for the slice as a whole
+    message: str = Field(min_length=1)
+    action_required: str | None = None
+
+
+class CodeReview(FrozenModel):
+    issues: list[CodeIssue] = Field(default_factory=list)
+
+
 def _feedback(lines: Sequence[str], title: str) -> str:
     if not lines:
         return ""
@@ -96,7 +124,32 @@ def write_tests(llm: LLM, *, brief: str, feedback: Sequence[str] = ()) -> LLMRes
     return llm.generate(system=system, user=user, output=FileChanges, tool_name=TESTS_TOOL)
 
 
-def write_code(llm: LLM, *, brief: str, feedback: Sequence[str] = ()) -> LLMResult[FileChanges]:
+def write_code(llm: LLM, *, brief: str, feedback: Sequence[str] = ()) -> LLMResult[CodeChanges]:
     system = load_system_prompt(PROMPTS / "impl-coder.md")
-    user = brief + _feedback(feedback, "The last run failed; make these pass")
-    return llm.generate(system=system, user=user, output=FileChanges, tool_name=CODE_TOOL)
+    user = brief + _feedback(feedback, "Fix these before anything else")
+    return llm.generate(system=system, user=user, output=CodeChanges, tool_name=CODE_TOOL)
+
+
+def answer_questions(
+    llm: LLM, *, brief: str, questions: Sequence[CoderQuestion]
+) -> LLMResult[FileChanges]:
+    """The test writer answers the coder: a note, and test files it changes (or none)."""
+    system = load_system_prompt(PROMPTS / "impl-test-writer.md")
+    asked = "\n".join(f"- {q.test_id}: {q.question}" for q in questions)
+    user = (
+        f"{brief}\n\n## Questions of the coder about your tests\n\n{asked}\n\n"
+        "Answer in `note`. If a test is wrong against the design, return the corrected test "
+        "files; if it is right, return no files and explain in `note` what the code must do."
+    )
+    return llm.generate(system=system, user=user, output=FileChanges, tool_name=ANSWER_TOOL)
+
+
+def review_code(
+    llm: LLM, *, system: str, brief: str, diff: str, gates: Sequence[str]
+) -> LLMResult[CodeReview]:
+    checks = "\n".join(f"- {line}" for line in gates) or "- (no advisory)"
+    user = (
+        f"{brief}\n\n## Gate advisories\n\n{checks}\n\n"
+        f"## Diff of this slice\n\n<diff>\n{diff}\n</diff>"
+    )
+    return llm.generate(system=system, user=user, output=CodeReview, tool_name=REVIEW_TOOL)

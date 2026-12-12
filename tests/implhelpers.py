@@ -4,6 +4,9 @@ from collections.abc import Iterable
 
 from masterba.impl.agents import (
     ArchitectDraft,
+    CodeChanges,
+    CodeIssue,
+    CodeReview,
     DraftContext,
     DraftElement,
     DraftSlice,
@@ -94,8 +97,8 @@ def slice_tests(n: int, context: str = "access") -> FileChanges:
     )
 
 
-def code_for(n: int, context: str = "access") -> FileChanges:
-    return FileChanges(
+def code_for(n: int, context: str = "access") -> CodeChanges:
+    return CodeChanges(
         files=[
             FileWrite(
                 path=f"backend/src/{context}/application/slice{n}.service.ts",
@@ -133,9 +136,30 @@ def ut(*slices: int) -> list[str]:
 
 
 def green(*slices: int) -> list[SandboxResult]:
-    """Typecheck, lint and unit tests passing with the UT cases of these slices."""
+    """Typecheck, lint, unit tests passing with the UT cases of these slices, and coverage."""
     return [
         run(SandboxStep.TYPECHECK),
         run(SandboxStep.LINT),
         run(SandboxStep.TEST_UNIT, passed=ut(*slices)),
+        run(SandboxStep.COVERAGE),
     ]
+
+
+OK = CodeReview()
+
+
+def blocker(
+    path: str | None, check: str = "DDD-03", message: str = "reaches the ORM"
+) -> CodeReview:
+    """A review with one blocking issue that names the change to make."""
+    return CodeReview(
+        issues=[
+            CodeIssue(
+                checklist_id=check,
+                severity="blocking",
+                path=path,
+                message=message,
+                action_required="go through the repository interface",
+            )
+        ]
+    )

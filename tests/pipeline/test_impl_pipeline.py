@@ -5,10 +5,10 @@ from collections.abc import Callable
 import pytest
 
 from impl.test_docker_sandbox import FakeEngine
-from implhelpers import ENV, code_for, demo_architecture, green, run, slice_tests, ut
+from implhelpers import ENV, OK, code_for, demo_architecture, green, run, slice_tests, ut
 from masterba.cli import build_parser
 from masterba.cli_sandbox import run_impl_cli
-from masterba.impl.agents import FileChanges, FileWrite
+from masterba.impl.agents import CodeChanges, FileChanges, FileWrite
 from masterba.impl.docker_sandbox import image_tag
 from masterba.impl.sandbox import FakeSandbox, SandboxResult, SandboxStep
 from masterba.impl.stack import STACKS_DIR
@@ -56,7 +56,7 @@ def happy_sandbox() -> FakeSandbox:
 
 def happy_models() -> Models:
     return Models(
-        strong=[demo_architecture()],
+        strong=[demo_architecture(), OK, OK, OK],
         std=[code_for(1), code_for(2), code_for(3, "order-history")],
         light=[slice_tests(1), slice_tests(2), slice_tests(3, "order-history")],
     )
@@ -79,7 +79,7 @@ def test_a_fake_run_goes_red_then_green_per_slice_and_commits(
         f"code(PRJ-001): domain model {run_id} (nestjs-react, 2 contexts, 3 slices)",
     ]
     steps = [step for _, step, _ in sandbox.calls]
-    assert steps == [UNIT, SandboxStep.TYPECHECK, SandboxStep.LINT, UNIT] * 3
+    assert steps == [UNIT, SandboxStep.TYPECHECK, SandboxStep.LINT, UNIT, SandboxStep.COVERAGE] * 3
     code = chain.path / "code"
     assert json.loads((code / "stack.json").read_text()) == {
         "profile": "nestjs-react",
@@ -96,7 +96,7 @@ def test_a_fake_run_goes_red_then_green_per_slice_and_commits(
     assert spec.test_ids == ["TC-UT-0001", "TC-UT-0002", "TC-UT-0004"]
     assert all(u.status is ItemStatus.ACTIVE for u in units.values())
     assert result.code_units == len(units)
-    assert result.tokens_by_model == {"strong": 150, "light": 450, "std": 450}
+    assert result.tokens_by_model == {"strong": 600, "light": 450, "std": 450}
     # The test writer saw its slice, the conventions and the workspace; the coder its tests.
     light, std = models.fakes["light"], models.fakes["std"]
     assert "Slice SL-02: Password reset" in light.calls[1].user
@@ -111,7 +111,7 @@ def test_a_fake_run_goes_red_then_green_per_slice_and_commits(
 
 def test_the_coder_moves_to_the_strong_tier_after_two_failures(chain: ProjectStore) -> None:
     models = Models(
-        strong=[demo_architecture(), code_for(1)],
+        strong=[demo_architecture(), code_for(1), OK, OK, OK],
         std=[code_for(1), code_for(1), code_for(2), code_for(3, "order-history")],
         light=[slice_tests(1), slice_tests(2), slice_tests(3, "order-history")],
     )
@@ -126,10 +126,22 @@ def test_the_coder_moves_to_the_strong_tier_after_two_failures(chain: ProjectSto
     sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3))
     result = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert result.status is TeamRunStatus.DONE, result.escalations
-    assert result.stats["SL-01"] == {"red_attempts": 1, "green_attempts": 3, "upgraded": ["coder"]}
+    assert result.stats["SL-01"] == {
+        "red_attempts": 1,
+        "green_attempts": 3,
+        "upgraded": ["coder"],
+        "review_rounds": 1,
+        "questions": 0,
+        "gate_failures": 0,
+        "advisories": [],
+    }
     assert result.stats["SL-02"]["upgraded"] == []
     strong = models.fakes["strong"]
-    assert [c.tool_name for c in strong.calls] == ["submit_architecture", "submit_code"]
+    assert [c.tool_name for c in strong.calls][:3] == [
+        "submit_architecture",
+        "submit_code",
+        "submit_code_review",
+    ]
     assert "TS2304" in strong.calls[1].user
 
 
@@ -138,7 +150,7 @@ def test_a_bad_red_goes_back_to_the_test_writer(chain: ProjectStore) -> None:
         files=[slice_tests(1).files[0].model_copy(update={"content": "it('x', () => 0);"})]
     )
     models = happy_models()
-    models.fakes["strong"] = FakeLLM([demo_architecture(), slice_tests(1)])
+    models.fakes["strong"] = FakeLLM([demo_architecture(), slice_tests(1), OK, OK, OK])
     models.fakes["light"] = FakeLLM(
         [no_names, slice_tests(1), slice_tests(2), slice_tests(3, "order-history")]
     )
@@ -160,7 +172,7 @@ def test_an_escalated_run_resumes_after_its_last_green_slice(
     chain: ProjectStore, chain_commits: Callable[[], list[str]]
 ) -> None:
     models = Models(
-        strong=[demo_architecture(), code_for(2), code_for(2)],
+        strong=[demo_architecture(), OK, code_for(2), code_for(2)],
         std=[code_for(1), code_for(2), code_for(2)],
         light=[slice_tests(1), slice_tests(2)],
     )
@@ -174,11 +186,12 @@ def test_an_escalated_run_resumes_after_its_last_green_slice(
     first = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert first.status is TeamRunStatus.ESCALATED
     assert first.done == ("SL-01",)
-    assert first.escalations == ("SL-02: still red after 4 attempts of the coder",)
+    assert first.escalations == ("SL-02: still not green after 4 attempts of the coder",)
     assert chain_commits()[1] == f"code(PRJ-001): checkpoint {first.run_id} SL-01"
     assert get_code_index(chain).units == []
     models.fakes["light"] = FakeLLM([slice_tests(2), slice_tests(3, "order-history")])
     models.fakes["std"] = FakeLLM([code_for(2), code_for(3, "order-history")])
+    models.fakes["strong"] = FakeLLM([OK, OK])
     again = FakeSandbox()
     again.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
     again.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3))
@@ -207,7 +220,7 @@ def test_a_stack_is_needed_on_the_first_run(chain: ProjectStore) -> None:
 
 
 def test_refused_changes_and_unreadable_answers_go_back_as_feedback(chain: ProjectStore) -> None:
-    sneaky = FileChanges(
+    sneaky = CodeChanges(
         files=[FileWrite(path="backend/test/unit/access/slice1.spec.ts", content="it.skip('x')")]
     )
     models = happy_models()
@@ -219,7 +232,7 @@ def test_refused_changes_and_unreadable_answers_go_back_as_feedback(chain: Proje
             code_for(3, "order-history"),
         ]
     )
-    models.fakes["strong"] = FakeLLM([demo_architecture(), code_for(1)])
+    models.fakes["strong"] = FakeLLM([demo_architecture(), code_for(1), OK, OK, OK])
     result = run_impl(chain, models.picker(), happy_sandbox(), stack=NEST)
     assert result.status is TeamRunStatus.DONE, result.escalations
     std = models.fakes["std"]
@@ -242,7 +255,7 @@ def test_run_impl_builds_the_image_and_runs_the_team(
     chain: ProjectStore, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fakes = {
-        "strong": FakeLLM([demo_architecture()]),
+        "strong": FakeLLM([demo_architecture(), OK, OK, OK]),
         "std": FakeLLM([code_for(1), code_for(2), code_for(3, "order-history")]),
         "light": FakeLLM([slice_tests(1), slice_tests(2), slice_tests(3, "order-history")]),
     }

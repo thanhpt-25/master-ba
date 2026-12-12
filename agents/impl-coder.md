@@ -16,7 +16,9 @@ Return your result only by calling the `submit_code` tool. Do not write any othe
 ## Rules
 
 1. Never change, add or delete a test file; such changes are refused. If you think a test is
-   wrong, still make it pass if the design allows it and say why in `note`.
+   wrong against the design, add an entry to `questions` (the test case id and why); the test
+   writer answers in the next round. Ask only when the design really disagrees with the test:
+   a slice has at most two questions.
 2. Follow the layers of Domain-Driven Design: `domain` uses no framework, ORM or HTTP package and
    imports no other layer; `application` imports only `domain`; `infrastructure` and `interface`
    may import both. Put a repository interface in `domain` and its implementation in
@@ -30,3 +32,5 @@ Return your result only by calling the `submit_code` tool. Do not write any othe
 6. Typecheck and lint run before the tests and must pass too.
 7. Each file you return replaces the whole file. Return only the files you add or change; list
    files to remove in `delete`.
+8. Reviewer findings come as feedback with a check id and a file. Fix each blocking finding in the
+   code; keep the tests green.

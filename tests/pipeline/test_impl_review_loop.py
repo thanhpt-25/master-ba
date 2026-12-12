@@ -1,0 +1,218 @@
+"""Code gates, review rounds, coder questions and early stops of the implementation loop."""
+
+import json
+
+from implhelpers import OK, blocker, code_for, demo_architecture, green, run, slice_tests, ut
+from masterba.impl.agents import CodeChanges, CoderQuestion, FileChanges, FileWrite
+from masterba.impl.sandbox import FakeSandbox, SandboxResult, SandboxStep
+from masterba.models.enums import TeamRunStatus
+from masterba.pipeline import run_impl
+from masterba.trace_store import ProjectStore, get_config, set_config
+from pipeline.test_impl_pipeline import NEST, Models
+
+UNIT = SandboxStep.TEST_UNIT
+SERVICE = "backend/src/access/application/slice1.service.ts"
+
+
+def rest() -> tuple[list[CodeChanges], list[FileChanges]]:
+    """The coder's and the test writer's answers for slices 2 and 3."""
+    return (
+        [code_for(2), code_for(3, "order-history")],
+        [slice_tests(2), slice_tests(3, "order-history")],
+    )
+
+
+def later_slices(sandbox: FakeSandbox) -> None:
+    sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3))
+
+
+def passing(*slices: int) -> list[SandboxResult]:
+    """Typecheck, lint and unit tests pass; no coverage run (a static gate fails first)."""
+    return green(*slices)[:3]
+
+
+def without_trace() -> CodeChanges:
+    return CodeChanges(files=[FileWrite(path=SERVICE, content="export class Slice1 {}\n")])
+
+
+def test_review_blockers_go_back_to_the_coder_until_a_review_has_none(
+    chain: ProjectStore,
+) -> None:
+    code, tests = rest()
+    models = Models(
+        strong=[demo_architecture(), blocker(SERVICE), OK, OK, OK],
+        std=[code_for(1), code_for(1), *code],
+        light=[slice_tests(1), *tests],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1), *green(1))
+    later_slices(sandbox)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.stats["SL-01"]["review_rounds"] == 2
+    assert result.stats["SL-01"]["green_attempts"] == 2
+    assert result.stats["SL-02"]["review_rounds"] == 1
+    std, strong = models.fakes["std"], models.fakes["strong"]
+    assert (
+        f"[DDD-03] {SERVICE}: reaches the ORM Fix: go through the repository interface"
+        in std.calls[1].user
+    )
+    review = strong.calls[1]
+    assert review.tool_name == "submit_code_review"
+    assert "## Checklist IMPL_SECURITY" in review.system
+    assert f"+++ b/{SERVICE}" in review.user and "+++ b/backend/test/unit/access" in review.user
+    assert '<file path="' not in review.user
+
+
+def test_the_same_blockers_twice_stop_the_run(chain: ProjectStore) -> None:
+    models = Models(
+        strong=[demo_architecture(), blocker(SERVICE), blocker(SERVICE)],
+        std=[code_for(1), code_for(1)],
+        light=[slice_tests(1)],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1), *green(1))
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.ESCALATED
+    assert result.escalations[0].startswith(
+        "SL-01: no progress: the reviewer raised the same blockers again: [DDD-03]"
+    )
+    assert result.done == ()
+
+
+def test_a_gate_failure_goes_back_to_the_coder(chain: ProjectStore) -> None:
+    code, tests = rest()
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[without_trace(), code_for(1), *code],
+        light=[slice_tests(1), *tests],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *passing(1), *green(1))
+    later_slices(sandbox)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.stats["SL-01"]["gate_failures"] == 1
+    feedback = models.fakes["std"].calls[1].user
+    assert "The tests pass, but the code gates failed:" in feedback
+    assert f"{SERVICE}: no @trace header in the first 5 lines" in feedback
+
+
+def test_coverage_under_the_minimum_goes_back_to_the_coder(chain: ProjectStore) -> None:
+    code, tests = rest()
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[code_for(1), code_for(1), *code],
+        light=[slice_tests(1), *tests],
+    )
+    low = SandboxResult(step=SandboxStep.COVERAGE, exit_code=0, coverage={SERVICE: 50.0})
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *passing(1), low, *green(1))
+    later_slices(sandbox)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert f"{SERVICE}: line coverage 50% is under 80%" in models.fakes["std"].calls[1].user
+
+
+def test_three_gate_failures_without_progress_stop_the_run(chain: ProjectStore) -> None:
+    models = Models(
+        strong=[demo_architecture(), without_trace()],
+        std=[without_trace(), without_trace()],
+        light=[slice_tests(1)],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *passing(1), *passing(1), *passing(1))
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.ESCALATED
+    assert result.escalations[0].startswith(
+        "SL-01: no progress: the code gates failed 3 times without fewer problems: "
+    )
+
+
+def mailbox(chain: ProjectStore, run_id: str) -> list[dict[str, str]]:
+    data: list[dict[str, str]] = json.loads(
+        (chain.path / "runs" / run_id / "mailbox.json").read_text()
+    )
+    return data
+
+
+def asking(question: str) -> CodeChanges:
+    return code_for(1).model_copy(
+        update={"questions": [CoderQuestion(test_id="TC-UT-0001", question=question)]}
+    )
+
+
+def test_the_coder_asks_the_test_writer_through_the_mailbox(chain: ProjectStore) -> None:
+    code, tests = rest()
+    answer = FileChanges(note="The test is right: a locked account must be refused.")
+    dropped = FileChanges(
+        files=[FileWrite(path="backend/test/unit/access/slice1.spec.ts", content="it('x');")],
+        note="Rewrote it.",
+    )
+    models = Models(
+        strong=[demo_architecture(), asking("Third?"), OK, OK, OK],
+        std=[asking("Why locked?"), asking("Again?"), *code],
+        light=[slice_tests(1), answer, dropped, *tests],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(
+        run(UNIT, failed=ut(1)),
+        *passing(1)[:2],
+        run(UNIT, failed=ut(1)),
+        *passing(1)[:2],
+        run(UNIT, failed=ut(1)),
+        *green(1),
+    )
+    later_slices(sandbox)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.stats["SL-01"]["questions"] == 2
+    light, std = models.fakes["light"], models.fakes["std"]
+    assert light.calls[1].tool_name == "submit_answer"
+    assert "- TC-UT-0001: Why locked?" in light.calls[1].user
+    assert "Answer of the test writer: The test is right" in std.calls[1].user
+    assert "would have no test" in models.fakes["strong"].calls[1].user
+    assert "the tests stay as they are" in models.fakes["strong"].calls[1].user
+    spec = chain.path / "code/workspace/backend/test/unit/access/slice1.spec.ts"
+    assert "TC-UT-0001" in spec.read_text()
+    types = [m["type"] for m in mailbox(chain, result.run_id)]
+    assert types.count("question") == 2 and types.count("answer") == 1
+
+
+def test_a_third_question_is_refused(chain: ProjectStore) -> None:
+    code, tests = rest()
+    models = Models(
+        strong=[demo_architecture(), asking("Three?"), OK, OK, OK],
+        std=[asking("One?"), asking("Two?"), *code],
+        light=[slice_tests(1), FileChanges(note="Right."), FileChanges(note="Right."), *tests],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)))
+    sandbox.add(*passing(1)[:2], run(UNIT, failed=ut(1)))
+    sandbox.add(*passing(1)[:2], run(UNIT, failed=ut(1)))
+    sandbox.add(*green(1))
+    later_slices(sandbox)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.stats["SL-01"]["questions"] == 2
+    assert len(models.fakes["light"].calls) == 5
+    types = [m["type"] for m in mailbox(chain, result.run_id)]
+    assert types.count("answer") == 2
+
+
+def test_a_call_that_would_exceed_the_budget_is_not_made(chain: ProjectStore) -> None:
+    set_config(chain, get_config(chain).model_copy(update={"impl_token_budget": 700}))
+    code, tests = rest()
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[code_for(1), *code],
+        light=[slice_tests(1), *tests],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1))
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.ESCALATED
+    assert result.escalations == ("token budget would be exceeded (600 + ~150 > 700)",)
+    assert result.done == ("SL-01",)
+    assert len(models.fakes["light"].calls) == 1

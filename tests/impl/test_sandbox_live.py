@@ -11,7 +11,7 @@ import pytest
 
 from implhelpers import ENV, SLICE_TESTS, demo_architecture
 from masterba.impl import Limits, SandboxStep, load_profile
-from masterba.impl.agents import FileChanges, FileWrite
+from masterba.impl.agents import CodeChanges, CodeReview, FileChanges, FileWrite
 from masterba.impl.docker_sandbox import DockerEngine, DockerSandbox, ensure_image
 from masterba.impl.stack import STACKS_DIR
 from masterba.impl.tiers import ModelPicker
@@ -99,7 +99,7 @@ def test_a_step_over_its_time_limit_is_an_error(tmp_path: Path) -> None:
     assert os.environ.get("DOCKER_HOST", "") != "unix:///nonexistent/masterba-test-docker.sock"
 
 
-def _nest_answers(n: int, context: str, ids: list[str]) -> tuple[FileChanges, FileChanges]:
+def _nest_answers(n: int, context: str, ids: list[str]) -> tuple[FileChanges, CodeChanges]:
     folder = context.replace("_", "-")
     unit = [tc for tc in ids if "UT" in tc]
     it = [tc for tc in ids if "IT" in tc]
@@ -123,7 +123,7 @@ def _nest_answers(n: int, context: str, ids: list[str]) -> tuple[FileChanges, Fi
                 FileWrite(path=f"backend/test/it/slice{n}.it-spec.ts", content=it_test),
             ]
         ),
-        FileChanges(
+        CodeChanges(
             files=[
                 FileWrite(
                     path=f"backend/src/{folder}/application/slice{n}.service.ts", content=code
@@ -133,7 +133,7 @@ def _nest_answers(n: int, context: str, ids: list[str]) -> tuple[FileChanges, Fi
     )
 
 
-def _fastapi_answers(n: int, context: str, ids: list[str]) -> tuple[FileChanges, FileChanges]:
+def _fastapi_answers(n: int, context: str, ids: list[str]) -> tuple[FileChanges, CodeChanges]:
     unit = [tc for tc in ids if "UT" in tc]
     it = [tc for tc in ids if "IT" in tc]
     cases = "".join(
@@ -159,7 +159,7 @@ def _fastapi_answers(n: int, context: str, ids: list[str]) -> tuple[FileChanges,
                 FileWrite(path=f"backend/tests/it/test_slice{n}.py", content=it_test),
             ]
         ),
-        FileChanges(
+        CodeChanges(
             files=[FileWrite(path=f"backend/app/{context}/application/slice{n}.py", content=code)]
         ),
     )
@@ -178,7 +178,7 @@ def test_the_team_loop_goes_red_then_green_in_the_real_sandbox(
         tests.append(written)
         code.append(implemented)
     fakes = {
-        "strong": FakeLLM([demo_architecture()]),
+        "strong": FakeLLM([demo_architecture(), CodeReview(), CodeReview(), CodeReview()]),
         "std": FakeLLM(code),
         "light": FakeLLM(tests),
     }

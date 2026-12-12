@@ -240,10 +240,23 @@ The loops collect what only the customer can settle and give back what the custo
    that every case of the slice is named, then the sandbox runs `test_unit` and the red check
    (`red_problems`) sends back a test that already passes or does not parse. The coder (standard
    tier) writes non-test files only; `typecheck`, `lint` and `test_unit` run until every UT case of
-   this and earlier slices passes. Up to `impl_max_attempts` each; from the third attempt the role
-   uses the strong tier. A green slice is committed (`code(P): checkpoint RUN-#### SL-##`) and the
-   checkpoint records it, so `--resume` continues after it.
-4. After the last slice code scans the workspace (trace headers, test case ids), assigns
+   this and earlier slices passes, then the **code gates** (`impl/code_gates.py`: layers,
+   dependencies, `@trace` headers, tests untouched, secrets, then the `coverage` step for the
+   touched `domain` and `application` files; size is advisory). A gate failure is one more coder
+   attempt with the problems as feedback. Up to `impl_max_attempts` each; from the third attempt
+   the role uses the strong tier. The coder may put `questions` in its answer: the test writer
+   answers through the mailbox (a note, and test files it corrects; at most 2 per slice).
+4. **Review** (strong tier, `impl/review.py`): the reviewer reads the slice without file contents,
+   the gate advisories and the slice's unified diff, against `impl-ddd.toml` and
+   `impl-security.toml`. Code normalises the issues (caps severities; a blocker needs an action and
+   a non-test file) and settles later rounds (spec 39 on files: a kept blocker, or at most 5 new
+   ones on changed files or `keeps_blocking` checks). Blockers go back to the coder, then green,
+   gates and review run again. The same blocker set twice, counts that never go down over three
+   reviews, blockers after the 3rd review, or three gate failures in a row without fewer problems
+   stop the run; so does a call whose last cost would overrun the budget. A reviewed slice is
+   committed (`code(P): checkpoint RUN-#### SL-##`) and the checkpoint records it, so `--resume`
+   continues after it.
+5. After the last slice code scans the workspace (trace headers, test case ids), assigns
    `CODE-####` ids into `code/index.json` and commits `code(P): implement RUN-#### (...)`.
 
 Feedback between the roles and the sandbox goes through the mailbox; every request, answer and
