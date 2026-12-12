@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from implhelpers import ENV, SLICE_TESTS, demo_architecture
+from implhelpers import ENV, IT_IDS, SLICE_TESTS, ST_IDS, demo_architecture
 from masterba.impl import Limits, SandboxStep, load_profile
 from masterba.impl.agents import CodeChanges, CodeReview, FileChanges, FileWrite
 from masterba.impl.docker_sandbox import DockerEngine, DockerSandbox, ensure_image
@@ -165,6 +165,23 @@ def _fastapi_answers(n: int, context: str, ids: list[str]) -> tuple[FileChanges,
     )
 
 
+def _e2e_answer() -> FileChanges:
+    """Real Playwright tests: every ST case signs in through the screens."""
+    cases = "\n".join(
+        f"""test('{tc} signs in', async ({{ page }}) => {{
+  await page.goto('/');
+  await page.getByLabel('ログインID').fill(process.env.ADMIN_LOGIN_ID ?? 'admin');
+  await page.getByLabel('パスワード').fill(process.env.ADMIN_PASSWORD ?? '');
+  await page.getByRole('button', {{ name: 'ログイン' }}).click();
+  await expect(page.getByRole('heading', {{ name: 'メニュー' }})).toBeVisible();
+}});
+"""
+        for tc in ST_IDS
+    )
+    content = f"import {{ expect, test }} from '@playwright/test';\n\n{cases}"
+    return FileChanges(files=[FileWrite(path="e2e/tests/system.e2e.ts", content=content)])
+
+
 @pytest.mark.parametrize("profile_id", ["nestjs-react", "fastapi-react"])
 def test_the_team_loop_goes_red_then_green_in_the_real_sandbox(
     chain: ProjectStore, profile_id: str
@@ -180,11 +197,26 @@ def test_the_team_loop_goes_red_then_green_in_the_real_sandbox(
     fakes = {
         "strong": FakeLLM([demo_architecture(), CodeReview(), CodeReview(), CodeReview()]),
         "std": FakeLLM(code),
-        "light": FakeLLM(tests),
+        "light": FakeLLM([*tests, _e2e_answer()]),
     }
     picker = ModelPicker(fakes.__getitem__, ENV)
     result = run_impl(chain, picker, _sandbox(profile_id), stack=StackChoice(profile=profile_id))
     assert result.status is TeamRunStatus.DONE, result.escalations
     assert all(s["red_attempts"] == 1 and s["green_attempts"] == 1 for s in result.stats.values())
+    assert result.system["results"] == {tc: "passed" for tc in [*IT_IDS, *ST_IDS]}
+    assert result.system["fix_attempts"] == 0
     units = {u.path for u in get_code_index(chain).units}
     assert any(p.endswith(("slice3.service.ts", "slice3.py")) for p in units)
+
+
+@pytest.mark.parametrize("profile_id", ["nestjs-react", "fastapi-react"])
+@pytest.mark.parametrize("step", [SandboxStep.TEST_IT, SandboxStep.TEST_ST])
+def test_each_scaffold_passes_it_and_st_with_a_real_database(
+    profile_id: str, step: SandboxStep
+) -> None:
+    """IT against a throwaway PostgreSQL; ST with the system started and Playwright's Chromium."""
+    sandbox = _sandbox(profile_id)
+    result = sandbox.run(STACKS_DIR / profile_id / "scaffold", step, Limits())
+    output = f"{result.stdout[-4000:]}\n{result.stderr[-4000:]}"
+    assert result.passed, f"{step}: {result.result_error}\n{output}"
+    assert result.cases, "no test case was read"

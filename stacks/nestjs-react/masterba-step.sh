@@ -4,7 +4,7 @@ set -u
 # The root file system is read-only: tools that write to HOME use /tmp.
 export HOME=/tmp
 mkdir -p /tmp/vite-temp
-for part in backend frontend; do
+for part in backend frontend e2e; do
   if [ -d "/workspace/$part" ] && [ ! -e "/workspace/$part/node_modules" ]; then
     ln -s "/opt/deps/$part/node_modules" "/workspace/$part/node_modules"
   fi

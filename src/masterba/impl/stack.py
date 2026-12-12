@@ -55,10 +55,34 @@ class WorkspaceRules(FrozenModel):
     import_names: dict[str, list[str]] = Field(default_factory=dict)
     # Third-party packages the domain layer may import (none by default: plain language only).
     domain_packages: list[str] = Field(default_factory=list)
+    # The React sources; a context's screens go to `<frontend_root>/<context in kebab case>`.
+    frontend_root: str = "frontend/src"
+    # Shared frontend folders every slice sees (the API client), besides the root's own files.
+    frontend_shared: list[str] = Field(default_factory=lambda: ["api"])
+    # Where the end-to-end writer puts the Playwright tests of the ST cases.
+    e2e_root: str = "e2e/tests"
 
     def folder(self, name: str) -> str:
         """The folder name of a context (`order_history` -> `order-history` in kebab case)."""
         return name.replace("_", "-") if self.context_case == "kebab" else name
+
+    def frontend_folder(self, name: str) -> str:
+        """Where a context's screens live (`frontend/src/order-history`)."""
+        return f"{self.frontend_root}/{name.replace('_', '-')}"
+
+
+class SystemRules(FrozenModel):
+    """How the IT and ST steps start the whole system in the sandbox (spec 44 section 6.2)."""
+
+    database_image: str = "postgres:17-alpine"
+    # `{password}` is a fresh random value per step; the host `db` is the throw-away database.
+    database_url: str = "postgres://app:{password}@db:5432/app"
+    # Starts the backend and the frontend in the background (the ST step only).
+    start: str = ""
+    # Addresses that must accept connections before the ST command runs.
+    ready: list[str] = Field(default_factory=lambda: ["127.0.0.1:3000", "127.0.0.1:5173"])
+    app_url: str = "http://127.0.0.1:5173"
+    api_url: str = "http://127.0.0.1:3000"
 
 
 class StackProfile(FrozenModel):
@@ -76,6 +100,7 @@ class StackProfile(FrozenModel):
     coverage_min: int = Field(default=80, ge=0, le=100)
     coverage_layers: list[Layer] = Field(default_factory=lambda: [Layer.DOMAIN, Layer.APPLICATION])
     workspace: WorkspaceRules = Field(default_factory=WorkspaceRules)
+    system: SystemRules = Field(default_factory=SystemRules)
 
     @model_validator(mode="after")
     def _rules(self) -> Self:

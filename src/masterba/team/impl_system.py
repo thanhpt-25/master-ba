@@ -1,0 +1,401 @@
+"""The system step of the implementation team, after the last slice (spec 44 section 4.6).
+
+Every slice is green. The end-to-end writer writes Playwright tests for the ST cases, then the
+sandbox runs the integration tests (IT) against a throwaway PostgreSQL and the system tests (ST)
+against the started system. Failures go to the coder, whose fixes must keep the unit tests green
+and pass the code gates before IT and ST run again.
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from functools import partial
+from typing import Any
+
+from masterba.impl.agents import (
+    CoderQuestion,
+    FileChanges,
+    answer_questions,
+    write_code,
+    write_e2e_tests,
+)
+from masterba.impl.code_gates import hashes, snapshot
+from masterba.impl.paths import layer_of
+from masterba.impl.sandbox import SandboxStep, cut, tc_ids_in
+from masterba.impl.tiers import UPGRADE_AFTER, Role
+from masterba.impl.workspace import CODER, change_problems, files_view, workspace_files
+from masterba.impl.workspace import Role as WriteRole
+from masterba.models import Layer
+from masterba.models.enums import Level, TestResult
+from masterba.team.impl_loop import (
+    GREEN_STEPS,
+    MAX_ADVISORIES,
+    MAX_QUESTIONS,
+    ImplContext,
+    _apply,
+    _call,
+    _case_line,
+    _gates,
+    _relevant_files,
+    _SliceState,
+    _Stop,
+    _test_layer,
+    failure_text,
+)
+from masterba.team.models import MessageType, TaskStatus
+
+E2E_WRITER = WriteRole("e2e-writer", tests_only=True)
+BASIC_PREFIX = "DOC-BASIC_DESIGN-"
+E2E_SUFFIX = ".e2e.ts"
+
+
+@dataclass
+class SystemStats:
+    e2e_attempts: int = 0
+    fix_attempts: int = 0
+    upgraded: list[str] = field(default_factory=list)
+    questions: int = 0
+    gate_failures: int = 0
+    # The last IT and ST runs: case id -> result.
+    results: dict[str, str] = field(default_factory=dict)
+    advisories: list[str] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "e2e_attempts": self.e2e_attempts,
+            "fix_attempts": self.fix_attempts,
+            "upgraded": list(self.upgraded),
+            "questions": self.questions,
+            "gate_failures": self.gate_failures,
+            "results": dict(self.results),
+            "advisories": list(self.advisories),
+        }
+
+    def advise(self, lines: Sequence[str]) -> None:
+        for line in lines:
+            if line not in self.advisories and len(self.advisories) < MAX_ADVISORIES:
+                self.advisories.append(line)
+
+
+def level_ids(ctx: ImplContext, level: Level) -> list[str]:
+    return sorted(tc for tc, case in ctx.cases.items() if case.level is level)
+
+
+def _under(root: str, path: str) -> bool:
+    return path.startswith(root.rstrip("/") + "/")
+
+
+def _e2e_files(ctx: ImplContext) -> list[str]:
+    root = ctx.profile.workspace.e2e_root
+    return [p for p in workspace_files(ctx.workspace) if _under(root, p)]
+
+
+def _frontend_files(ctx: ImplContext) -> list[str]:
+    root = ctx.profile.workspace.frontend_root
+    return [
+        p
+        for p in workspace_files(ctx.workspace)
+        if _under(root, p) and layer_of(ctx.profile, p) is not Layer.TEST
+    ]
+
+
+def _screens(ctx: ImplContext) -> list[str]:
+    return [line for ref, line in ctx.design_lines.items() if ref.startswith(BASIC_PREFIX)]
+
+
+def _view(ctx: ImplContext, title: str, cases: Sequence[str], design: Sequence[str]) -> list[str]:
+    lines = [title, "", "<test_cases>"]
+    lines += [_case_line(ctx.cases[tc]) for tc in cases if tc in ctx.cases]
+    lines += ["</test_cases>", "", "<design>", *design, "</design>", ""]
+    lines += ["## Stack conventions", "", ctx.conventions, ""]
+    lines += ["## Workspace files", "", *workspace_files(ctx.workspace), ""]
+    return lines
+
+
+def e2e_brief(ctx: ImplContext) -> str:
+    """What the end-to-end writer sees: the ST cases, the screens and the frontend."""
+    lines = _view(ctx, "## System test cases (ST)", level_ids(ctx, Level.ST), _screens(ctx))
+    config = [
+        p for p in workspace_files(ctx.workspace) if p.startswith("e2e/") and "/" not in p[4:]
+    ]
+    shown = [*_e2e_files(ctx), *config, *_frontend_files(ctx)]
+    lines += ["## File contents", "", files_view(ctx.workspace, shown)]
+    return "\n".join(lines)
+
+
+def system_brief(ctx: ImplContext, failing: Sequence[str]) -> str:
+    """What the coder sees to fix failing IT or ST cases: their slices, tests and screens."""
+    owners = [s for s in ctx.architecture.plan.slices if set(s.test_ids) & set(failing)]
+    design = [ctx.design_lines.get(ref, ref) for s in owners for ref in s.design_refs]
+    if any(tc.startswith("TC-ST-") for tc in failing):
+        design += _screens(ctx)
+    title = (
+        "## System step\n\nEvery slice is green, but these integration (IT) or system (ST) "
+        "cases fail against the running system. Change the production code until they pass; "
+        "the unit tests must stay green."
+    )
+    lines = _view(ctx, title, failing, list(dict.fromkeys(design)))
+    tests = [
+        p
+        for p in _test_layer(ctx)
+        if set(tc_ids_in((ctx.workspace / p).read_text(encoding="utf-8", errors="replace")))
+        & set(failing)
+    ]
+    shown = [*tests, *(f for s in owners for f in _relevant_files(ctx, s)), *_frontend_files(ctx)]
+    lines += ["## File contents", "", files_view(ctx.workspace, list(dict.fromkeys(shown)))]
+    return "\n".join(lines)
+
+
+def _e2e_problems(ctx: ImplContext, changes: FileChanges) -> list[str]:
+    root = ctx.profile.workspace.e2e_root
+    problems = change_problems(ctx.profile, E2E_WRITER, changes)
+    for path in [f.path for f in changes.files] + list(changes.delete):
+        if not _under(root, path) or not path.endswith(E2E_SUFFIX):
+            problems.append(f"{path}: write only {root}/*{E2E_SUFFIX} files")
+    return problems
+
+
+def _unnamed(ctx: ImplContext, wanted: Sequence[str]) -> list[str]:
+    named: set[str] = set()
+    for rel in _e2e_files(ctx):
+        named.update(tc_ids_in((ctx.workspace / rel).read_text(encoding="utf-8")))
+    return [f"{tc} has no test named after it" for tc in wanted if tc not in named]
+
+
+def _write_e2e(ctx: ImplContext, stats: SystemStats, st_ids: Sequence[str]) -> list[str]:
+    """Run the end-to-end writer until every ST case has a Playwright test."""
+    team = ctx.team
+    feedback: list[str] = []
+    written: list[str] = []
+    for attempt in range(1, ctx.max_attempts + 1):
+        stats.e2e_attempts = attempt
+        upgraded = attempt > UPGRADE_AFTER
+        if upgraded and "e2e-writer" not in stats.upgraded:
+            stats.upgraded.append("e2e-writer")
+            team.emit(f"{team.run_id} system: e2e writer moved to the strong tier")
+        changes = _call(
+            ctx,
+            Role.E2E_WRITER,
+            upgraded,
+            partial(write_e2e_tests, brief=e2e_brief(ctx), feedback=tuple(feedback)),
+        )
+        if changes is None:
+            feedback = ["your answer could not be read; call the tool with files and paths"]
+            continue
+        team.log("e2e-writer-files", changes.model_dump_json(indent=2))
+        problems = _e2e_problems(ctx, changes)
+        if not problems:
+            touched, problems = _apply(ctx, E2E_WRITER, changes)
+            written = list(dict.fromkeys([*written, *touched]))
+            problems += _unnamed(ctx, st_ids)
+        if not problems:
+            team.post(
+                "e2e-writer", "coder", MessageType.DONE, None, f"{len(st_ids)} ST case(s) written"
+            )
+            return written
+        feedback = problems
+        team.post("sandbox", "e2e-writer", MessageType.FEEDBACK, None, "; ".join(problems))
+    raise _Stop(f"system: the e2e writer did not cover the ST cases in {ctx.max_attempts} attempts")
+
+
+def _answer(
+    ctx: ImplContext,
+    stats: SystemStats,
+    state: _SliceState,
+    questions: Sequence[CoderQuestion],
+    st_ids: Sequence[str],
+) -> str:
+    """Questions on ST tests go to the e2e writer; IT and UT tests are fixed by now."""
+    team = ctx.team
+    fixed = [q.test_id for q in questions if q.test_id not in st_ids]
+    asked = [q for q in questions if q.test_id in st_ids]
+    notes = (
+        [f"The tests of {', '.join(fixed)} are fixed since their slice; make them pass."]
+        if fixed
+        else []
+    )
+    if not asked:
+        return " ".join(notes)
+    if stats.questions >= MAX_QUESTIONS:
+        return " ".join([*notes, f"No more questions ({MAX_QUESTIONS} were asked)."])
+    stats.questions += 1
+    text = "; ".join(f"{q.test_id}: {q.question}" for q in asked)
+    team.post("coder", "e2e-writer", MessageType.QUESTION, None, cut(text, 1000))
+    answer = _call(
+        ctx,
+        Role.E2E_WRITER,
+        False,
+        partial(
+            answer_questions,
+            brief=e2e_brief(ctx),
+            questions=tuple(asked),
+            prompt="impl-e2e-writer.md",
+        ),
+    )
+    if answer is None:
+        return " ".join([*notes, "The e2e writer could not answer; make the tests pass."])
+    team.log("e2e-writer-answer", answer.model_dump_json(indent=2))
+    note = answer.note.strip() or "(no explanation)"
+    problems = _e2e_problems(ctx, answer)
+    if not problems:
+        saved = snapshot(ctx.workspace, _e2e_files(ctx))
+        touched, problems = _apply(ctx, E2E_WRITER, answer)
+        problems += _unnamed(ctx, st_ids)
+        if problems:  # put the tests back: every ST case keeps its test
+            for rel in touched:
+                path = ctx.workspace / rel
+                if rel in saved:
+                    path.write_text(saved[rel], encoding="utf-8")
+                else:
+                    path.unlink(missing_ok=True)
+    if problems:
+        team.post("sandbox", "e2e-writer", MessageType.FEEDBACK, None, "; ".join(problems))
+        return " ".join(
+            [*notes, f"Answer of the e2e writer: {note} (its change of the tests was refused)"]
+        )
+    state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
+    team.post("e2e-writer", "coder", MessageType.ANSWER, None, cut(note, 1000))
+    return " ".join([*notes, f"Answer of the e2e writer: {note}"])
+
+
+def _run(
+    ctx: ImplContext, stats: SystemStats, it_ids: Sequence[str], st_ids: Sequence[str]
+) -> tuple[list[str], list[str]]:
+    """Run IT and ST; returns the cases that did not pass and the output for the coder."""
+    failing: list[str] = []
+    texts: list[str] = []
+    for step, wanted in ((SandboxStep.TEST_IT, it_ids), (SandboxStep.TEST_ST, st_ids)):
+        if not wanted:
+            continue
+        result = ctx.sandbox.run(ctx.workspace, step, ctx.limits)
+        by_tc = result.results_by_tc()
+        stats.results.update({tc: str(by_tc.get(tc) or "not run") for tc in wanted})
+        missing = [tc for tc in wanted if by_tc.get(tc) is not TestResult.PASSED]
+        if result.passed and not missing:
+            continue
+        failing += missing
+        text = failure_text(result)
+        ctx.team.log(f"system-{step.value}", text)
+        if missing:
+            text += "\nCases not passing: " + ", ".join(
+                f"{tc} ({by_tc.get(tc) or 'not run'})" for tc in missing
+            )
+        texts.append(text)
+    return failing, texts
+
+
+def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
+    """Write the ST tests, run IT and ST, and let the coder fix failures; escalations or []."""
+    team = ctx.team
+    it_ids = level_ids(ctx, Level.IT)
+    st_ids = level_ids(ctx, Level.ST) if ctx.frontend else []
+    if not it_ids and not st_ids:
+        return []
+    ut_ids = sorted(
+        tc
+        for s in ctx.architecture.plan.slices
+        for tc in s.test_ids
+        if tc in ctx.cases and ctx.cases[tc].level is Level.UT
+    )
+    e2e_task = team.add_task("system tests (ST)", "e2e-writer") if st_ids else None
+    run_task = team.add_task("integration and system tests", "coder")
+    team.begin_round()
+    state = _SliceState(before=snapshot(ctx.workspace, workspace_files(ctx.workspace)))
+    try:
+        if e2e_task is not None:
+            team.set_status(e2e_task, TaskStatus.IN_PROGRESS)
+            state.test_files = _write_e2e(ctx, stats, st_ids)
+            team.set_status(e2e_task, TaskStatus.DONE)
+        state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
+        team.set_status(run_task, TaskStatus.IN_PROGRESS)
+        failing, feedback = _run(ctx, stats, it_ids, st_ids)
+        attempt = 0
+        while failing:
+            if attempt == ctx.max_attempts:
+                raise _Stop(
+                    f"system: {', '.join(failing[:10])} still fail after {attempt} attempts "
+                    "of the coder"
+                )
+            attempt += 1
+            stats.fix_attempts = attempt
+            failing, feedback = _fix(ctx, stats, state, failing, feedback, ut_ids, it_ids, st_ids)
+    except _Stop as stop:
+        return [str(stop)]
+    team.set_status(run_task, TaskStatus.DONE)
+    team.post(
+        "coder",
+        "team",
+        MessageType.DONE,
+        None,
+        f"system: {len(it_ids)} IT and {len(st_ids)} ST case(s) pass after "
+        f"{stats.fix_attempts} fix(es)",
+    )
+    team.emit(f"{team.run_id} system: IT and ST green")
+    return []
+
+
+def _fix(
+    ctx: ImplContext,
+    stats: SystemStats,
+    state: _SliceState,
+    failing: list[str],
+    feedback: list[str],
+    ut_ids: Sequence[str],
+    it_ids: Sequence[str],
+    st_ids: Sequence[str],
+) -> tuple[list[str], list[str]]:
+    """One attempt of the coder; returns the cases still failing and the next feedback."""
+    team = ctx.team
+    upgraded = stats.fix_attempts > UPGRADE_AFTER
+    if upgraded and "coder" not in stats.upgraded:
+        stats.upgraded.append("coder")
+        team.emit(f"{team.run_id} system: coder moved to the strong tier")
+    brief = system_brief(ctx, failing)
+    changes = _call(
+        ctx, Role.CODER, upgraded, partial(write_code, brief=brief, feedback=tuple(feedback))
+    )
+    if changes is None:
+        return failing, ["your answer could not be read; call the tool with files and paths"]
+    team.log("coder-files", changes.model_dump_json(indent=2))
+    _, problems = _apply(ctx, CODER, changes)
+    answer = _answer(ctx, stats, state, changes.questions, st_ids) if changes.questions else ""
+    extra = [answer] if answer else []
+    if problems:
+        team.post("sandbox", "coder", MessageType.FEEDBACK, None, "system: " + "; ".join(problems))
+        return failing, [*problems, *extra]
+    for step in GREEN_STEPS:
+        result = ctx.sandbox.run(ctx.workspace, step, ctx.limits)
+        if not result.passed:
+            team.log("green-run", failure_text(result))
+            return failing, [failure_text(result), *extra]
+        if step is SandboxStep.TEST_UNIT:
+            by_tc = result.results_by_tc()
+            missing = [tc for tc in ut_ids if by_tc.get(tc) is not TestResult.PASSED]
+            if missing:
+                return failing, [
+                    *(f"{tc} did not pass ({by_tc.get(tc) or 'not run'})" for tc in missing),
+                    *extra,
+                ]
+    gates = _gates(ctx, state)
+    if not gates.passed:
+        stats.gate_failures += 1
+        team.log("code-gates", "\n".join(gates.problems))
+        return failing, ["The unit tests pass, but the code gates failed:", *gates.problems, *extra]
+    stats.advise(gates.advisories)
+    still, texts = _run(ctx, stats, it_ids, st_ids)
+    if still:
+        team.post("sandbox", "coder", MessageType.FEEDBACK, None, f"system: {cut(texts[0], 500)}")
+    return still, [*texts, *extra]
+
+
+def system_stats_from(data: dict[str, Any] | None) -> SystemStats:
+    return SystemStats(**data) if data else SystemStats()
+
+
+__all__ = [
+    "SystemStats",
+    "e2e_brief",
+    "level_ids",
+    "run_system",
+    "system_brief",
+    "system_stats_from",
+]

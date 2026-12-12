@@ -256,7 +256,18 @@ The loops collect what only the customer can settle and give back what the custo
    stop the run; so does a call whose last cost would overrun the budget. A reviewed slice is
    committed (`code(P): checkpoint RUN-#### SL-##`) and the checkpoint records it, so `--resume`
    continues after it.
-5. After the last slice code scans the workspace (trace headers, test case ids), assigns
+   A slice's brief shows its contexts' backend and frontend folders (`frontend/src/<context>/`),
+   the frontend root files and the API client, so a screen slice writes its React component and
+   its Vitest test in the same red/green loop.
+5. **System step** (`team/impl_system.py`, once per run, `system_done` in the checkpoint): the
+   end-to-end writer (light tier) writes Playwright tests in `e2e/tests/` for every ST case
+   (skipped when the stack option `frontend` is `none`); then the sandbox runs `test_it` and
+   `test_st` on an internal network with a throwaway PostgreSQL, ST against the started backend
+   and Vite server. Failing IT or ST cases go to the coder with a system brief; each fix must keep
+   the unit tests green and pass the code gates before IT and ST run again (same attempt cap and
+   upgrade rule). The coder's questions on ST tests go to the end-to-end writer. A green system
+   step commits `code(P): system tests RUN-####`.
+6. After the system step code scans the workspace (trace headers, test case ids), assigns
    `CODE-####` ids into `code/index.json` and commits `code(P): implement RUN-#### (...)`.
 
 Feedback between the roles and the sandbox goes through the mailbox; every request, answer and

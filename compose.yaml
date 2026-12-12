@@ -37,8 +37,9 @@ services:
       retries: 3
 
   # Spec 44 section 6: generated code runs in throw-away containers. MasterBA reaches Docker
-  # only through this proxy, which allows the container, image, volume and build calls the
-  # sandbox needs and nothing else. Whoever controls the Docker API controls the host: keep
+  # only through this proxy, which allows the container, image, volume, build and network
+  # calls the sandbox needs (IT and ST run on an internal network with a throwaway database)
+  # and nothing else. Whoever controls the Docker API controls the host: keep
   # the profile off unless the Implementation phase is used.
   sandbox-proxy:
     profiles: ["sandbox"]
@@ -52,7 +53,7 @@ services:
       POST: 1
       DELETE: 1
       PING: 1
-      NETWORKS: 0
+      NETWORKS: 1
       EXEC: 0
       SERVICES: 0
       SWARM: 0
