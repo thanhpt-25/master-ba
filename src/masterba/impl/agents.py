@@ -4,10 +4,11 @@ Every agent answers through one forced tool call. Code assigns every id afterwar
 architect names its elements and slices with keys and positions, never with `BC-`/`SL-` ids.
 """
 
+import json
 from collections.abc import Sequence
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from masterba.agents.requirements_analyst import REPO_ROOT, load_system_prompt
 from masterba.llm import LLM, LLMResult
@@ -73,6 +74,17 @@ class FileChanges(FrozenModel):
     files: list[FileWrite] = Field(default_factory=list)
     delete: list[str] = Field(default_factory=list)
     note: str = ""
+
+    @field_validator("files", "delete", mode="before")
+    @classmethod
+    def _json_text(cls, value: object) -> object:
+        """Some models write the list as JSON text; read it before the schema check."""
+        if isinstance(value, str):
+            try:
+                return json.loads(value)
+            except ValueError:
+                return value
+        return value
 
 
 class CoderQuestion(FrozenModel):
@@ -152,7 +164,8 @@ def answer_questions(
     user = (
         f"{brief}\n\n## Questions of the coder about your tests\n\n{asked}\n\n"
         "Answer in `note`. If a test is wrong against the design, return the corrected test "
-        "files; if it is right, return no files and explain in `note` what the code must do."
+        "files in `files`; if it is right, return no files, begin `note` with `KEEP` and "
+        "explain what the code must do."
     )
     return llm.generate(system=system, user=user, output=FileChanges, tool_name=ANSWER_TOOL)
 

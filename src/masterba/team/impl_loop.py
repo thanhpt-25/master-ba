@@ -428,6 +428,15 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
     )
 
 
+def _empty_change(answer: FileChanges) -> bool:
+    """An answer with no files and no deletion that does not say the tests stay."""
+    return (
+        not answer.files
+        and not answer.delete
+        and not answer.note.lstrip().upper().startswith("KEEP")
+    )
+
+
 def _answer(
     ctx: ImplContext,
     item: Slice,
@@ -454,6 +463,28 @@ def _answer(
     )
     if answer is None:
         return "The test writer could not answer; make the tests pass as they are."
+    if _empty_change(answer):
+        # spec 44 section 10.2: a change described in words only is asked for once more
+        team.log("test-writer-answer", answer.model_dump_json(indent=2))
+        again = _call(
+            ctx,
+            Role.TEST_WRITER,
+            False,
+            partial(
+                answer_questions,
+                brief=brief
+                + "\n\n## Your last answer had no files\n\nIf a test must change, return the "
+                "corrected test files in `files`; otherwise begin `note` with KEEP.",
+                questions=tuple(questions),
+            ),
+        )
+        if again is not None:
+            answer = again
+        if _empty_change(answer):
+            return (
+                f"The test writer gave no corrected files ({cut(answer.note.strip(), 300)}); "
+                "make the tests pass as they are."
+            )
     team.log("test-writer-answer", answer.model_dump_json(indent=2))
     note = answer.note.strip() or "(no explanation)"
     problems = change_problems(ctx.profile, TEST_WRITER, answer)

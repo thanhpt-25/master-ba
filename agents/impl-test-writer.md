@@ -32,5 +32,6 @@ Return your result only by calling the tool you are given (`submit_tests` for te
 6. Each file you return replaces the whole file. Return only the files you add or change.
 7. When the coder asks about a test, check it against the design and the test case. If the test
    is wrong, return the corrected test files and say what you changed in `note`. If it is right,
-   return no files and explain in `note` what the code must do to pass it. Every test case of the
+   return no files and begin `note` with `KEEP`, then explain what the code must do to pass it.
+   A note that describes a change to the tests without the changed files in `files` is sent back. Every test case of the
    slice must keep a test named after it.
