@@ -304,6 +304,20 @@ The API adds `POST /api/projects/{id}/stages/impl` (start or resume), `GET /api/
 - gate results;
 - tokens per role and model.
 
+### 9.1 As built (PR 44.5b)
+
+- **What the run records.** Every `test_unit`, `test_it` and `test_st` run the loop makes stores the result of each test case it names (the worst result of the case's tests, and their summed duration); every `coverage` run replaces the coverage per file. The latest values are the ones of the final code, since every later step runs on it. They are kept in the run checkpoint (`results`, `coverage`, `tokens_by_role`), so a resumed run keeps them. Tokens are counted per role (architect, test writer, coder, reviewer, e2e writer) and per model.
+- **`code/reports/RUN-####.json`** (`CodeReport`, schema in `schemas/`), written and committed with the code when a run reaches `done` (an escalated run writes none):
+  - per test case: level, result (`passed`, `failed`, `error`, `skipped`, or `not_run` when no run named it), duration, its slice, its test files (from the code index) and the production code units implementing a design item above it;
+  - totals per level;
+  - line coverage per layer and per bounded context (the mean of the files' line coverage), and per file, with the stack's minimum;
+  - per slice: attempts, upgrades, review rounds, questions, gate failures, advisories;
+  - the system step's stats; tokens per role and per model;
+  - the RTM rows: requirements, design items, code units, test case and result. Requirements and design items are the case's ancestors in the trace graph (plus what it verifies).
+- **Results in the test specifications.** After the final commit, each of `TEST_UT`, `TEST_IT` and `TEST_ST` that has a recorded case gets a new version with `last_result`, `run_id` and `run_at` on those cases; the status of the previous version is kept, and the diff classifies the change as `result_only`, so it never starts propagation. `masterba run impl` renders those versions (Excel and Markdown) like any document version.
+- **RTM.** `GET /api/projects/{id}/trace/rtm/{req}` gains `code` and `results`, keyed by the test case that ends each path: the active production code units implementing a design item of the path, and the case's last result (`not_run` without one). The dashboard shows them in PR 44.6.
+- **Excel.** `masterba export code-report --project P [--run RUN-####]` writes 製造・単体テスト結果報告書 (`rendering/code_report.py`), byte-deterministic and print-ready, with the sheets 概要 (run, stack, totals per level, coverage of the domain and application layers against the minimum), テスト結果, カバレッジ, スライス, トレーサビリティ and トークン. Without `--run` it uses the latest report.
+
 ## 10. Change management
 
 The impact walk of spec 07 follows `implements` and `tests` one hop further, so a DR lists the code units and tests it affects. After the DR's documents are propagated, `run impl --resume-from-dr DR-0007` re-runs only the slices whose design items or test cases changed: the test writer updates their tests first (red), then the coder (green), then review. Slices not affected keep their code; all tests run in the green step, so a regression elsewhere is caught.
