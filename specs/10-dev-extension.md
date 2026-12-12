@@ -1,6 +1,6 @@
 # Spec 10 — Development and unit-test execution extension (backlog)
 
-Status: v0.1 (2026-10-31), **backlog spec only**. No plan, no tasks and no code exist for this phase; it is kept until a real need appears. Sources: [concept-design.md](../docs/concept-design.md) section 12 (Vietnamese), [roadmap-phases.md](../docs/roadmap-phases.md) Phase 10, [06-detail-design-and-ut.md](06-detail-design-and-ut.md), [07-change-management.md](07-change-management.md), [00-constitution.md](00-constitution.md).
+Status: v0.1 (2026-10-31), **backlog spec only**. Superseded on 2026-12-12 by [44-implementation-phase.md](44-implementation-phase.md), which makes sections 3 to 5 concrete. No plan, no tasks and no code exist for this phase; it is kept until a real need appears. Sources: [concept-design.md](../docs/concept-design.md) section 12 (Vietnamese), [roadmap-phases.md](../docs/roadmap-phases.md) Phase 10, [06-detail-design-and-ut.md](06-detail-design-and-ut.md), [07-change-management.md](07-change-management.md), [00-constitution.md](00-constitution.md).
 
 This document is written in English (new documents are English; see `CLAUDE.md`).
 
