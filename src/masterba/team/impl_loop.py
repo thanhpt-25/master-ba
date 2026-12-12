@@ -243,18 +243,21 @@ def _contexts_of(model: DomainModel, item: Slice) -> list[str]:
 
 
 def _relevant_files(ctx: ImplContext, item: Slice) -> list[str]:
+    return _context_files(ctx, _contexts_of(ctx.architecture.model, item), tests=True)
+
+
+def _context_files(ctx: ImplContext, names: Sequence[str], *, tests: bool) -> list[str]:
     rules = ctx.profile.workspace
     prefixes: list[str] = []
-    for name in _contexts_of(ctx.architecture.model, item):
+    for name in names:
         folder = rules.folder(name)
         prefixes.append(rules.context_root.format(context=folder) + "/")
-        prefixes.append(rules.unit_test_root.format(context=folder) + "/")
+        if tests:
+            prefixes.append(rules.unit_test_root.format(context=folder) + "/")
     shared = [rules.context_root.format(context=rules.folder("shared")) + "/"]
     roots = [rules.context_root.split("{context}", 1)[0]]
     if ctx.frontend:
-        prefixes += [
-            rules.frontend_folder(n) + "/" for n in _contexts_of(ctx.architecture.model, item)
-        ]
+        prefixes += [rules.frontend_folder(n) + "/" for n in names]
         shared += [f"{rules.frontend_root}/{folder}/" for folder in rules.frontend_shared]
         roots.append(rules.frontend_root + "/")
     return [
@@ -263,6 +266,22 @@ def _relevant_files(ctx: ImplContext, item: Slice) -> list[str]:
         if any(p.startswith(x) for x in [*prefixes, *shared])
         or any(p.startswith(root) and "/" not in p[len(root) :] for root in roots)
     ]
+
+
+def _dependency_files(ctx: ImplContext, item: Slice) -> list[str]:
+    """Production files of the slices `item` builds on, transitively (spec 44 10.5)."""
+    slices = {s.id: s for s in ctx.architecture.plan.slices}
+    seen: dict[str, Slice] = {}
+    todo = list(item.depends_on)
+    while todo:
+        dep = slices.get(todo.pop())
+        if dep is not None and dep.id not in seen and dep.id != item.id:
+            seen[dep.id] = dep
+            todo += dep.depends_on
+    names = list(
+        dict.fromkeys(n for dep in seen.values() for n in _contexts_of(ctx.architecture.model, dep))
+    )
+    return _context_files(ctx, names, tests=False)
 
 
 def _case_line(case: TestCaseItem) -> str:
@@ -299,7 +318,18 @@ def slice_brief(ctx: ImplContext, item: Slice, extra_files: Sequence[str] = ()) 
     lines += ["## Stack conventions", "", ctx.conventions, ""]
     lines += ["## Workspace files", "", *workspace_files(ctx.workspace), ""]
     shown = list(dict.fromkeys([*extra_files, *_relevant_files(ctx, item)]))
-    lines += ["## File contents", "", files_view(ctx.workspace, shown)]
+    shown += [f for f in _dependency_files(ctx, item) if f not in shown]
+    if item.depends_on:
+        lines += [
+            "## File contents",
+            "",
+            "The files of the slices this one builds on are included. They exist already: call",
+            "them by the names they export and do not invent another signature.",
+            "",
+        ]
+    else:
+        lines += ["## File contents", ""]
+    lines += [files_view(ctx.workspace, shown)]
     return "\n".join(lines)
 
 
