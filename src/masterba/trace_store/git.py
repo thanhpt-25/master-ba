@@ -36,6 +36,12 @@ def _run(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)
 
 
+def git_text(args: list[str], cwd: Path) -> str | None:
+    """The output of a read-only git command, or None when it fails."""
+    result = _run(args, cwd)
+    return result.stdout if result.returncode == 0 else None
+
+
 # Spec 41: maintenance that a commit starts runs in the foreground, inside the commit lock.
 FOREGROUND_MAINTENANCE = ["-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false"]
 # Spec 41 section 2: waits before running a command again while another process holds a lock.

@@ -274,6 +274,14 @@ The loops collect what only the customer can settle and give back what the custo
    Then each test specification with recorded cases gets a new version with `last_result`,
    `run_id` and `run_at` (a `result_only` change), rendered when the CLI runs the stage.
 
+**Applying a Decision Record** (`run_impl(from_dr=...)`, spec 44 section 10.1): `plan_dr` compares
+the documents with the versions in `code/baseline.json`, maps the changed items onto
+`code/slice-plan.json` and names the affected slices. The new run (trigger = the DR id) loads the
+domain model instead of calling the architect, treats every other slice as done, and runs the
+affected ones through the same loop with two differences: only changed UT cases must be red (no
+changed case: no test writer call), and the briefs carry a "What changed" block. The system step,
+the index, the report and the baseline then run as above.
+
 Feedback between the roles and the sandbox goes through the mailbox; every request, answer and
 runner output goes to the run's transcripts (masked, spec 30).
 

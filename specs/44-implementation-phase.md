@@ -294,6 +294,33 @@ All UI text is Japanese by default (English through the i18n table). A new stage
 
 The API adds `POST /api/projects/{id}/stages/impl` (start or resume), `GET /api/projects/{id}/code/stack|tree|file|report|zip`, `PUT /api/projects/{id}/code/stack`. Every route calls the same library functions as the CLI and checks project access (spec 23).
 
+### 8.1 As built (PR 44.6)
+
+All routes are under `/api/projects/{id}`, in `api/routes_code.py` (included before the generic stage route, so `stages/impl/run` is not taken as a document stage). Viewers read; approvers start runs and choose the stack, as for the document stages.
+
+| Route | Role | What it does |
+|---|---|---|
+| `GET code/stack` | viewer | The profiles (id, title, description, languages, options with their values), the saved choice, whether it is locked (the project already has code), and the start state: `can_start` with a `reason` (detail phase in review or missing documents, code already generated, sandbox unavailable) |
+| `PUT code/stack` | approver | Saves `code/stack.json` (checked by `StackProfile.resolve`) and commits it (`code(P): choose stack ...`); 409 once the project has code |
+| `POST stages/impl/run` | approver | Starts or resumes (`resume`: an escalated `CODE` run) the run as a job, with the same checks as the document stages (one job per project, review gate, token quota, model configured) plus the sandbox: 503 with the reason when Docker cannot be reached |
+| `GET code/runs` | viewer | The `CODE` runs, newest first: status, escalations, tokens, and per slice its state (`done`, `escalated`, `pending`) and, for a slice the checkpoint holds (a finished one), attempts, review rounds, questions, gate failures, upgraded roles and advisories |
+| `GET code/tree` | viewer | The workspace files with size and, for an indexed file, its code unit (`CODE-####`, kind, layer, design refs, test ids) |
+| `GET code/file?path=` | viewer | A file's text (cut at 300,000 characters; the path is checked like the agents' writes, no symlinks) with its code unit |
+| `GET code/slice-diff?run=&slice=` | viewer | The patch of a slice's checkpoint commit, from git (cut at 200,000 characters) |
+| `GET code/domain-model` | viewer | `domain-model.md` (the Mermaid class diagram) and the model |
+| `GET code/report?run=` | viewer | The `CodeReport` of section 9 (the latest run by default) |
+| `GET code/report.xlsx?run=` | viewer | The Excel report of section 9.1 |
+| `GET code/zip` | viewer | A zip of `workspace/`, `reports/` and `domain-model.md`, built in memory with fixed timestamps (at most 100 MB) |
+
+The server's sandbox comes from `Settings.sandbox_factory` (tests inject a `FakeSandbox`); without it, `DockerSandbox` over the local Docker Engine or `DOCKER_HOST`, with the image built on first use inside the job. `GET code/stack` pings Docker (and reports "sandbox unavailable" with the reason) but never builds an image.
+
+The web app gets a project tab **実装** (`views/code.js`), Japanese by default:
+
+- **Stack picker**: one card per profile with its options; saved with `PUT code/stack`; shown read-only once the project has code. The start button is disabled with the reason from `can_start`.
+- **Run**: a start or resume button, the job panel while it runs (polled like the stage jobs), and a table of the slices with state, attempts, review rounds, questions and the roles that moved to the strong tier. The per-slice token count of the first plan is not kept; tokens are per role and model in the report.
+- **Code browser**: the file list grouped by folder, the file text, the design items it traces to (links to the document), its test case ids, and the diff of a slice.
+- **Reports**: tests per level, coverage per layer and per context against the minimum, the domain model, the trace matrix with the code and result columns, and links to the zip and the Excel report.
+
 ## 9. Reports
 
 `code/reports/RUN-####.json`, rendered in the dashboard and exported as an Excel register (`export code-report`, print-ready as spec 28) named 製造・単体テスト結果報告書:
@@ -322,6 +349,20 @@ The API adds `POST /api/projects/{id}/stages/impl` (start or resume), `GET /api/
 
 The impact walk of spec 07 follows `implements` and `tests` one hop further, so a DR lists the code units and tests it affects. After the DR's documents are propagated, `run impl --resume-from-dr DR-0007` re-runs only the slices whose design items or test cases changed: the test writer updates their tests first (red), then the coder (green), then review. Slices not affected keep their code; all tests run in the green step, so a regression elsewhere is caught.
 
+### 10.1 As built (PR 44.7)
+
+- **Impact walk.** `build_graph` derives two kinds of edge from `code/index.json` (not stored in `trace-links`, so the RTM paths do not change): `<design item> -> CODE-####` (`implements`) for an active source unit that cites the item, and `<test case item> -> CODE-####` (`tests`) for an active test unit that names the case. A DR's impact therefore lists the code units and test files it reaches, one hop below the design items and test cases; the affected documents are unchanged.
+- **Kept in git.** The first run commits `code/slice-plan.json` next to the domain model, and every `done` run commits `code/baseline.json` (`run_id` and the document versions the code was built from). The checkpoint under `runs/` is not tracked, so the baseline cannot live there.
+- **The change set** (`impl/changes.py`). Each input document (basic and detail design, UT, IT and ST specifications) is compared, by `diff_documents`, with the version in `code/baseline.json`. Changes classified `result_only` or `reworded_only` are ignored. What remains is the set of modified or removed item references, the added ones, and the test case ids among them. A slice is **affected** when one of its design items or test cases is in the changed set. An added test case joins the slice whose design items it verifies; an added design item or test case that no slice can take is **uncovered**.
+- **`masterba run impl --project P --resume-from-dr DR-0007`** (and `POST stages/impl/run` with `from_dr`) needs code, a `propagated` DR and no uncovered item (the architect does not re-plan in this PR: the run is refused and names the items; they need a new project run). It opens a new `CODE` run whose trigger is the DR id, loads the domain model and the slice plan from `code/`, marks every unaffected slice done, and runs the affected ones in plan order:
+  1. If a test case of the slice changed, the test writer updates only those tests (the brief lists them and what changed in the design, old and new text); the red run must fail for the changed UT cases and may pass for the others. If no test case changed, the red step is skipped.
+  2. The coder works against the whole unit suite (every UT case of every slice must pass), then the gates and the review rounds run as in section 4.
+  3. The slice is checkpointed (`checkpoint RUN-#### SL-##`). A DR run that escalates resumes with `--resume` like any run (the DR id is the run's trigger).
+  After the last slice the system step runs IT and ST again in full; then the index keeps its ids (`assign_code_units`), a new report is written, the test results go into new test specification versions, and `code/slice-plan.json` and `code/baseline.json` are committed with the code (`code(P): change RUN-#### for DR-####`).
+- **Nothing to re-run.** When the changed set touches no slice (a DR on a requirement that changed no design item the code uses), the command stops with `nothing to re-run` and writes no run.
+- **API and UI.** `GET code/changes` lists the propagated DRs not yet applied (a DR applies once a run with that trigger is `done`) with their change plan (affected slices, uncovered items); `POST stages/impl/run` accepts `from_dr`; the 実装 tab shows the list and a button per DR.
+- **Live run.** The live run of `timesheet_ja.md` on one stack is measured like spec 38 section 6 and recorded in `docs/live-runs/` (a Markdown file per run).
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
@@ -335,8 +376,8 @@ Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates
 | 44.4 | Code gates, reviewer and checklists, refactor loop, early stops | Gate and review loops tested with fakes |
 | 44.5a | Frontend slices (React), IT with PostgreSQL, ST with Playwright, the end-to-end writer and the system step | IT and ST of both scaffolds pass in the real sandbox; a fake run fixes a failing IT case |
 | 44.5b | Reports, RTM columns, Excel report | Full fake run produces all reports |
-| 44.6 | Dashboard tab, API routes, zip download | UI tests pass; screenshots in Japanese |
-| 44.7 | Change management (impact to code, re-run from a DR); live run of `timesheet_ja.md` on one stack, measured as spec 38 section 6 | Live run reaches `done` or the reasons are recorded |
+| 44.6 | Dashboard tab, API routes, zip download | API and UI tests pass; the tab renders in Japanese |
+| 44.7 | Change management (impact to code, re-run from a DR); live run of `timesheet_ja.md` on one stack, measured as spec 38 section 6 | A DR re-runs only the affected slices (fake-model test); live run reaches `done` or the reasons are recorded |
 
 ## 12. Acceptance criteria
 

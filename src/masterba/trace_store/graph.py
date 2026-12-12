@@ -14,10 +14,12 @@ from typing import Literal
 
 import networkx as nx
 
-from masterba.models import TestSpecContent
+from masterba.models import CodeKind, TestSpecContent
+from masterba.models.enums import ItemStatus
 from masterba.trace_store.errors import NotFoundError
 from masterba.trace_store.store import (
     ProjectStore,
+    get_code_index,
     get_trace_links,
     known_nodes,
     latest_documents,
@@ -60,7 +62,23 @@ def build_graph(store: ProjectStore) -> nx.DiGraph[str]:
             kind="trace",
             link_type=link.link_type.value,
         )
+    _add_code_edges(store, graph, aliases)
     return graph
+
+
+def _add_code_edges(store: ProjectStore, graph: nx.DiGraph[str], aliases: dict[str, str]) -> None:
+    """Edges derived from `code/index.json` (spec 44 section 10.1): design item -> source file
+    (`implements`) and test case -> test file (`tests`). Not stored, so the RTM keeps its paths."""
+    for unit in get_code_index(store).units:
+        if unit.status is not ItemStatus.ACTIVE or unit.id not in graph:
+            continue
+        if unit.kind is CodeKind.SOURCE:
+            upstream = [(ref, "implements") for ref in unit.design_refs]
+        else:
+            upstream = [(aliases.get(tc, tc), "tests") for tc in unit.test_ids]
+        for ref, link_type in upstream:
+            if ref in graph:
+                graph.add_edge(ref, unit.id, kind="trace", link_type=link_type)
 
 
 def _trace_view(graph: nx.DiGraph[str]) -> nx.DiGraph[str]:

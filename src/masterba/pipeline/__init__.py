@@ -22,7 +22,7 @@ from masterba.pipeline.detail import (
     assign_detail_ids,
     run_detail_design,
 )
-from masterba.pipeline.impl import ImplResult, run_impl
+from masterba.pipeline.impl import ImplResult, impl_summary, run_impl, start_problem
 from masterba.pipeline.srs import SRS_DOC_ID, SrsArtifacts, assign_srs_ids, run_srs
 from masterba.pipeline.stage import Resume, StageResult, stage_summary
 
@@ -51,5 +51,7 @@ __all__ = [
     "run_srs",
     "stage_summary",
     "ImplResult",
+    "impl_summary",
     "run_impl",
+    "start_problem",
 ]

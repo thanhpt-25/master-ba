@@ -20,7 +20,7 @@ from masterba.impl.tiers import ModelPicker
 from masterba.llm import LLM
 from masterba.models import StackChoice
 from masterba.models.enums import TeamRunStatus
-from masterba.pipeline.impl import run_impl, stack_of
+from masterba.pipeline.impl import NothingToRerunError, impl_summary, run_impl, stack_of
 from masterba.pipeline.stage import Resume
 from masterba.trace_store import ProjectStore
 
@@ -92,6 +92,12 @@ def add_impl_parser(stages: Any, project_id: Callable[[str], str]) -> None:
     impl.add_argument(
         "--resume", default=None, metavar="RUN-####", help="continue an escalated run"
     )
+    impl.add_argument(
+        "--resume-from-dr",
+        default=None,
+        metavar="DR-####",
+        help="apply a propagated Decision Record: re-run only the slices it affects",
+    )
 
 
 def run_impl_cli(
@@ -115,31 +121,19 @@ def run_impl_cli(
     except SandboxUnavailableError as error:
         sys.stderr.write(f"masterba: error: {error}\n")
         return 1
-    result = run_impl(
-        store,
-        ModelPicker(llm_factory),
-        DockerSandbox(profile, tag, docker),
-        stack=choice,
-        stacks_dir=stacks_dir,
-        resume=Resume(args.resume) if args.resume else None,
-        templates_root=templates_root,
-    )
-    _emit(
-        {
-            "stage": "CODE",
-            "status": result.status.value,
-            "run_id": result.run_id,
-            "profile": result.profile,
-            "slices": list(result.slices),
-            "done": list(result.done),
-            "escalations": list(result.escalations),
-            "tokens_used": result.tokens_used,
-            "tokens_by_model": result.tokens_by_model,
-            "slice_stats": result.stats,
-            "code_units": result.code_units,
-            "system": result.system,
-            "report": result.report,
-            "results_written": list(result.results_written),
-        }
-    )
+    try:
+        result = run_impl(
+            store,
+            ModelPicker(llm_factory),
+            DockerSandbox(profile, tag, docker),
+            stack=choice,
+            stacks_dir=stacks_dir,
+            resume=Resume(args.resume) if args.resume else None,
+            templates_root=templates_root,
+            from_dr=args.resume_from_dr,
+        )
+    except NothingToRerunError as error:
+        _emit({"stage": "CODE", "status": "nothing_to_rerun", "reason": str(error)})
+        return 0
+    _emit(impl_summary(result))
     return 3 if result.status is TeamRunStatus.ESCALATED else 0

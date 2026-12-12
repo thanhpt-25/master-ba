@@ -109,6 +109,14 @@ class SliceStats:
                 self.advisories.append(line)
 
 
+@dataclass(frozen=True)
+class ChangeBrief:
+    """A run that applies a Decision Record (spec 44 section 10.1): what changed since the code."""
+
+    changed_tests: frozenset[str]
+    notes: dict[str, list[str]]
+
+
 @dataclass
 class ImplContext:
     team: Team
@@ -136,6 +144,8 @@ class ImplContext:
     results: dict[str, dict[str, Any]] = field(default_factory=dict)
     coverage: dict[str, float] = field(default_factory=dict)
     tokens_by_role: dict[str, int] = field(default_factory=dict)
+    # Set when the run applies a DR: only changed test cases are red, the brief shows the change.
+    change: ChangeBrief | None = None
 
 
 @dataclass
@@ -262,11 +272,27 @@ def slice_brief(ctx: ImplContext, item: Slice, extra_files: Sequence[str] = ()) 
     lines += [ctx.design_lines.get(ref, ref) for ref in item.design_refs]
     lines += ["</design>", "", "<test_cases>"]
     lines += [_case_line(ctx.cases[tc]) for tc in item.test_ids if tc in ctx.cases]
-    lines += ["</test_cases>", "", "## Stack conventions", "", ctx.conventions, ""]
+    lines += ["</test_cases>", ""]
+    lines += _change_lines(ctx, item)
+    lines += ["## Stack conventions", "", ctx.conventions, ""]
     lines += ["## Workspace files", "", *workspace_files(ctx.workspace), ""]
     shown = list(dict.fromkeys([*extra_files, *_relevant_files(ctx, item)]))
     lines += ["## File contents", "", files_view(ctx.workspace, shown)]
     return "\n".join(lines)
+
+
+def _change_lines(ctx: ImplContext, item: Slice) -> list[str]:
+    """The "what changed" block of a slice in a DR run; empty otherwise."""
+    if ctx.change is None:
+        return []
+    refs = [*item.design_refs, *(ctx.cases[t].item_id for t in item.test_ids if t in ctx.cases)]
+    lines = [f"- {ref}: {note}" for ref in refs for note in ctx.change.notes.get(ref, [])]
+    tests = sorted(set(item.test_ids) & ctx.change.changed_tests)
+    out = ["## What changed", "", "The approved documents changed after this slice was built."]
+    out.append("Change the code and tests to match; keep everything that did not change.")
+    if tests:
+        out.append(f"Test cases to update or add: {', '.join(tests)}")
+    return [*out, *lines, ""]
 
 
 def _ut_ids(item: Slice, cases: dict[str, TestCaseItem]) -> list[str]:
@@ -349,6 +375,9 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
     team = ctx.team
     wanted = list(item.test_ids)
     ut_ids = _ut_ids(item, ctx.cases)
+    if ctx.change is not None:  # a DR run: only the changed cases must be written and red
+        wanted = [tc for tc in wanted if tc in ctx.change.changed_tests]
+        ut_ids = [tc for tc in ut_ids if tc in ctx.change.changed_tests]
     written: list[str] = []
     feedback: list[str] = []
     for attempt in range(1, ctx.max_attempts + 1):
@@ -644,7 +673,8 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
         state = _SliceState(before=snapshot(ctx.workspace, workspace_files(ctx.workspace)))
         try:
             team.set_status(tests_task, TaskStatus.IN_PROGRESS)
-            state.test_files = _red(ctx, item, stats)
+            changed = ctx.change is None or bool(set(item.test_ids) & ctx.change.changed_tests)
+            state.test_files = _red(ctx, item, stats) if changed else []
             state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
             team.set_status(tests_task, TaskStatus.DONE)
             team.set_status(code_task, TaskStatus.IN_PROGRESS)
@@ -655,7 +685,11 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
                 stats,
                 state,
                 required,
-                ["The tests of this slice fail; write the code that makes them pass."],
+                [
+                    "The design of this slice changed; update the code to match."
+                    if ctx.change is not None
+                    else "The tests of this slice fail; write the code that makes them pass."
+                ],
             )
             team.set_status(code_task, TaskStatus.DONE)
             team.set_status(review_task, TaskStatus.IN_PROGRESS)
