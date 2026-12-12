@@ -437,6 +437,7 @@ flowchart LR
 | Secrets | the key lives in `.env` (gitignored) or the shell; the image holds none, and CI scans for it |
 | Model cache | `HF_HOME=/models` on the named volume `model-cache`; an image built with `EXTRAS=rag` downloads the embedding model there once (`kb setup`); `torch` comes from the CPU-only index on Linux |
 | First use | `docker compose build`, `docker compose run --rm masterba doctor --init`, then `docker compose run --rm masterba user add admin --role admin`, then `docker compose up -d`; on macOS put `UID` and `GID` in `.env` |
+| Sandbox (spec 44) | opt-in profile `sandbox`: `docker compose --profile sandbox up -d` adds `sandbox-proxy` (a Docker socket proxy that allows only container, image, volume and build calls) and `DOCKER_HOST=tcp://sandbox-proxy:2375` in `.env` lets MasterBA run generated code in throw-away containers (no network, read-only root, no capabilities, user 1000, limits). `masterba sandbox build <profile>` builds a stack's image ahead of time; `doctor` warns when Docker is unreachable |
 
 ## 6.8 Continuous integration
 
@@ -446,6 +447,7 @@ flowchart LR
 |---|---|---|
 | `quick` | always | `ruff check`, `ruff format --check`, `mypy src tests`, `pytest -m "not slow and not live"` |
 | `full` | on `main` and on pull requests | all tests with the 80% coverage gate |
+| `sandbox` | on `main` and on pull requests | `pytest -m sandbox tests/impl`: both stack scaffolds are green in their real sandbox image, a hostile step is contained, a slow step times out |
 | `image` | on `main` and on pull requests | builds the image; runs `doctor --init` and `init-project` in it as a non-root user; checks the commit author; scans the image history and filesystem for a key or `.env` |
 
 The `slow` marker is set per test module from measured durations, and the `live` marker (real model

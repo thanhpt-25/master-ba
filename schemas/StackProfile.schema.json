@@ -132,7 +132,10 @@
     },
     "results": {
       "additionalProperties": {
-        "type": "string"
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
       },
       "title": "Results",
       "type": "object"

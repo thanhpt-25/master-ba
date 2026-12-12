@@ -3,6 +3,8 @@
 #   docker compose run --rm masterba user add admin --role admin
 #   docker compose up                                  # dashboard on http://127.0.0.1:8000
 #   docker compose run --rm masterba kb setup          # once, with an image built EXTRAS=rag
+#   docker compose --profile sandbox up                # with the Implementation-phase sandbox
+#     (also set DOCKER_HOST=tcp://sandbox-proxy:2375 in .env; spec 44 section 6)
 # The port is published on 127.0.0.1 only: the dashboard has local accounts and no TLS.
 services:
   masterba:
@@ -33,6 +35,32 @@ services:
       start_interval: 2s
       timeout: 5s
       retries: 3
+
+  # Spec 44 section 6: generated code runs in throw-away containers. MasterBA reaches Docker
+  # only through this proxy, which allows the container, image, volume and build calls the
+  # sandbox needs and nothing else. Whoever controls the Docker API controls the host: keep
+  # the profile off unless the Implementation phase is used.
+  sandbox-proxy:
+    profiles: ["sandbox"]
+    image: tecnativa/docker-socket-proxy:v0.4.1
+    environment:
+      DISABLE_IPV6: 1
+      CONTAINERS: 1
+      IMAGES: 1
+      VOLUMES: 1
+      BUILD: 1
+      POST: 1
+      DELETE: 1
+      PING: 1
+      NETWORKS: 0
+      EXEC: 0
+      SERVICES: 0
+      SWARM: 0
+      SYSTEM: 0
+      SECRETS: 0
+      CONFIGS: 0
+      INFO: 0
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
 
 volumes:
   model-cache: {}

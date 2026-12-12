@@ -1,0 +1,41 @@
+# Runs the generated system: docker compose up, then open http://localhost:5173
+# Secrets come from .env (copy .env.example); nothing secret is committed.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: app
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      interval: 5s
+      retries: 10
+    volumes: ["db-data:/var/lib/postgresql/data"]
+  backend:
+    image: python:3.12-slim-bookworm
+    working_dir: /app
+    command: sh -c "pip install -q -r requirements.txt -c constraints.txt && uvicorn app.main:create_app --factory --host 0.0.0.0 --port 3000"
+    environment:
+      DATABASE_URL: postgresql+psycopg://app:${DB_PASSWORD}@db:5432/app
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      ADMIN_LOGIN_ID: ${ADMIN_LOGIN_ID:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
+      FRONTEND_ORIGIN: http://localhost:5173
+    volumes: ["./backend:/app"]
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      db:
+        condition: service_healthy
+  frontend:
+    image: node:24-bookworm-slim
+    working_dir: /app
+    command: sh -c "npm ci && npm run dev"
+    environment:
+      VITE_API_URL: http://localhost:3000
+    volumes: ["./frontend:/app"]
+    ports: ["127.0.0.1:5173:5173"]
+    depends_on: [backend]
+
+volumes:
+  db-data: {}

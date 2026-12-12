@@ -10,6 +10,8 @@ from masterba.models import Layer, StackChoice
 from masterba.models.base import FrozenModel
 
 PROFILE_FILE = "profile.toml"
+# The stack profiles shipped with MasterBA (`stacks/` at the repository root, also in the image).
+STACKS_DIR = Path(__file__).resolve().parents[3] / "stacks"
 REQUIRED_COMMANDS = ("typecheck", "lint", "test_unit", "test_it", "test_st", "coverage")
 # Layers whose imports the layer gate checks; `domain` may import none of the others.
 CHECKED_LAYERS = (Layer.DOMAIN, Layer.APPLICATION, Layer.INFRASTRUCTURE, Layer.INTERFACE)
@@ -37,8 +39,9 @@ class StackProfile(FrozenModel):
     description: str = ""
     languages: list[str] = Field(min_length=1)
     commands: dict[str, str]
-    # Where each command leaves its machine-readable result, relative to the workspace.
-    results: dict[str, str] = Field(default_factory=dict)
+    # Where each command leaves its machine-readable results (globs relative to the workspace):
+    # JUnit XML for test steps, Istanbul `coverage-summary.json` files for `coverage`.
+    results: dict[str, list[str]] = Field(default_factory=dict)
     layers: dict[Layer, LayerRule]
     allowed_dependencies: dict[str, str] = Field(default_factory=dict)
     options: dict[str, StackOption] = Field(default_factory=dict)
@@ -55,6 +58,9 @@ class StackProfile(FrozenModel):
             raise ValueError(f"layers missing: {absent}")
         if self.layers[Layer.DOMAIN].may_import:
             raise ValueError("the domain layer may import no other layer")
+        unknown = sorted(set(self.results) - set(REQUIRED_COMMANDS))
+        if unknown:
+            raise ValueError(f"results for unknown commands: {unknown}")
         if Layer.DOMAIN not in self.layers[Layer.APPLICATION].may_import:
             raise ValueError("the application layer must be allowed to import the domain layer")
         return self

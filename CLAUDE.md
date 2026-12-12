@@ -19,6 +19,7 @@ uv run mypy src tests            # strict mode
 uv run python -m masterba.schema_export   # regenerate schemas/*.schema.json after changing a model
 uv run python -m masterba.rendering.shells # regenerate templates/default/* after editing rendering/catalog.py
 uv run python -m masterba.rendering.md_shells # regenerate templates/default/*.md (Markdown templates) too
+uv run pytest -m sandbox tests/impl          # the real Docker sandbox of spec 44 (needs Docker)
 ```
 
 ## Architecture (current state)
@@ -41,7 +42,8 @@ The detailed notes per module (state files, commit rules, governing spec, what t
 - `quality/`: deterministic style lint and the quality report; `diff/`: structural diff by item id.
 - `accounts/`: project access, usage ledger and limits, audit log, prices.
 - `api/` + `frontend/`: FastAPI dashboard (`masterba --root DIR serve`) and the static ES-module web app (Japanese by default, `node --test` in `frontend/`); every action calls the same library functions as the CLI.
-- `cli.py` (+ `cli_*.py`): `masterba init-project|run|dr|question|review|kb|template|project|guard|user|access|audit|export|quality|doctor|serve` (`export changes|questions|document`); exit code 3 means escalated. Live-model tests: `uv run pytest -m live` with `ANTHROPIC_API_KEY`.
+- `impl/` + `stacks/`: the Implementation phase of spec 44 (contracts, stack profiles with their scaffolds, the Docker sandbox); no agent yet.
+- `cli.py` (+ `cli_*.py`): `masterba init-project|run|dr|question|review|kb|template|project|guard|user|access|audit|export|quality|doctor|serve|sandbox` (`export changes|questions|document`); exit code 3 means escalated. Live-model tests: `uv run pytest -m live` with `ANTHROPIC_API_KEY`.
 - Containers: `Dockerfile`, `compose.yaml`; CI: `.github/workflows/ci.yml` (jobs quick, full, image, frontend).
 
 ## Intended purpose

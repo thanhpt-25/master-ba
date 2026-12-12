@@ -20,7 +20,7 @@ test_st = "npx playwright test"
 coverage = "npm run coverage"
 
 [results]
-test_unit = "reports/junit/unit-*.xml"
+test_unit = ["reports/junit/unit-*.xml"]
 
 [layers.domain]
 paths = ["backend/src/*/domain/**"]
