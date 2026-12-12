@@ -184,7 +184,15 @@ The loop is a new runtime, `team/impl_loop.py`, built on the existing `Team` (ta
 - **Who writes what.** The test writer writes only files of the `test` layer, the coder only files outside it; a protected file, a path outside the workspace, a generated folder or a file over 60,000 characters is refused and goes back as feedback.
 - **Red.** Only the backend and frontend unit tests run (`test_unit`). A valid red: no `TC-UT` case of the slice passes, and no line of the runner output that names one of the new test files matches the stack's syntax patterns. A run that passes without a test for one of the slice's cases is not a red. Every `TC-UT` and `TC-IT` case of the slice must be named in the test files (the IT tests are written now and run from PR 44.5).
 - **Green.** `typecheck`, `lint` and `test_unit`, in that order, stopping at the first failure; every `TC-UT` case of this slice and of the earlier slices must pass. The coder gets the failing cases (4,000 characters each) and the end of the output.
-- **Not yet.** The coder's questions to the test writer through the mailbox, code gates and review come with PR 44.4.
+- **Not yet.** The coder's questions to the test writer through the mailbox, code gates and review come with PR 44.4 (section 4.5).
+
+### 4.5 As built (PR 44.4)
+
+- **Order per slice.** Red, then green (typecheck, lint, unit tests), then the code gates of section 7, then review. A gate failure goes back to the coder as one more attempt of the green step, with the problems as feedback; green and the gates share the `impl_max_attempts` cap and the upgrade rule. The coverage gate runs the profile's `coverage` step.
+- **Coder questions.** The coder's answer may carry `questions` (a test case id and why its test looks wrong). The question goes to the test writer through the mailbox (`question`, then `answer`); the test writer answers in a note and may change test files (the same write rules as in red, and every case of the slice must stay named). The answer and the changed files go back to the coder. At most 2 questions per slice; later questions are refused in the feedback. The coder's code changes in the same answer are applied as usual.
+- **Review.** The reviewer (strong tier) reads the slice brief without file contents, the slice's diff against the workspace before the slice (unified diff, at most 60,000 characters), the gate advisories, and the checklists `impl-ddd.toml` and `impl-security.toml` (in `skills/qa-review/checklists/`, same format as the document checklists). It returns issues with a check id, a severity, an optional file path, a message and the change required. Code normalises the report: an unknown check is dropped; the severity is capped by the check; a blocking issue without a required change, or on a test file (the coder may not change tests), becomes advisory; a path outside the diff is cleared. Messages are written in the project's document language.
+- **Settle and stops.** The first review of a slice may block on anything. A later review keeps a blocker that was already blocking (same check and path), and at most 5 new blockers whose file changed since the previous review or whose check is `keeps_blocking`; the rest become advisory (spec 39 applied to files). The run stops with `no progress` when a review's blockers are the same set as the previous review's, when three reviews in a row have blocker counts that never go down (spec 37), or when blockers remain after the 3rd review of a slice (`MAX_REVIEW_ROUNDS`). Three green attempts in a row that fail the gates without fewer problems also stop the run. Before each model call the loop compares the role's last cost with the budget left (spec 37 section 3).
+- **Stats.** Per slice the checkpoint records review rounds, questions, gate failures and the advisories (at most 20), next to the attempts and upgrades of PR 44.3.
 
 ## 5. Model per role
 
@@ -240,6 +248,19 @@ Deterministic checks between green and review, implemented in Python over the wo
 | Secrets | The guardrail scanner of spec 30 finds no secret or personal data in any file. |
 | Coverage | Line coverage of `domain` and `application` ≥ 80 % for the slice's files (the threshold is in `profile.toml`). |
 | Size | No file over 400 lines; no function over 60 lines (refactor signal, advisory only). |
+
+### 7.1 As built (PR 44.4)
+
+`impl/code_gates.py` checks the files the slice touched (written by the test writer or the coder since the slice started), never the whole scaffold:
+
+- **Imports** are read with Python's `ast` for `.py` files and with patterns (`import ... from`, `export ... from`, `require()`, `import()`) for TypeScript and JavaScript. A relative import resolves to a workspace path, an absolute Python import whose first name is in the profile's `[workspace] import_roots` (`app = "backend/app"`) too.
+- **Layers**: an import from a checked layer into another checked layer must be in `may_import`; an import that leaves the workspace is refused. The `domain` layer may import no third-party package except `[workspace] domain_packages` (empty by default), only the standard library and the workspace.
+- **Dependencies**: a package import must be the standard library (`sys.stdlib_module_names`, Node's built-in modules with or without `node:`) or in `allowed_dependencies`. Python distribution names are normalised (lower case, `-` to `_`, extras dropped) and `[workspace] import_names` maps the others (`pyjwt = ["jwt"]`).
+- **Trace header**: a production source file (not a test, not empty) needs an `@trace` header in its first 5 lines with at least one design reference; every design reference must be one of the approved items, and a domain reference (`BC-01#aggregate.1`) must exist in the domain model. `@trace scaffold` is accepted only on a file that existed before the slice with that header. Each test file the slice wrote (`*.spec.ts`, `*.it-spec.ts`, `*.test.ts(x)`, `test_*.py`) must name a test case of the slice; this is checked in the red step, as the test writer's fault.
+- **Tests untouched**: the hashes of the test files after red (or after an answer of the test writer) must not change before the gates run.
+- **Secrets**: the detector of spec 30 runs over each touched file. A secret, a card number or a My Number fails the gate; an e-mail address, phone number or IPv4 address is an advisory (test data often has them).
+- **Coverage**: the line coverage of each touched production file in `coverage_layers` must reach `coverage_min`, per file. A file the report does not list (a type-only file, which the runners do not instrument) is not counted; a missing or unreadable report fails the gate.
+- **Size** (advisory): a file over 400 lines, a Python function over 60 lines (from `ast`), a TypeScript function or method over 60 lines (brace matching from its first line).
 
 ## 8. Dashboard
 
