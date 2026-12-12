@@ -1,0 +1,5 @@
+scaffold/**/node_modules
+scaffold/**/reports
+scaffold/**/dist
+scaffold/**/.vite-cache
+scaffold/**/.ruff_cache

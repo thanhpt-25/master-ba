@@ -25,6 +25,16 @@ def _no_diagram_browser(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MASTERBA_CHROMIUM", "off")
 
 
+NO_DOCKER = "unix:///nonexistent/masterba-test-docker.sock"
+
+
+@pytest.fixture(autouse=True)
+def _no_docker(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches Docker unless it is marked `sandbox` (spec 44 section 6)."""
+    if request.node.get_closest_marker("sandbox") is None:
+        monkeypatch.setenv("DOCKER_HOST", NO_DOCKER)
+
+
 @pytest.fixture
 def git_repo(tmp_path: Path) -> Path:
     _git(tmp_path, "init", "-q", "-b", "main")

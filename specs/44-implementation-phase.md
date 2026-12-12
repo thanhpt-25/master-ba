@@ -114,12 +114,20 @@ The first two profiles:
 
 Frontend tests use Vitest + Testing Library in both. `profile.toml` names:
 
-- `commands`: `typecheck`, `lint`, `test_unit`, `test_it`, `test_st`, `coverage`, each writing JUnit XML or a known JSON file to a fixed path;
+- `commands`: `typecheck`, `lint`, `test_unit`, `test_it`, `test_st`, `coverage`, shell commands run from the workspace root;
+- `results`: per command, the files it leaves (JUnit XML for test steps; an Istanbul `coverage-summary.json` or a coverage.py `coverage json` report for `coverage`), as globs relative to the workspace. A step with a `results` entry whose file is missing fails;
 - `layers`: path globs per layer and the allowed direction (`domain` imports nothing outside itself and the language's standard library; `application` imports `domain`; `infrastructure` and `interface` import both);
 - `allowed_dependencies`: the exact packages and versions baked into the sandbox image. The agents may import only these. Tests therefore run **without network** (section 6);
 - `options` the UI shows: frontend `react | none`, database `postgresql` (more later).
 
 The user picks the profile in the UI (section 8) or with `--stack`; the choice is stored in `code/stack.json`. Changing the stack of a project that has code starts a new code tree (the old one stays in git history); it is not a migration.
+
+### 3.1 As built (PR 44.2)
+
+- `nestjs-react`: NestJS 11 (CommonJS; NestJS 12 is ESM-only, which Jest does not handle well), TypeORM 0.3, Jest 30 + ts-jest, TypeScript 5.9, ESLint 10. Frontend: React 19, Vite 8, Vitest 5, Testing Library. E2E: Playwright 1.66 (run in 44.5).
+- `fastapi-react`: Python 3.12, FastAPI, SQLAlchemy 2.1, psycopg 3, PyJWT, bcrypt; pytest + pytest-cov, ruff, mypy strict; the same React frontend. `constraints.txt` pins every installed package.
+- Every version is pinned (lockfiles committed); `allowed_dependencies` is exactly the union of the manifests, which a test checks.
+- Unit tests of both scaffolds run with no I/O (the FastAPI API tests use SQLite in memory); the IT tests need PostgreSQL and pass against `postgres:17-alpine`.
 
 ## 4. The agent team
 
@@ -198,7 +206,16 @@ class Sandbox(Protocol):
 - **Images.** One per stack profile, `masterba-sandbox-<profile>:<hash of the profile folder>`, built by MasterBA from `stacks/<profile>/Dockerfile` the first time it is needed (`masterba sandbox build <profile>` builds it ahead). All allowed dependencies are baked in, so a run needs no package registry.
 - **Isolation.** A fresh container per step: `--network none` for unit tests; for IT and ST an internal Docker network with only the app and a throw-away PostgreSQL container (no route out). Non-root user, `--cap-drop ALL`, `--security-opt no-new-privileges`, read-only root file system, the workspace copied in (never bind-mounted from the work tree), `--pids-limit 512`, CPU 2, memory 2 GB, wall clock 10 minutes per step (all in `Limits`, overridable by an administrator). No environment variable of MasterBA, no key, no `.masterba/`, no other project is ever visible inside.
 - **Reaching Docker.** MasterBA itself runs in a container. The compose file gets an opt-in profile `sandbox` with a socket proxy service (`tecnativa/docker-socket-proxy`, or an equivalent) that allows only the container, image, network and exec calls the sandbox needs; the MasterBA service talks to the proxy, never to the raw socket. Without the profile, `masterba doctor` reports "sandbox unavailable" and `run impl` refuses to start with that message (no silent fallback that skips the tests). On a plain host install `DockerSandbox` uses the local Docker Engine directly.
-- `FakeSandbox` returns scripted results, so the whole loop is tested without Docker; a small set of tests marked `sandbox` (like `live`) runs the real one in CI on the `full` job.
+- `FakeSandbox` returns scripted results, so the whole loop is tested without Docker; tests marked `sandbox` (like `live`) run the real one in the CI job `sandbox`.
+
+### 6.1 As built (PR 44.2)
+
+- `impl/docker_sandbox.py`: `DockerEngine` speaks the Engine API with httpx over the socket or `DOCKER_HOST=tcp://...`; `DockerSandbox.run` creates a volume and a container (`NetworkMode none`, `ReadonlyRootfs`, `/tmp` as tmpfs, `CapDrop ALL`, `no-new-privileges`, user 1000, CPU/memory/PID limits, `Env` only `CI=true`), copies the workspace in as a tar owned by user 1000 (no symlinks, no `node_modules`, `reports`, `dist`, at most 50 MB), waits with the wall-clock limit (a timeout kills the container and is `error`), reads the result files from the container as a tar in memory (never extracted to disk), then removes the container and the volume.
+- Image tag `masterba-sandbox-<profile>:<12 hex of the stack folder>`, built on first use or with `masterba sandbox build <profile> [--rebuild]`. `MASTERBA_SANDBOX_CA_FILE` adds a CA certificate to the build context (`ca/extra.pem`) for a proxy that re-signs TLS; it is used only while installing dependencies.
+- Inside the image, `masterba-step` links the baked-in `node_modules` into the workspace, sets `HOME=/tmp`, and points Vite's config cache at `/tmp`, because the root file system is read-only.
+- Compose: profile `sandbox` adds `tecnativa/docker-socket-proxy` with only containers, images, volumes, build, ping, POST and DELETE allowed (networks, exec, info, swarm refused; `DISABLE_IPV6=1` for hosts without IPv6). Set `DOCKER_HOST=tcp://sandbox-proxy:2375` in `.env`. `masterba doctor` warns `sandbox` when Docker cannot be reached; `masterba sandbox check` checks it.
+- `Network.INTERNAL` (IT and ST with PostgreSQL) is refused until PR 44.5.
+- Checked for real (`pytest -m sandbox`, also through the proxy): both scaffolds pass typecheck, lint, unit tests and coverage; a hostile step finds no network, no `/work`, `/app`, Docker socket or `/root` content, no `MASTERBA*`/`ANTHROPIC*`/`DOCKER*` variable, cannot write the root file system and does not run as root; `sleep 30` with a 3-second limit is a timeout.
 
 ## 7. Code gates
 
@@ -283,7 +300,7 @@ Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates
 
 ### 14.1 Auth in the scaffold
 
-Each stack's scaffold contains an `identity` bounded context, already green: a `User` aggregate (id, login id, password hash, roles), a repository, `POST /auth/login` returning a signed JWT (HS256, 1 hour, secret read from the environment at start, a random value generated in the sandbox), a guard or dependency that checks the token on every route except login and health, and a React login screen that stores the token in memory and sends it as a bearer header. Passwords are hashed with bcrypt (NestJS) or `passlib[bcrypt]` (FastAPI); both are in `allowed_dependencies`.
+Each stack's scaffold contains an `identity` bounded context, already green: a `User` aggregate (id, login id, password hash, roles), a repository, `POST /auth/login` returning a signed JWT (HS256, 1 hour, secret read from the environment at start, a random value generated in the sandbox), a guard or dependency that checks the token on every route except login and health, and a React login screen that stores the token in memory and sends it as a bearer header. Passwords are hashed with `bcryptjs` (NestJS, pure JavaScript, so the image needs no compiler) or `bcrypt` (FastAPI); JWTs are signed with `@nestjs/jwt` or `PyJWT`. All are in `allowed_dependencies`.
 
 - The architect treats `identity` as an existing context: it maps login and role items of the design to it, and adds roles or permissions from the design as data (role names on routes), not as new auth code.
 - Every API route generated by the coder is protected by default; a route the design marks as public must say so in its `@trace` header, and the security checklist flags any other unprotected route.

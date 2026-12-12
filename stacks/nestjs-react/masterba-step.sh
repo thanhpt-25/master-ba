@@ -1,0 +1,12 @@
+#!/bin/sh
+# Runs one sandbox step: link the baked-in dependencies into the workspace, then run the command.
+set -u
+# The root file system is read-only: tools that write to HOME use /tmp.
+export HOME=/tmp
+mkdir -p /tmp/vite-temp
+for part in backend frontend; do
+  if [ -d "/workspace/$part" ] && [ ! -e "/workspace/$part/node_modules" ]; then
+    ln -s "/opt/deps/$part/node_modules" "/workspace/$part/node_modules"
+  fi
+done
+exec sh -c "$1"

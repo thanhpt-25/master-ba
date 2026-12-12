@@ -1,0 +1,90 @@
+# Stack profile (spec 44 section 3). The sandbox image bakes in exactly these dependencies.
+id = "nestjs-react"
+title = "NestJS + React"
+description = "NestJS 11 (TypeScript) と TypeORM、PostgreSQL のバックエンドに、React + Vite のフロントエンド。"
+languages = ["typescript"]
+coverage_min = 80
+coverage_layers = ["domain", "application"]
+
+[commands]
+typecheck = "cd backend && npm run --silent typecheck && cd ../frontend && npm run --silent typecheck"
+lint = "cd backend && npm run --silent lint && cd ../frontend && npm run --silent lint"
+test_unit = "cd backend && npm run --silent test:unit; b=$?; cd ../frontend && npm run --silent test:unit; f=$?; exit $((b | f))"
+test_it = "cd backend && npm run --silent test:it"
+test_st = "cd e2e && npm run --silent test:st"
+coverage = "cd backend && npm run --silent coverage; b=$?; cd ../frontend && npm run --silent coverage; f=$?; exit $((b | f))"
+
+[results]
+test_unit = ["backend/reports/junit/backend-unit.xml", "frontend/reports/junit/frontend-unit.xml"]
+test_it = ["backend/reports/junit/backend-it.xml"]
+test_st = ["e2e/reports/junit/st.xml"]
+coverage = ["backend/reports/coverage/coverage-summary.json", "frontend/reports/coverage/coverage-summary.json"]
+
+[layers.domain]
+paths = ["backend/src/*/domain/**"]
+
+[layers.application]
+paths = ["backend/src/*/application/**"]
+may_import = ["domain"]
+
+[layers.infrastructure]
+paths = ["backend/src/*/infrastructure/**"]
+may_import = ["domain", "application"]
+
+[layers.interface]
+paths = ["backend/src/*/interface/**", "backend/src/*.ts", "backend/src/health/**"]
+may_import = ["domain", "application", "infrastructure"]
+
+[layers.frontend]
+paths = ["frontend/src/**"]
+
+[layers.test]
+paths = ["backend/test/**", "frontend/src/**/*.test.ts", "frontend/src/**/*.test.tsx", "e2e/tests/**"]
+
+[options.frontend]
+label = "フロントエンド"
+values = ["react", "none"]
+
+[options.database]
+label = "データベース"
+values = ["postgresql"]
+
+[allowed_dependencies]
+"@eslint/js" = "10.0.1"
+"@nestjs/common" = "11.2.12"
+"@nestjs/core" = "11.2.12"
+"@nestjs/jwt" = "11.0.2"
+"@nestjs/platform-express" = "11.2.12"
+"@nestjs/testing" = "11.2.12"
+"@nestjs/typeorm" = "11.0.3"
+"@playwright/test" = "1.66.0"
+"@testing-library/dom" = "10.4.2"
+"@testing-library/jest-dom" = "6.10.0"
+"@testing-library/react" = "16.3.3"
+"@testing-library/user-event" = "14.6.15"
+"@types/jest" = "30.0.0"
+"@types/node" = "24.19.5"
+"@types/react" = "19.3.3"
+"@types/react-dom" = "19.3.0"
+"@types/supertest" = "6.0.3"
+"@vitejs/plugin-react" = "6.3.1"
+"@vitest/coverage-v8" = "5.1.2"
+"bcryptjs" = "3.0.3"
+"eslint" = "10.17.0"
+"eslint-plugin-react-hooks" = "7.1.1"
+"globals" = "17.15.0"
+"jest" = "30.5.2"
+"jest-junit" = "16.0.0"
+"jsdom" = "27.4.0"
+"pg" = "8.23.1"
+"react" = "19.3.1"
+"react-dom" = "19.3.1"
+"reflect-metadata" = "0.2.2"
+"rxjs" = "7.8.2"
+"supertest" = "7.3.2"
+"ts-jest" = "29.4.15"
+"typeorm" = "0.3.31"
+"typescript" = "5.9.3"
+"typescript-eslint" = "8.75.0"
+"vite" = "8.4.2"
+"vitest" = "5.1.2"

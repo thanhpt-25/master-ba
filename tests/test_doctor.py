@@ -46,6 +46,7 @@ def test_a_prepared_root_passes_and_warns_only_about_the_key(
         "ok   guard",
         "warn model",
         "warn diagrams",  # the suite runs with MASTERBA_CHROMIUM=off
+        "warn sandbox",  # and with no Docker
     ]
 
 

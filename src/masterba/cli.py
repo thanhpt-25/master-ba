@@ -46,6 +46,7 @@ from masterba.cli_library import (
     dispatch_sets,
 )
 from masterba.cli_review import REVIEW_ERRORS, add_review_parsers, dispatch_review
+from masterba.cli_sandbox import add_sandbox_parsers, dispatch_sandbox
 from masterba.doctor import init_root, run_checks
 from masterba.llm import DEFAULT_MODEL, LLM, LLMError, make_llm
 from masterba.models import ProjectConfig
@@ -216,6 +217,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_kb_parsers(commands, _project_id)
     add_review_parsers(commands, _project_id)
     add_guard_parsers(commands, _project_id)
+    add_sandbox_parsers(commands)
     doctor = commands.add_parser("doctor", help="check this root and print what to fix")
     doctor.add_argument("--init", action="store_true", help="prepare an empty folder first")
     serve = commands.add_parser("serve", help="run the dashboard (API and web app)")
@@ -661,6 +663,7 @@ BEFORE_READY: dict[str, Handler] = {
     "user": lambda a, root, _: dispatch_user(a, root),
     "access": lambda a, root, _: dispatch_access(a, root),
     "audit": lambda a, root, _: dispatch_audit(a, root),
+    "sandbox": lambda a, *_: dispatch_sandbox(a),
     "doctor": lambda a, root, _: _doctor(a, root),
 }
 # Commands on the work tree as a whole.
