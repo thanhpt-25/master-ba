@@ -1,0 +1,242 @@
+"""The architect's answer to ids, its deterministic gate and its Markdown view (spec 44 4.1).
+
+The model names elements by key and slices by position; code turns them into `BC-##`,
+`<BC>#<kind>.<n>` and `SL-##` ids, then checks the result before any code is written.
+"""
+
+from collections import Counter, defaultdict
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
+
+from pydantic import ValidationError
+
+from masterba.impl.agents import ArchitectDraft, LeftOut
+from masterba.models import (
+    BoundedContext,
+    DetailDesignItem,
+    DomainElement,
+    DomainKind,
+    DomainModel,
+    Slice,
+    SlicePlan,
+    TestCaseItem,
+)
+from masterba.models.enums import DetailDesignKind, ItemStatus, Level
+
+# Detail design items that need code of their own: each is in exactly one slice.
+CODE_KINDS = frozenset(
+    {DetailDesignKind.MODULE, DetailDesignKind.PROCESSING_STEP, DetailDesignKind.API}
+)
+SLICE_LEVELS = frozenset({Level.UT, Level.IT})
+
+
+@dataclass(frozen=True)
+class Architecture:
+    model: DomainModel
+    plan: SlicePlan
+    left_out: tuple[LeftOut, ...] = ()
+
+
+def _draft_problems(draft: ArchitectDraft) -> list[str]:
+    errors: list[str] = []
+    names = Counter(c.name for c in draft.contexts)
+    errors += [f"context {n!r} appears {k} times" for n, k in names.items() if k > 1]
+    keys: dict[str, tuple[str, DomainKind]] = {}
+    for context in draft.contexts:
+        for element in context.elements:
+            if element.key in keys:
+                errors.append(f"element key {element.key!r} is used twice")
+            keys[element.key] = (context.name, element.kind)
+    for context in draft.contexts:
+        for element in context.elements:
+            if element.kind is DomainKind.REPOSITORY:
+                target = keys.get(element.aggregate or "")
+                if target is None:
+                    errors.append(f"repository {element.key!r} names no known aggregate key")
+                elif target[1] is not DomainKind.AGGREGATE:
+                    errors.append(
+                        f"repository {element.key!r} stores {element.aggregate!r}, which is a "
+                        f"{target[1].value}, not an aggregate root"
+                    )
+                elif target[0] != context.name:
+                    errors.append(f"repository {element.key!r} is not in its aggregate's context")
+            elif element.aggregate is not None and element.aggregate not in keys:
+                errors.append(f"element {element.key!r} names an unknown aggregate key")
+    for number, item in enumerate(draft.slices, start=1):
+        unknown = [k for k in item.elements if k not in keys]
+        if unknown:
+            errors.append(f"slice {number} names unknown element keys {unknown}")
+        later = [d for d in item.depends_on if not 1 <= d < number]
+        if later:
+            errors.append(f"slice {number} depends on positions {later}, not earlier slices")
+    return errors
+
+
+def assign_architecture(draft: ArchitectDraft) -> tuple[Architecture | None, list[str]]:
+    """Ids by position; problems that make ids impossible come back as errors."""
+    errors = _draft_problems(draft)
+    if errors:
+        return None, errors
+    refs: dict[str, str] = {}
+    contexts: list[BoundedContext] = []
+    for number, context in enumerate(draft.contexts, start=1):
+        bc_id = f"BC-{number:02d}"
+        counters: dict[DomainKind, int] = defaultdict(int)
+        for element in context.elements:
+            counters[element.kind] += 1
+            refs[element.key] = f"{bc_id}#{element.kind.value}.{counters[element.kind]}"
+    try:
+        for number, context in enumerate(draft.contexts, start=1):
+            contexts.append(
+                BoundedContext(
+                    id=f"BC-{number:02d}",
+                    name=context.name,
+                    description=context.description,
+                    elements=[
+                        DomainElement(
+                            ref=refs[e.key],
+                            kind=e.kind,
+                            name=e.name,
+                            description=e.description,
+                            invariants=e.invariants,
+                            aggregate=refs[e.aggregate] if e.aggregate else None,
+                            design_refs=list(dict.fromkeys(e.design_refs)),
+                        )
+                        for e in context.elements
+                    ],
+                )
+            )
+        slices = [
+            Slice(
+                id=f"SL-{number:02d}",
+                title=item.title,
+                domain_refs=[refs[k] for k in dict.fromkeys(item.elements)],
+                design_refs=list(dict.fromkeys(item.design_refs)),
+                test_ids=list(dict.fromkeys(item.test_ids)),
+                depends_on=[f"SL-{d:02d}" for d in dict.fromkeys(item.depends_on)],
+            )
+            for number, item in enumerate(draft.slices, start=1)
+        ]
+        architecture = Architecture(
+            model=DomainModel(contexts=contexts),
+            plan=SlicePlan(slices=slices),
+            left_out=tuple(draft.left_out),
+        )
+    except ValidationError as error:
+        return None, [f"invalid answer: {e['msg']}" for e in error.errors()]
+    return architecture, []
+
+
+def check_architecture(
+    architecture: Architecture,
+    *,
+    detail_items: Sequence[DetailDesignItem],
+    test_cases: Sequence[TestCaseItem],
+    known_refs: Collection[str],
+    reserved_contexts: Collection[str] = (),
+) -> list[str]:
+    """The gate of spec 44 section 4.1; an empty list means the plan may run."""
+    errors: list[str] = []
+    model, plan = architecture.model, architecture.plan
+    errors += [
+        f"context {c.name!r} already exists in the scaffold; use another name"
+        for c in model.contexts
+        if c.name in reserved_contexts
+    ]
+    for element in model.elements():
+        errors += [
+            f"{element.ref} ({element.name}) cites {ref}, which is not an approved design item"
+            for ref in element.design_refs
+            if ref not in known_refs
+        ]
+    stored = {e.aggregate for e in model.elements() if e.kind is DomainKind.REPOSITORY}
+    errors += [
+        f"aggregate {e.ref} ({e.name}) has no repository"
+        for e in model.elements()
+        if e.kind is DomainKind.AGGREGATE and e.ref not in stored
+    ]
+    in_slices: dict[str, list[str]] = defaultdict(list)
+    for item in plan.slices:
+        for ref in item.design_refs:
+            if ref not in known_refs:
+                errors.append(f"{item.id} cites {ref}, which is not an approved design item")
+            in_slices[ref].append(item.id)
+    left = Counter(o.ref for o in architecture.left_out)
+    active = [i for i in detail_items if i.status is ItemStatus.ACTIVE]
+    detail_refs = {i.item_id for i in active}
+    errors += [
+        f"left_out names {ref}, which is not a detail design item"
+        for ref in left
+        if ref not in detail_refs
+    ]
+    for detail in active:
+        if detail.kind not in CODE_KINDS:
+            continue
+        slices, excluded = in_slices.get(detail.item_id, []), left[detail.item_id]
+        where = f"{detail.item_id} ({detail.name})"
+        if slices and excluded:
+            errors.append(f"{where} is both in {slices} and left out")
+        elif len(slices) > 1:
+            errors.append(f"{where} is in {len(slices)} slices {slices}; it must be in exactly one")
+        elif not slices and not excluded:
+            errors.append(f"{where} is in no slice and not left out")
+    levels = {c.test_id: c.level for c in test_cases if c.status is ItemStatus.ACTIVE}
+    placed: dict[str, list[str]] = defaultdict(list)
+    for item in plan.slices:
+        for tc in item.test_ids:
+            placed[tc].append(item.id)
+            level = levels.get(tc)
+            if level is None:
+                errors.append(f"{item.id} names {tc}, which is not an active test case")
+            elif level not in SLICE_LEVELS:
+                errors.append(f"{item.id} names {tc}, a {level.value} case; it runs end to end")
+    for tc, level in levels.items():
+        if level not in SLICE_LEVELS:
+            continue
+        if not placed.get(tc):
+            errors.append(f"{tc} is in no slice")
+        elif len(placed[tc]) > 1:
+            errors.append(f"{tc} is in {len(placed[tc])} slices {placed[tc]}; it must be in one")
+    return errors
+
+
+def _mermaid_name(element: DomainElement) -> str:
+    return element.ref.replace("#", "_").replace(".", "_").replace("-", "_")
+
+
+def domain_model_markdown(model: DomainModel, plan: SlicePlan) -> str:
+    """`code/domain-model.md`: contexts as Mermaid class diagrams, then the slice plan."""
+    lines = ["# ドメインモデル", ""]
+    for context in model.contexts:
+        lines += [f"## {context.id} {context.name}", ""]
+        if context.description:
+            lines += [context.description, ""]
+        if context.elements:
+            lines += ["```mermaid", "classDiagram"]
+            for element in context.elements:
+                name = _mermaid_name(element)
+                label = element.name.replace('"', "'")
+                lines.append(f'  class {name}["{label}"]')
+                lines.append(f"  <<{element.kind.value}>> {name}")
+            for element in context.elements:
+                if element.aggregate is not None:
+                    target = next(e for e in model.elements() if e.ref == element.aggregate)
+                    lines.append(f"  {_mermaid_name(element)} --> {_mermaid_name(target)}")
+            lines += ["```", ""]
+        for element in context.elements:
+            refs = ", ".join(element.design_refs)
+            lines.append(f"- `{element.ref}` {element.name} ({element.kind.value}): {refs}")
+            lines += [f"  - 不変条件: {rule}" for rule in element.invariants]
+        lines.append("")
+    lines += [
+        "## スライス計画",
+        "",
+        "| スライス | 内容 | 設計 | テストケース | 依存 |",
+        "|---|---|---|---|---|",
+    ]
+    for item in plan.slices:
+        lines.append(
+            f"| {item.id} | {item.title} | {', '.join(item.design_refs)} | "
+            f"{', '.join(item.test_ids) or '-'} | {', '.join(item.depends_on) or '-'} |"
+        )
+    return "\n".join(lines) + "\n"

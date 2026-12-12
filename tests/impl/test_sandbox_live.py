@@ -9,9 +9,17 @@ from pathlib import Path
 
 import pytest
 
+from implhelpers import ENV, SLICE_TESTS, demo_architecture
 from masterba.impl import Limits, SandboxStep, load_profile
+from masterba.impl.agents import FileChanges, FileWrite
 from masterba.impl.docker_sandbox import DockerEngine, DockerSandbox, ensure_image
 from masterba.impl.stack import STACKS_DIR
+from masterba.impl.tiers import ModelPicker
+from masterba.llm import FakeLLM
+from masterba.models import StackChoice
+from masterba.models.enums import TeamRunStatus
+from masterba.pipeline import run_impl
+from masterba.trace_store import ProjectStore, get_code_index
 
 pytestmark = pytest.mark.sandbox
 
@@ -89,3 +97,94 @@ def test_a_step_over_its_time_limit_is_an_error(tmp_path: Path) -> None:
     )
     assert result.timed_out and not result.passed
     assert os.environ.get("DOCKER_HOST", "") != "unix:///nonexistent/masterba-test-docker.sock"
+
+
+def _nest_answers(n: int, context: str, ids: list[str]) -> tuple[FileChanges, FileChanges]:
+    folder = context.replace("_", "-")
+    unit = [tc for tc in ids if "UT" in tc]
+    it = [tc for tc in ids if "IT" in tc]
+    cases = "\n".join(
+        f"  it('{tc} works', () => expect(new Slice{n}().ok()).toBe(true));" for tc in unit
+    )
+    test = (
+        f"import {{ Slice{n} }} from '../../../src/{folder}/application/slice{n}.service';\n\n"
+        f"describe('slice {n}', () => {{\n{cases}\n}});\n"
+    )
+    it_cases = "\n".join(f"  it('{tc} is planned', () => expect(1).toBe(1));" for tc in it)
+    it_test = f"describe('slice {n} it', () => {{\n{it_cases}\n}});\n"
+    code = (
+        f"// @trace DOC-DETAIL_DESIGN-0001#item.{n}\n"
+        f"export class Slice{n} {{\n  ok(): boolean {{\n    return true;\n  }}\n}}\n"
+    )
+    return (
+        FileChanges(
+            files=[
+                FileWrite(path=f"backend/test/unit/{folder}/slice{n}.spec.ts", content=test),
+                FileWrite(path=f"backend/test/it/slice{n}.it-spec.ts", content=it_test),
+            ]
+        ),
+        FileChanges(
+            files=[
+                FileWrite(
+                    path=f"backend/src/{folder}/application/slice{n}.service.ts", content=code
+                )
+            ]
+        ),
+    )
+
+
+def _fastapi_answers(n: int, context: str, ids: list[str]) -> tuple[FileChanges, FileChanges]:
+    unit = [tc for tc in ids if "UT" in tc]
+    it = [tc for tc in ids if "IT" in tc]
+    cases = "".join(
+        f"\n\ndef test_{tc.replace('-', '_')}_works() -> None:\n    assert Slice{n}().ok()\n"
+        for tc in unit
+    )
+    test = f"from app.{context}.application.slice{n} import Slice{n}\n{cases}"
+    it_test = (
+        "".join(
+            f"def test_{tc.replace('-', '_')}_is_planned() -> None:\n    assert True\n\n\n"
+            for tc in it
+        ).rstrip()
+        + "\n"
+    )
+    code = (
+        f"# @trace DOC-DETAIL_DESIGN-0001#item.{n}\n\n\n"
+        f"class Slice{n}:\n    def ok(self) -> bool:\n        return True\n"
+    )
+    return (
+        FileChanges(
+            files=[
+                FileWrite(path=f"backend/tests/unit/{context}/test_slice{n}.py", content=test),
+                FileWrite(path=f"backend/tests/it/test_slice{n}.py", content=it_test),
+            ]
+        ),
+        FileChanges(
+            files=[FileWrite(path=f"backend/app/{context}/application/slice{n}.py", content=code)]
+        ),
+    )
+
+
+@pytest.mark.parametrize("profile_id", ["nestjs-react", "fastapi-react"])
+def test_the_team_loop_goes_red_then_green_in_the_real_sandbox(
+    chain: ProjectStore, profile_id: str
+) -> None:
+    """Scripted answers with real code: the real runners must report red, then green."""
+    answers = _nest_answers if profile_id == "nestjs-react" else _fastapi_answers
+    contexts = {1: "access", 2: "access", 3: "order_history"}
+    tests, code = [], []
+    for n, context in contexts.items():
+        written, implemented = answers(n, context, SLICE_TESTS[n])
+        tests.append(written)
+        code.append(implemented)
+    fakes = {
+        "strong": FakeLLM([demo_architecture()]),
+        "std": FakeLLM(code),
+        "light": FakeLLM(tests),
+    }
+    picker = ModelPicker(fakes.__getitem__, ENV)
+    result = run_impl(chain, picker, _sandbox(profile_id), stack=StackChoice(profile=profile_id))
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert all(s["red_attempts"] == 1 and s["green_attempts"] == 1 for s in result.stats.values())
+    units = {u.path for u in get_code_index(chain).units}
+    assert any(p.endswith(("slice3.service.ts", "slice3.py")) for p in units)

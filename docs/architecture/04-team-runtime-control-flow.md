@@ -224,6 +224,31 @@ Rules of a resume:
 
 The loops collect what only the customer can settle and give back what the customer decided ([document 7](07-customer-questions.md)). `Team` keeps question drafts by source (the writer's open questions, QA's `customer_question` issues, the tester's unresolved questions) and QA's latest blocking issues. After `finish`, `stage_result` records them in the ledger; stopped runs also record at most 10 blocking objections. Every model call carries confirmed facts as a `<confirmed>` block. New projects default to 100,000 tokens per run; usage and budget are stored in the run summary and usage carries over on resume.
 
+## 4.8a The implementation loop (`impl`, spec 44)
+
+`pipeline/impl.py` `run_impl` opens a `Team` with stage `CODE` and its own budget
+(`impl_token_budget`) and runs `team/impl_loop.py`:
+
+1. **Architect** (strong tier) reads the approved Basic and Detail Design and the test cases and
+   returns contexts, elements and slices with keys and positions. Code assigns the ids and runs the
+   gate (`impl/architecture.py`): every module, processing step and API item in exactly one slice or
+   left out with a reason, every UT and IT case in exactly one slice, ST cases in none, a repository
+   per aggregate, only approved references. Three attempts, then escalation with nothing written.
+2. On a pass: `code/stack.json`, `domain-model.json`, `domain-model.md` and the scaffold copied
+   into `code/workspace/` with one package per context are committed (`code(P): domain model ...`).
+3. **Per slice**, in plan order: the test writer (light tier) writes test files only; code checks
+   that every case of the slice is named, then the sandbox runs `test_unit` and the red check
+   (`red_problems`) sends back a test that already passes or does not parse. The coder (standard
+   tier) writes non-test files only; `typecheck`, `lint` and `test_unit` run until every UT case of
+   this and earlier slices passes. Up to `impl_max_attempts` each; from the third attempt the role
+   uses the strong tier. A green slice is committed (`code(P): checkpoint RUN-#### SL-##`) and the
+   checkpoint records it, so `--resume` continues after it.
+4. After the last slice code scans the workspace (trace headers, test case ids), assigns
+   `CODE-####` ids into `code/index.json` and commits `code(P): implement RUN-#### (...)`.
+
+Feedback between the roles and the sandbox goes through the mailbox; every request, answer and
+runner output goes to the run's transcripts (masked, spec 30).
+
 ## 4.9 Why it is built this way
 
 | Decision | Reason |

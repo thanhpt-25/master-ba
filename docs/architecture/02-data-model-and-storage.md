@@ -155,14 +155,15 @@ running all four stages on a small intake:
     ├── questions/Q-0001.json              # the ledger of customer questions
     ├── reviews/REV-0001.json              # phase approvals and rejections (spec 15)
     ├── knowledge/manifest.json            # knowledge sources; sources/, index/, .lock are gitignored
-    ├── code/                              # Implementation phase (spec 44; contracts only so far)
+    ├── code/                              # Implementation phase (spec 44)
     │   ├── stack.json                     # StackChoice: the stack profile and its options
     │   ├── domain-model.json              # DomainModel: bounded contexts and their elements
+    │   ├── domain-model.md                # the same as Mermaid class diagrams, plus the slice plan
     │   ├── index.json                     # CodeIndex: CODE-#### units (path, layer, trace refs, hash)
     │   ├── workspace/                     # the generated repository
     │   └── reports/RUN-0031.json          # test, coverage and gate results of one run
     └── runs/RUN-0005/
-        ├── team-summary.json              # TeamRun
+        ├── team-summary.json              # TeamRun (stage: a document type, or CODE for spec 44)
         ├── team-tasks.json                # task list of the run
         ├── mailbox.json                   # messages between roles
         ├── .gitignore                     # transcripts/ and checkpoint.json

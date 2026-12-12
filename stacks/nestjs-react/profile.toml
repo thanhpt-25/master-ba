@@ -88,3 +88,12 @@ values = ["postgresql"]
 "typescript-eslint" = "8.75.0"
 "vite" = "8.4.2"
 "vitest" = "5.1.2"
+
+[workspace]
+context_root = "backend/src/{context}"
+context_case = "kebab"
+package_marker = ""
+unit_test_root = "backend/test/unit/{context}"
+it_test_root = "backend/test/it"
+protected = ["*/package.json", "*/package-lock.json", "*/tsconfig*.json", "*/eslint.config.mjs", "*/jest.config.js", "*/vite.config.ts", "*/playwright.config.ts", "compose.yaml"]
+red_syntax = ["error TS1\\d{3}", "SyntaxError"]

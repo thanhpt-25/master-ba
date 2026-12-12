@@ -1,0 +1,386 @@
+"""Implementation stage: approved design + tests -> architect -> TDD slices -> code (spec 44).
+
+PR 44.3 scope: the architect and its gate, scaffold filling and the red/green loop of the
+backend unit tests. Code gates and review (44.4), frontend, IT, ST and reports (44.5) follow.
+"""
+
+import json
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from masterba.agents.depth import depth_view
+from masterba.impl.agents import ArchitectDraft, propose_architecture
+from masterba.impl.architecture import (
+    Architecture,
+    assign_architecture,
+    check_architecture,
+    domain_model_markdown,
+)
+from masterba.impl.index import assign_code_units
+from masterba.impl.sandbox import Limits, Sandbox
+from masterba.impl.stack import STACKS_DIR, StackProfile, conventions, load_profile
+from masterba.impl.tiers import ModelPicker, Role
+from masterba.impl.workspace import (
+    add_context_folders,
+    code_dir,
+    copy_scaffold,
+    scan_workspace,
+    workspace_dir,
+)
+from masterba.llm import LLMOutputError
+from masterba.models import (
+    BasicDesignContent,
+    DetailDesignContent,
+    DomainModel,
+    Slice,
+    SlicePlan,
+    StackChoice,
+    TeamRun,
+    TestCaseItem,
+    TestSpecContent,
+)
+from masterba.models.enums import CodeStage, ItemStatus, ReviewStage, TeamRunStatus
+from masterba.pipeline.basic import DESIGN_DOC_ID, IT_DOC_ID, ST_DOC_ID
+from masterba.pipeline.detail import DETAIL_DOC_ID, UT_DOC_ID
+from masterba.pipeline.stage import Resume, document_exists
+from masterba.review.gates import ReviewError, phase_state
+from masterba.team import RecordingLLM, ResumeError, Team
+from masterba.team.impl_loop import (
+    ImplContext,
+    ImplProgress,
+    SliceStats,
+    progress_of,
+    run_slices,
+    stats_from,
+)
+from masterba.team.models import MessageType, TaskStatus
+from masterba.trace_store import (
+    InvalidDocumentError,
+    ProjectStore,
+    get_code_index,
+    get_config,
+    get_document,
+    write_code_index,
+)
+from masterba.trace_store.git import commit_paths
+
+ARCHITECT_ATTEMPTS = 3
+REQUIRED_DOCS = (DESIGN_DOC_ID, DETAIL_DOC_ID, UT_DOC_ID)
+OPTIONAL_DOCS = (IT_DOC_ID, ST_DOC_ID)
+
+
+@dataclass(frozen=True)
+class ImplResult:
+    status: TeamRunStatus
+    run_id: str
+    profile: str
+    slices: tuple[str, ...]
+    done: tuple[str, ...]
+    escalations: tuple[str, ...]
+    tokens_used: int
+    stats: dict[str, dict[str, object]] = field(default_factory=dict)
+    tokens_by_model: dict[str, int] = field(default_factory=dict)
+    code_units: int = 0
+
+
+@dataclass(frozen=True)
+class Inputs:
+    basic: BasicDesignContent
+    detail: DetailDesignContent
+    cases: tuple[TestCaseItem, ...]
+    versions: dict[str, int]
+
+
+def load_inputs(store: ProjectStore) -> Inputs:
+    """The approved documents the team builds from; a missing required one stops the stage."""
+    versions: dict[str, int] = {}
+    contents: dict[str, object] = {}
+    for doc_id in (*REQUIRED_DOCS, *OPTIONAL_DOCS):
+        if not document_exists(store, doc_id):
+            if doc_id in REQUIRED_DOCS:
+                raise InvalidDocumentError(f"{doc_id} does not exist; run the earlier stages first")
+            continue
+        doc, content = get_document(store, doc_id)
+        versions[doc_id] = doc.version
+        contents[doc_id] = content
+    basic, detail = contents[DESIGN_DOC_ID], contents[DETAIL_DOC_ID]
+    assert isinstance(basic, BasicDesignContent) and isinstance(detail, DetailDesignContent)
+    cases: list[TestCaseItem] = []
+    for doc_id in (UT_DOC_ID, *OPTIONAL_DOCS):
+        spec = contents.get(doc_id)
+        if isinstance(spec, TestSpecContent):
+            cases += [c for c in spec.items if c.status is ItemStatus.ACTIVE]
+    return Inputs(basic, detail, tuple(cases), versions)
+
+
+def design_lines(inputs: Inputs) -> dict[str, str]:
+    """One block of text per approved design item, keyed by its reference."""
+    lines: dict[str, str] = {}
+    for b in inputs.basic.items:
+        if b.status is ItemStatus.ACTIVE:
+            lines[b.item_id] = "\n".join(
+                [f"{b.item_id} [{b.kind.value}] {b.name}: {b.description}", *depth_view(b)]
+            )
+    for d in inputs.detail.items:
+        if d.status is ItemStatus.ACTIVE:
+            head = f"{d.item_id} [{d.kind.value}] {d.name}: {d.spec}"
+            if d.refines:
+                head += f" (refines {', '.join(d.refines)})"
+            lines[d.item_id] = "\n".join([head, *depth_view(d)])
+    return lines
+
+
+def documents_view(inputs: Inputs, lines: dict[str, str]) -> str:
+    basic = [v for k, v in lines.items() if k.startswith(DESIGN_DOC_ID)]
+    detail = [v for k, v in lines.items() if k.startswith(DETAIL_DOC_ID)]
+    cases = [
+        f"{c.test_id} [{c.level.value}] verifies {', '.join(c.verifies)}: {c.expected}"
+        for c in inputs.cases
+    ]
+    return (
+        "<basic_design>\n" + "\n".join(basic) + "\n</basic_design>\n\n"
+        "<detail_design>\n" + "\n".join(detail) + "\n</detail_design>\n\n"
+        "<test_cases>\n" + "\n".join(cases) + "\n</test_cases>"
+    )
+
+
+def _check_start(store: ProjectStore) -> None:
+    if get_config(store).review_gates and phase_state(store, ReviewStage.DETAIL) == "in_review":
+        raise ReviewError(
+            "the detail phase is in review; approve it first: masterba review approve "
+            f"--project {store.project_id} --stage {ReviewStage.DETAIL.value} --by NAME"
+        )
+    if get_code_index(store).units:
+        raise InvalidDocumentError(
+            "this project already has code; a change goes through a Decision Record"
+        )
+
+
+def stack_of(store: ProjectStore) -> str:
+    """The profile id in `code/stack.json`; an error before the first run."""
+    path = code_dir(store.path) / "stack.json"
+    if not path.is_file():
+        raise InvalidDocumentError("no stack chosen; pass --stack (e.g. nestjs-react)")
+    return StackChoice.model_validate_json(path.read_text(encoding="utf-8")).profile
+
+
+def _stack(
+    store: ProjectStore, stacks_dir: Path, choice: StackChoice | None
+) -> tuple[StackProfile, StackChoice]:
+    path = code_dir(store.path) / "stack.json"
+    if choice is None:
+        if not path.is_file():
+            raise InvalidDocumentError("no stack chosen; pass --stack (e.g. nestjs-react)")
+        choice = StackChoice.model_validate_json(path.read_text(encoding="utf-8"))
+    profile = load_profile(stacks_dir, choice.profile)
+    return profile, profile.resolve(choice)
+
+
+def _write_json(path: Path, data: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False)
+    path.write_text(text + "\n", encoding="utf-8")
+
+
+def _architect(
+    team: Team,
+    picker: ModelPicker,
+    inputs: Inputs,
+    lines: dict[str, str],
+    profile: StackProfile,
+    stack_conventions: str,
+    tokens_by_model: dict[str, int],
+) -> tuple[Architecture | None, list[str]]:
+    view = documents_view(inputs, lines)
+    detail_items = list(inputs.detail.items)
+    task = team.add_task("domain model and slice plan", "architect")
+    team.set_status(task, TaskStatus.IN_PROGRESS)
+    feedback: list[str] = []
+    for _ in range(ARCHITECT_ATTEMPTS):
+        team.begin_round()
+        if team.budget_exhausted():
+            return None, [f"token budget exhausted ({team.tokens_used}/{team.token_budget})"]
+        model, llm = picker.llm(Role.ARCHITECT)
+        try:
+            result = propose_architecture(
+                RecordingLLM(llm, team),
+                documents=view,
+                conventions=stack_conventions,
+                feedback=feedback,
+            )
+        except LLMOutputError as error:
+            spent = error.input_tokens + error.output_tokens
+            team.charge(spent)
+            tokens_by_model[model] = tokens_by_model.get(model, 0) + spent
+            feedback = ["your answer could not be read; call the tool with the full structure"]
+            continue
+        spent = result.input_tokens + result.output_tokens
+        team.charge(spent)
+        tokens_by_model[model] = tokens_by_model.get(model, 0) + spent
+        draft: ArchitectDraft = result.value
+        architecture, errors = assign_architecture(draft)
+        if architecture is not None:
+            errors = check_architecture(
+                architecture,
+                detail_items=detail_items,
+                test_cases=inputs.cases,
+                known_refs=set(lines),
+                reserved_contexts=profile.workspace.reserved_contexts,
+            )
+        if not errors and architecture is not None:
+            team.set_status(task, TaskStatus.DONE)
+            team.post(
+                "architect",
+                "team",
+                MessageType.DONE,
+                None,
+                f"{len(architecture.model.contexts)} context(s), "
+                f"{len(architecture.plan.slices)} slice(s) ({model})",
+            )
+            return architecture, []
+        feedback = errors
+        team.post("gate", "architect", MessageType.FEEDBACK, None, "; ".join(errors)[:2000])
+    return None, [
+        f"the architect's plan failed its gate {ARCHITECT_ATTEMPTS} times: "
+        + "; ".join(feedback[:5])
+    ]
+
+
+def _open(
+    store: ProjectStore, upstream: dict[str, int], resume: Resume | None
+) -> tuple[Team, dict[str, dict[str, Any]]]:
+    config = get_config(store)
+    if resume is None:
+        team = Team.open(
+            store, CodeStage.CODE, max_rounds=10_000, token_budget=config.impl_token_budget
+        )
+        team.upstream = dict(upstream)
+        return team, {}
+    team, checkpoint = Team.reopen(
+        store, CodeStage.CODE, resume.run_id, 10_000, config.impl_token_budget
+    )
+    if checkpoint.upstream != upstream:
+        raise ResumeError(
+            f"the inputs of {resume.run_id} changed since it ran "
+            f"(then {checkpoint.upstream}, now {upstream}); start a new run"
+        )
+    return team, {k: v for k, v in checkpoint.drafts.items() if v is not None}
+
+
+def run_impl(
+    store: ProjectStore,
+    picker: ModelPicker,
+    sandbox: Sandbox,
+    *,
+    stack: StackChoice | None = None,
+    stacks_dir: Path = STACKS_DIR,
+    resume: Resume | None = None,
+    limits: Limits | None = None,
+) -> ImplResult:
+    """Run the implementation team; commits per green slice and once at the end."""
+    _check_start(store)
+    profile, choice = _stack(store, stacks_dir, stack)
+    inputs = load_inputs(store)
+    lines = design_lines(inputs)
+    stack_conventions = conventions(stacks_dir, profile.id)
+    config = get_config(store)
+    team, saved = _open(store, inputs.versions, resume)
+    code = code_dir(store.path)
+    workspace = workspace_dir(store.path)
+    stack_path = code / "stack.json"
+
+    def commit(paths: Sequence[Path], message: str) -> None:
+        commit_paths(store.root, list(paths), f"code({store.project_id}): {message}")
+
+    tokens_by_model: dict[str, int] = {}
+    if "domain_model" in saved and "slice_plan" in saved:
+        architecture = Architecture(
+            DomainModel.model_validate(saved["domain_model"]),
+            SlicePlan.model_validate(saved["slice_plan"]),
+        )
+    else:
+        found, reasons = _architect(
+            team, picker, inputs, lines, profile, stack_conventions, tokens_by_model
+        )
+        if found is None:
+            team.escalate(reasons)
+            run = team.finish(TeamRunStatus.ESCALATED)
+            return _result(team, run, profile, None, [], {}, tokens_by_model)
+        architecture = found
+        _write_json(stack_path, choice.model_dump(mode="json"))
+        _write_json(code / "domain-model.json", architecture.model.model_dump(mode="json"))
+        (code / "domain-model.md").write_text(
+            domain_model_markdown(architecture.model, architecture.plan), encoding="utf-8"
+        )
+        copy_scaffold(stacks_dir / profile.id, workspace)
+        add_context_folders(workspace, profile, architecture.model)
+        commit(
+            [stack_path, code / "domain-model.json", code / "domain-model.md", workspace],
+            f"domain model {team.run_id} ({profile.id}, {len(architecture.model.contexts)} "
+            f"contexts, {len(architecture.plan.slices)} slices)",
+        )
+    done, stats = stats_from(saved.get("progress"))
+
+    def save(progress: ImplProgress) -> None:
+        drafts = {"domain_model": architecture.model, "slice_plan": architecture.plan}
+        team.save_checkpoint({**drafts, "progress": progress}, {})
+
+    def checkpoint(item: Slice, all_stats: dict[str, SliceStats]) -> None:
+        commit([workspace], f"checkpoint {team.run_id} {item.id}")
+        save(progress_of(done, all_stats))
+
+    save(progress_of(done, stats))
+    context = ImplContext(
+        team=team,
+        picker=picker,
+        sandbox=sandbox,
+        profile=profile,
+        workspace=workspace,
+        architecture=architecture,
+        cases={c.test_id: c for c in inputs.cases},
+        design_lines=lines,
+        conventions=stack_conventions,
+        checkpoint=checkpoint,
+        max_attempts=config.impl_max_attempts,
+        limits=limits or Limits(),
+        stats=stats,
+        tokens_by_model=tokens_by_model,
+    )
+    escalations = run_slices(context, done)
+    if escalations:
+        team.escalate(escalations)
+        run = team.finish(TeamRunStatus.ESCALATED)
+        return _result(team, run, profile, architecture, done, stats, context.tokens_by_model)
+    index = assign_code_units(get_code_index(store), scan_workspace(workspace, profile))
+    index_path = write_code_index(store, index)
+    commit(
+        [index_path, workspace],
+        f"implement {team.run_id} ({profile.id}, {len(architecture.plan.slices)} slices)",
+    )
+    run = team.finish(TeamRunStatus.DONE)
+    result = _result(team, run, profile, architecture, done, stats, context.tokens_by_model)
+    return ImplResult(**{**result.__dict__, "code_units": len(index.units)})
+
+
+def _result(
+    team: Team,
+    run: TeamRun,
+    profile: StackProfile,
+    architecture: Architecture | None,
+    done: Sequence[str],
+    stats: dict[str, SliceStats],
+    tokens_by_model: dict[str, int],
+) -> ImplResult:
+    return ImplResult(
+        status=run.status,
+        run_id=run.run_id,
+        profile=profile.id,
+        slices=tuple(s.id for s in architecture.plan.slices) if architecture else (),
+        done=tuple(done),
+        escalations=tuple(run.escalations),
+        tokens_used=run.tokens_used or 0,
+        stats={k: v.as_dict() for k, v in stats.items()},
+        tokens_by_model=dict(tokens_by_model),
+    )

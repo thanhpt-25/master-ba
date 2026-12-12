@@ -82,3 +82,12 @@ values = ["postgresql"]
 "uvicorn" = "0.56.0"
 "vite" = "8.4.2"
 "vitest" = "5.1.2"
+
+[workspace]
+context_root = "backend/app/{context}"
+context_case = "snake"
+package_marker = "__init__.py"
+unit_test_root = "backend/tests/unit/{context}"
+it_test_root = "backend/tests/it"
+protected = ["backend/requirements*.txt", "backend/constraints.txt", "backend/pyproject.toml", "*/package.json", "*/package-lock.json", "*/tsconfig*.json", "*/eslint.config.mjs", "*/vite.config.ts", "*/playwright.config.ts", "compose.yaml"]
+red_syntax = ["SyntaxError", "IndentationError", "error TS1\\d{3}"]
