@@ -4,7 +4,18 @@ import datetime as dt
 
 import pytest
 
-from implhelpers import OK, d, e2e_tests, green, run, slice_tests, system_green, ut
+from implhelpers import (
+    OK,
+    code_for,
+    d,
+    demo_architecture,
+    e2e_tests,
+    green,
+    run,
+    slice_tests,
+    system_green,
+    ut,
+)
 from masterba.impl.agents import CodeChanges, FileWrite
 from masterba.impl.changes import read_baseline, read_slice_plan
 from masterba.impl.sandbox import FakeSandbox, SandboxStep
@@ -211,3 +222,49 @@ def test_a_dr_run_that_escalates_resumes_as_a_dr_run(chain: ProjectStore) -> Non
     second = run_impl(chain, ok.picker(), again, resume=Resume(first.run_id))
     assert second.status is TeamRunStatus.DONE, second.escalations
     assert second.run_id == first.run_id
+
+
+def test_a_dr_continues_a_run_that_escalated(chain: ProjectStore) -> None:
+    """Spec 44 section 10.3: the DR that fills the gap a run stopped on resumes that run."""
+    from masterba.pipeline.impl import stopped_run
+
+    models = Models(
+        strong=[demo_architecture(), OK, code_for(2), code_for(2)],
+        std=[code_for(1), code_for(2), code_for(2)],
+        light=[slice_tests(1), slice_tests(2)],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1))
+    sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)))
+    for _ in range(4):
+        sandbox.add(
+            run(SandboxStep.TYPECHECK), run(SandboxStep.LINT), run(UNIT, passed=ut(1), failed=ut(2))
+        )
+    first = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert first.status is TeamRunStatus.ESCALATED and first.done == ("SL-01",)
+    change_password_reset(chain)
+    propagated_dr(chain)
+    stopped = stopped_run(chain)
+    assert stopped is not None and stopped.run_id == first.run_id and stopped.done == ("SL-01",)
+    with pytest.raises(Exception, match="inputs of .* changed"):
+        run_impl(chain, happy_models().picker(), FakeSandbox(), resume=Resume(first.run_id))
+    plan = plan_dr(chain, "DR-0001")
+    assert plan.affected == ("SL-02",)
+
+    after = Models(
+        strong=[OK, OK],
+        std=[code_for(2), code_for(3, "order-history")],
+        light=[slice_tests(2), slice_tests(3, "order-history"), e2e_tests()],
+    )
+    again = FakeSandbox()
+    again.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
+    again.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3), *system_green())
+    result = run_impl(chain, after.picker(), again, from_dr="DR-0001")
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.run_id == first.run_id
+    assert sorted(result.done) == ["SL-01", "SL-02", "SL-03"]
+    first_brief = after.fakes["light"].calls[0].user
+    assert first_brief.startswith("## Slice SL-02")  # SL-01 stayed done
+    assert "What changed" not in first_brief  # SL-02 never finished: a full red, as in a new run
+    baseline = read_baseline(chain)
+    assert baseline is not None and baseline.upstream[DETAIL] == 2

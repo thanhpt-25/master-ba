@@ -115,6 +115,26 @@ class ChangeBrief:
 
     changed_tests: frozenset[str]
     notes: dict[str, list[str]]
+    # The slices that ran before and run again; the others in the plan are new work (10.3).
+    redo: frozenset[str] = frozenset()
+    dr_id: str = ""
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "dr_id": self.dr_id,
+            "redo": sorted(self.redo),
+            "changed_tests": sorted(self.changed_tests),
+            "notes": self.notes,
+        }
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> "ChangeBrief":
+        return cls(
+            frozenset(data.get("changed_tests", [])),
+            {k: list(v) for k, v in (data.get("notes") or {}).items()},
+            frozenset(data.get("redo", [])),
+            str(data.get("dr_id", "")),
+        )
 
 
 @dataclass
@@ -281,10 +301,16 @@ def slice_brief(ctx: ImplContext, item: Slice, extra_files: Sequence[str] = ()) 
     return "\n".join(lines)
 
 
+def _is_redo(ctx: ImplContext, item: Slice) -> bool:
+    """True when this slice was built before and the DR makes it run again (spec 44 10.3)."""
+    return ctx.change is not None and item.id in ctx.change.redo
+
+
 def _change_lines(ctx: ImplContext, item: Slice) -> list[str]:
     """The "what changed" block of a slice in a DR run; empty otherwise."""
-    if ctx.change is None:
+    if not _is_redo(ctx, item):
         return []
+    assert ctx.change is not None
     refs = [*item.design_refs, *(ctx.cases[t].item_id for t in item.test_ids if t in ctx.cases)]
     lines = [f"- {ref}: {note}" for ref in refs for note in ctx.change.notes.get(ref, [])]
     tests = sorted(set(item.test_ids) & ctx.change.changed_tests)
@@ -375,7 +401,8 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
     team = ctx.team
     wanted = list(item.test_ids)
     ut_ids = _ut_ids(item, ctx.cases)
-    if ctx.change is not None:  # a DR run: only the changed cases must be written and red
+    if ctx.change is not None and _is_redo(ctx, item):
+        # a DR run: only the changed cases must be written and red
         wanted = [tc for tc in wanted if tc in ctx.change.changed_tests]
         ut_ids = [tc for tc in ut_ids if tc in ctx.change.changed_tests]
     written: list[str] = []
@@ -704,7 +731,9 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
         state = _SliceState(before=snapshot(ctx.workspace, workspace_files(ctx.workspace)))
         try:
             team.set_status(tests_task, TaskStatus.IN_PROGRESS)
-            changed = ctx.change is None or bool(set(item.test_ids) & ctx.change.changed_tests)
+            changed = not _is_redo(ctx, item) or bool(
+                set(item.test_ids) & (ctx.change.changed_tests if ctx.change else set())
+            )
             state.test_files = _red(ctx, item, stats) if changed else []
             state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
             team.set_status(tests_task, TaskStatus.DONE)
@@ -718,7 +747,7 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
                 required,
                 [
                     "The design of this slice changed; update the code to match."
-                    if ctx.change is not None
+                    if _is_redo(ctx, item)
                     else "The tests of this slice fail; write the code that makes them pass."
                 ],
             )
@@ -755,6 +784,8 @@ class ImplProgress(FrozenModel):
     results: dict[str, dict[str, Any]] = Field(default_factory=dict)
     coverage: dict[str, float] = Field(default_factory=dict)
     tokens_by_role: dict[str, int] = Field(default_factory=dict)
+    # A DR applied to this run (spec 44 section 10.3): `ChangeBrief.to_json`, or empty.
+    change: dict[str, Any] = Field(default_factory=dict)
 
 
 def progress_of(
@@ -772,6 +803,7 @@ def progress_of(
         results=dict(ctx.results) if ctx else {},
         coverage=dict(ctx.coverage) if ctx else {},
         tokens_by_role=dict(ctx.tokens_by_role) if ctx else {},
+        change=ctx.change.to_json() if ctx and ctx.change else {},
     )
 
 

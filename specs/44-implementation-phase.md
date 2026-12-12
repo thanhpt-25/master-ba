@@ -373,6 +373,17 @@ The first live run on a copy of PRJ-001 stopped at slice SL-01 because the loop 
 - **Tolerant answers.** `files` and `delete` given as a JSON string (a list written as text) are parsed before the schema check.
 - **Lint of test files.** The nestjs-react scaffold relaxes `@typescript-eslint/no-explicit-any` and `@typescript-eslint/no-unused-vars` (to `warn`) for `*.spec.ts`, `*.it-spec.ts`, `*.test.ts(x)` and `test/**` in backend and frontend, because test doubles often need a cast and the coder may not edit tests, so a leftover variable in a test must not stop a slice. Production code keeps both rules as `error`.
 
+### 10.3 A DR applied to a run that escalated (PR 44.11)
+
+The first live run showed a gap: a run that escalated because the design lacked something (a catalogue of role codes) could not continue after the DR that added it. `--resume` refuses because its inputs changed, `--resume-from-dr` needed a finished run, and a new run is refused because the project already has code.
+
+- **`--resume-from-dr DR-####` finds the stopped run.** When the project has no `code/baseline.json` (no run has finished), the command uses the newest `CODE` run that escalated and has a checkpoint; with none it stops with the old message. It reopens that run (same run id, same checkpoint) instead of opening a new one.
+- **Baseline.** The documents the stopped run started from are the checkpoint's `upstream`; the change set and the affected slices are computed against them exactly as in section 10.1, with the slice plan of the checkpoint. The reopened run records the new document versions as its inputs, so a later plain `--resume` works.
+- **What runs.** Slices the run finished and the DR does not affect stay done. Affected slices that were done run again as in 10.1 (only changed unit cases must be red, a "What changed" block in the briefs). Slices the run had not finished run as in an ordinary run (a full red). The half-written code of the stopped slice is dropped by the restore of section 10.2.
+- **Kept in the checkpoint.** `ImplProgress` gains `change` (the DR id, the slices that run again, the changed test cases and the notes), so a plain `--resume` of this run keeps treating those slices as DR re-runs.
+- **Tokens.** A reopened run counts the tokens of the stopped attempts too (the larger of the checkpoint's and the summary's total), so `tokens_used` no longer drops after a resume.
+- **Done.** The finished run commits `change RUN-#### for DR-#### (...)` and writes `code/baseline.json` like any run. `GET code/changes` and `POST stages/impl/run` accept the same DR in this state. A DR that adds items no slice can take is refused as before.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
