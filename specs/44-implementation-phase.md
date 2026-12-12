@@ -391,6 +391,14 @@ The live run on a copy of PRJ-001 (11 of 17 slices, `docs/live-runs/2026-12-12-i
 - **The test writer is a standard-tier role** (the `e2e-writer` stays light). `MASTERBA_IMPL_TEST_WRITER_MODEL` still pins it.
 - **A failure that lies only in test files goes back to the test writer.** When the type check or the lint step of the green loop fails and every file named in its output is a test file (the `test` layer of the profile), the loop asks the test writer to correct those files, as it answers a coder question (same rules: it may only write test files, every test case must keep its test, and a note starting with `KEEP` means the tests stay). The step then runs again in the same attempt, so the coder does not spend an attempt on errors it may not fix. This happens at most 3 times per slice; after that, or when the test writer changes nothing, the failure goes to the coder as before.
 
+### 10.5 The API of the slices a slice builds on (PR 44.13)
+
+The second live attempt stopped at SL-12 with the same review finding three times. The design item asks to write a view of one's own data to the operation log; the coder never saw the class or the method signature of the logging service, because that service belongs to a slice listed in `depends_on` and to another bounded context, and the brief only showed the files of the slice's own contexts. It guessed method names and cast through `unknown`, then fell back to a console logger. The test writer's invented APIs (SL-04, SL-12) have the same cause.
+
+- **The brief shows the production code of every slice it builds on.** For the slices in `depends_on`, followed transitively, the brief of the test writer and of the coder adds the production files of their bounded contexts (backend layers and frontend folders, not their tests) to the files shown. They come after the slice's own files, so the size limit of the file block drops them first, and the "not shown" line names what was left out.
+- **The brief says why.** A line above the file block tells the agent that these modules exist already, that it must call them by the names they export, and that it may not invent another signature.
+- **Nothing else changes.** The reviewer and the system step keep their own file selection.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
