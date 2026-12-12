@@ -156,7 +156,7 @@ def asking(question: str) -> CodeChanges:
 
 def test_the_coder_asks_the_test_writer_through_the_mailbox(chain: ProjectStore) -> None:
     code, tests = rest()
-    answer = FileChanges(note="The test is right: a locked account must be refused.")
+    answer = FileChanges(note="KEEP: the test is right: a locked account must be refused.")
     dropped = FileChanges(
         files=[FileWrite(path="backend/test/unit/access/slice1.spec.ts", content="it('x');")],
         note="Rewrote it.",
@@ -182,7 +182,7 @@ def test_the_coder_asks_the_test_writer_through_the_mailbox(chain: ProjectStore)
     light, std = models.fakes["light"], models.fakes["std"]
     assert light.calls[1].tool_name == "submit_answer"
     assert "- TC-UT-0001: Why locked?" in light.calls[1].user
-    assert "Answer of the test writer: The test is right" in std.calls[1].user
+    assert "Answer of the test writer: KEEP: the test is right" in std.calls[1].user
     assert "would have no test" in models.fakes["strong"].calls[1].user
     assert "the tests stay as they are" in models.fakes["strong"].calls[1].user
     spec = chain.path / "code/workspace/backend/test/unit/access/slice1.spec.ts"
@@ -196,7 +196,12 @@ def test_a_third_question_is_refused(chain: ProjectStore) -> None:
     models = Models(
         strong=[demo_architecture(), asking("Three?"), OK, OK, OK],
         std=[asking("One?"), asking("Two?"), *code],
-        light=[slice_tests(1), FileChanges(note="Right."), FileChanges(note="Right."), *tests],
+        light=[
+            slice_tests(1),
+            FileChanges(note="KEEP Right."),
+            FileChanges(note="KEEP Right."),
+            *tests,
+        ],
     )
     sandbox = FakeSandbox()
     sandbox.add(run(UNIT, failed=ut(1)))
@@ -210,6 +215,27 @@ def test_a_third_question_is_refused(chain: ProjectStore) -> None:
     assert len(models.fakes["light"].calls) == 6  # with the e2e writer
     types = [m["type"] for m in mailbox(chain, result.run_id)]
     assert types.count("answer") == 2
+
+
+def test_an_answer_with_only_words_is_asked_again(chain: ProjectStore) -> None:
+    code, tests = rest()
+    words = FileChanges(note="Use `as unknown as X` in the test.")
+    models = Models(
+        strong=[demo_architecture(), asking("Three?"), OK, OK, OK],
+        std=[asking("One?"), asking("Two?"), *code],
+        light=[slice_tests(1), words, FileChanges(note="KEEP"), FileChanges(note="KEEP"), *tests],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)))
+    sandbox.add(*passing(1)[:2], run(UNIT, failed=ut(1)))
+    sandbox.add(*passing(1)[:2], run(UNIT, failed=ut(1)))
+    sandbox.add(*green(1))
+    later_slices(sandbox)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    light = models.fakes["light"]
+    assert "Your last answer had no files" in light.calls[2].user
+    assert len(light.calls) == 7  # one more call than without the second ask
 
 
 def test_a_call_that_would_exceed_the_budget_is_not_made(chain: ProjectStore) -> None:
