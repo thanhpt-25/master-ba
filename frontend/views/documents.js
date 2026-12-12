@@ -10,7 +10,11 @@ import { phaseOfDocument, phaseTitle } from "./journey.js";
 import { reviewBox } from "./review.js";
 
 const CHANGES = { added: N_("Added"), removed: N_("Removed"), field_changed: N_("Changed") };
-const KINDS = { structural_change: N_("Structural"), reworded_only: N_("Rewording") };
+const KINDS = {
+  structural_change: N_("Structural"),
+  reworded_only: N_("Rewording"),
+  result_only: N_("Test result"),
+};
 
 function multiline(text) {
   return h("span", { class: "cell-text" }, text);

@@ -1,0 +1,162 @@
+"""Contracts of the Implementation phase (spec 44 sections 2 to 4).
+
+Code assigns every id (`CODE-####`, `BC-##`, `<BC>#<kind>.<n>`, `SL-##`); the model never does.
+"""
+
+from enum import StrEnum
+from typing import Self
+
+from pydantic import Field, model_validator
+
+from masterba.models.base import FrozenModel
+from masterba.models.enums import ItemStatus
+from masterba.models.ids import BcId, CodeId, DomainRef, ItemRef, SliceId, TcId
+
+
+class CodeKind(StrEnum):
+    SOURCE = "source"
+    TEST = "test"
+    CONFIG = "config"
+
+
+class Layer(StrEnum):
+    """The DDD layers of spec 44 (`domain` depends on nothing else)."""
+
+    DOMAIN = "domain"
+    APPLICATION = "application"
+    INFRASTRUCTURE = "infrastructure"
+    INTERFACE = "interface"
+    FRONTEND = "frontend"
+    TEST = "test"
+    OTHER = "other"
+
+
+class CodeUnit(FrozenModel):
+    """One file of the generated workspace. The path is not the id: a moved file keeps its id."""
+
+    id: CodeId
+    path: str = Field(min_length=1, pattern=r"^[^/\\][^\\]*$")
+    kind: CodeKind
+    layer: Layer
+    status: ItemStatus = ItemStatus.ACTIVE
+    design_refs: list[ItemRef] = Field(default_factory=list)
+    test_ids: list[TcId] = Field(default_factory=list)
+    domain_refs: list[DomainRef] = Field(default_factory=list)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class CodeIndex(FrozenModel):
+    """`code/index.json`: every code unit ever assigned, removed ones included."""
+
+    units: list[CodeUnit] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _unique(self) -> Self:
+        ids = [u.id for u in self.units]
+        if len(ids) != len(set(ids)):
+            raise ValueError("duplicate code unit id")
+        paths = [u.path for u in self.units if u.status is ItemStatus.ACTIVE]
+        if len(paths) != len(set(paths)):
+            raise ValueError("two active code units share a path")
+        return self
+
+
+class DomainKind(StrEnum):
+    AGGREGATE = "aggregate"
+    ENTITY = "entity"
+    VALUE_OBJECT = "value_object"
+    EVENT = "event"
+    REPOSITORY = "repository"
+    SERVICE = "service"
+
+
+class DomainElement(FrozenModel):
+    ref: DomainRef
+    kind: DomainKind
+    name: str = Field(min_length=1)
+    description: str = ""
+    # For an aggregate: its invariants; for a repository: the aggregate it stores.
+    invariants: list[str] = Field(default_factory=list)
+    aggregate: DomainRef | None = None
+    design_refs: list[ItemRef] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _kind_matches_ref(self) -> Self:
+        if self.ref.split("#", 1)[1].split(".", 1)[0] != self.kind.value:
+            raise ValueError(f"{self.ref} is not a {self.kind.value}")
+        if self.kind is DomainKind.REPOSITORY and self.aggregate is None:
+            raise ValueError(f"repository {self.ref} names no aggregate")
+        return self
+
+
+class BoundedContext(FrozenModel):
+    id: BcId
+    name: str = Field(min_length=1)
+    description: str = ""
+    elements: list[DomainElement] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _elements_belong(self) -> Self:
+        for element in self.elements:
+            if not element.ref.startswith(f"{self.id}#"):
+                raise ValueError(f"{element.ref} is not in {self.id}")
+        return self
+
+
+class DomainModel(FrozenModel):
+    """`code/domain-model.json`, written by the architect (spec 44 section 4.1)."""
+
+    contexts: list[BoundedContext] = Field(min_length=1)
+
+    def elements(self) -> list[DomainElement]:
+        return [e for c in self.contexts for e in c.elements]
+
+    @model_validator(mode="after")
+    def _refs(self) -> Self:
+        refs = [e.ref for e in self.elements()]
+        if len(refs) != len(set(refs)):
+            raise ValueError("duplicate domain element ref")
+        ids = [c.id for c in self.contexts]
+        if len(ids) != len(set(ids)):
+            raise ValueError("duplicate bounded context id")
+        known = set(refs)
+        for element in self.elements():
+            if element.aggregate is not None and element.aggregate not in known:
+                raise ValueError(f"{element.ref} names an unknown aggregate {element.aggregate}")
+        return self
+
+
+class Slice(FrozenModel):
+    """One vertical slice: a use case, or a screen with its API."""
+
+    id: SliceId
+    title: str = Field(min_length=1)
+    domain_refs: list[DomainRef] = Field(default_factory=list)
+    design_refs: list[ItemRef] = Field(min_length=1)
+    test_ids: list[TcId] = Field(default_factory=list)
+    depends_on: list[SliceId] = Field(default_factory=list)
+
+
+class SlicePlan(FrozenModel):
+    """The order of the TDD work; a slice may depend only on earlier slices."""
+
+    slices: list[Slice] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _order(self) -> Self:
+        seen: set[str] = set()
+        for item in self.slices:
+            if item.id in seen:
+                raise ValueError(f"duplicate slice {item.id}")
+            later = [d for d in item.depends_on if d not in seen]
+            if later:
+                raise ValueError(f"{item.id} depends on later or unknown slices {later}")
+            seen.add(item.id)
+        return self
+
+
+class StackChoice(FrozenModel):
+    """`code/stack.json`: the profile the user picked and its options (spec 44 section 3)."""
+
+    profile: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,39}$")
+    options: dict[str, str] = Field(default_factory=dict)

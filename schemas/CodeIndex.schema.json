@@ -1,0 +1,113 @@
+{
+  "$defs": {
+    "CodeKind": {
+      "enum": [
+        "source",
+        "test",
+        "config"
+      ],
+      "title": "CodeKind",
+      "type": "string"
+    },
+    "CodeUnit": {
+      "additionalProperties": false,
+      "description": "One file of the generated workspace. The path is not the id: a moved file keeps its id.",
+      "properties": {
+        "design_refs": {
+          "items": {
+            "pattern": "^DOC-(?:BRD|SRS|BASIC_DESIGN|DETAIL_DESIGN|TEST_IT|TEST_ST|TEST_UT|TEST_UAT)-\\d{4}#item\\.\\d+$",
+            "type": "string"
+          },
+          "title": "Design Refs",
+          "type": "array"
+        },
+        "domain_refs": {
+          "items": {
+            "pattern": "^BC-\\d{2}#(?:aggregate|entity|value_object|event|repository|service)\\.[1-9]\\d*$",
+            "type": "string"
+          },
+          "title": "Domain Refs",
+          "type": "array"
+        },
+        "id": {
+          "pattern": "^CODE-\\d{4}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/CodeKind"
+        },
+        "layer": {
+          "$ref": "#/$defs/Layer"
+        },
+        "path": {
+          "minLength": 1,
+          "pattern": "^[^/\\\\][^\\\\]*$",
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ItemStatus",
+          "default": "active"
+        },
+        "test_ids": {
+          "items": {
+            "pattern": "^TC-(?:UT|IT|ST|UAT)-\\d{4}$",
+            "type": "string"
+          },
+          "title": "Test Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "kind",
+        "layer",
+        "sha256"
+      ],
+      "title": "CodeUnit",
+      "type": "object"
+    },
+    "ItemStatus": {
+      "enum": [
+        "active",
+        "removed"
+      ],
+      "title": "ItemStatus",
+      "type": "string"
+    },
+    "Layer": {
+      "description": "The DDD layers of spec 44 (`domain` depends on nothing else).",
+      "enum": [
+        "domain",
+        "application",
+        "infrastructure",
+        "interface",
+        "frontend",
+        "test",
+        "other"
+      ],
+      "title": "Layer",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "`code/index.json`: every code unit ever assigned, removed ones included.",
+  "properties": {
+    "units": {
+      "items": {
+        "$ref": "#/$defs/CodeUnit"
+      },
+      "title": "Units",
+      "type": "array"
+    }
+  },
+  "title": "CodeIndex",
+  "type": "object"
+}

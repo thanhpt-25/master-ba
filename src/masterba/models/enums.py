@@ -26,6 +26,17 @@ class ItemStatus(StrEnum):
     REMOVED = "removed"
 
 
+class TestResult(StrEnum):
+    """Outcome of one test case in a sandbox run (spec 44 section 2.4)."""
+
+    __test__ = False  # not a pytest class
+
+    PASSED = "passed"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+    ERROR = "error"
+
+
 class ReqCategory(StrEnum):
     BUSINESS = "business"
     FUNCTIONAL = "functional"

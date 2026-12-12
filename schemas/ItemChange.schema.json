@@ -12,7 +12,8 @@
     "Classification": {
       "enum": [
         "reworded_only",
-        "structural_change"
+        "structural_change",
+        "result_only"
       ],
       "title": "Classification",
       "type": "string"
