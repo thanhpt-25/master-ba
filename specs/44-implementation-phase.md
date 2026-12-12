@@ -381,6 +381,7 @@ The first live run showed a gap: a run that escalated because the design lacked 
 - **Baseline.** The documents the stopped run started from are the checkpoint's `upstream`; the change set and the affected slices are computed against them exactly as in section 10.1, with the slice plan of the checkpoint. The reopened run records the new document versions as its inputs, so a later plain `--resume` works.
 - **What runs.** Slices the run finished and the DR does not affect stay done. Affected slices that were done run again as in 10.1 (only changed unit cases must be red, a "What changed" block in the briefs). Slices the run had not finished run as in an ordinary run (a full red). The half-written code of the stopped slice is dropped by the restore of section 10.2.
 - **Kept in the checkpoint.** `ImplProgress` gains `change` (the DR id, the slices that run again, the changed test cases and the notes), so a plain `--resume` of this run keeps treating those slices as DR re-runs.
+- **Tokens.** A reopened run counts the tokens of the stopped attempts too (the larger of the checkpoint's and the summary's total), so `tokens_used` no longer drops after a resume.
 - **Done.** The finished run commits `change RUN-#### for DR-#### (...)` and writes `code/baseline.json` like any run. `GET code/changes` and `POST stages/impl/run` accept the same DR in this state. A DR that adds items no slice can take is refused as before.
 
 ## 11. Delivery plan (phased PRs)
