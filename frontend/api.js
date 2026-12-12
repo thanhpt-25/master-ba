@@ -29,6 +29,7 @@ export const SERVER_TEXT = [
   N_("days is 7, 30 or 90"),
   N_("no checkpoint for this slice"),
   N_("no code yet"),
+  N_("nothing to re-run"),
   N_("no domain model yet"),
   N_("no such file"),
   N_("no such slice"),

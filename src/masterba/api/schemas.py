@@ -67,6 +67,7 @@ class StackBody(Body):
 class RunImplBody(Body):
     resume: str | None = Field(default=None, pattern=r"^RUN-\d{4}$")
     stack: StackBody | None = None
+    from_dr: str | None = Field(default=None, pattern=r"^DR-\d{4}$")
 
 
 class PropagationModeBody(Body):

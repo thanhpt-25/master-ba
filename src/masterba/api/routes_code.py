@@ -33,11 +33,17 @@ from masterba.impl.stack import (
 from masterba.impl.tiers import ModelPicker
 from masterba.impl.workspace import code_dir
 from masterba.models import StackChoice
+from masterba.models.enums import DrStatus
 from masterba.pipeline import Resume, impl_summary, run_impl, start_problem
-from masterba.pipeline.impl import check_start
+from masterba.pipeline.impl import check_review, check_start, plan_dr
 from masterba.rendering.code_report import code_report_bytes, code_report_filename
 from masterba.review import ReviewError
-from masterba.trace_store import InvalidDocumentError, ProjectStore, get_code_index
+from masterba.trace_store import (
+    InvalidDocumentError,
+    ProjectStore,
+    get_code_index,
+    list_decision_records,
+)
 from masterba.trace_store.git import commit_paths
 
 router = APIRouter(prefix="/api")
@@ -149,6 +155,7 @@ def _impl_work(
     store: ProjectStore,
     choice: StackChoice | None,
     resume: str | None,
+    from_dr: str | None = None,
 ) -> Callable[[], dict[str, Any]]:
     factory = metered(app, user, store.project_id, "stage:impl")
     sandbox_for = _sandbox_for(app)
@@ -167,6 +174,7 @@ def _impl_work(
             stacks_dir=STACKS_DIR,
             resume=Resume(resume) if resume else None,
             templates_root=settings.templates,
+            from_dr=from_dr,
         )
         return impl_summary(result)
 
@@ -190,7 +198,18 @@ def run_impl_stage(
         raise HTTPException(
             status_code=409, detail=f"a job is already running for {busy.project_id}"
         )
-    if not body.resume:
+    if body.from_dr and not body.resume:
+        try:
+            change = plan_dr(store, body.from_dr)
+            check_review(store)
+        except (InvalidDocumentError, ReviewError, FileNotFoundError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if change.uncovered:
+            items = ", ".join(change.uncovered)
+            raise HTTPException(status_code=400, detail=f"adds items no slice covers: {items}")
+        if not change.affected:
+            raise HTTPException(status_code=400, detail="nothing to re-run")
+    elif not body.resume:
         try:  # refused at once rather than as a failed job
             check_start(store)
         except (InvalidDocumentError, ReviewError) as exc:
@@ -203,12 +222,28 @@ def run_impl_stage(
     problem = _docker_problem(app)
     if problem is not None:
         raise HTTPException(status_code=503, detail=problem)
-    work = _impl_work(app, user, store, choice, body.resume)
+    work = _impl_work(app, user, store, choice, body.resume, body.from_dr)
     try:
         job = app.jobs.submit(store.project_id, "stage:impl", work, user.name)
     except JobBusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return job.to_json()
+
+
+@router.get("/projects/{pid}/code/changes", dependencies=[Viewer])
+def code_changes(store: Store) -> list[dict[str, Any]]:
+    """Propagated DRs that change what the code is built from, with the slices they affect."""
+    out: list[dict[str, Any]] = []
+    for dr in list_decision_records(store):
+        if dr.status is not DrStatus.PROPAGATED:
+            continue
+        try:
+            change = plan_dr(store, dr.id)
+        except InvalidDocumentError:
+            return []  # no finished code run yet
+        if change.affected or change.uncovered:
+            out.append({**change.to_json(), "description": dr.description})
+    return out
 
 
 @router.get("/projects/{pid}/code/runs", dependencies=[Viewer])

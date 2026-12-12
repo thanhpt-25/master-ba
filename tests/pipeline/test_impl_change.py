@@ -1,0 +1,213 @@
+"""A Decision Record re-runs only the slices it affects (spec 44 section 10.1)."""
+
+import datetime as dt
+
+import pytest
+
+from implhelpers import OK, d, e2e_tests, green, run, slice_tests, system_green, ut
+from masterba.impl.agents import CodeChanges, FileWrite
+from masterba.impl.changes import read_baseline, read_slice_plan
+from masterba.impl.sandbox import FakeSandbox, SandboxStep
+from masterba.models import DecisionRecord, DetailDesignContent, TestSpecContent
+from masterba.models.enums import DrStatus, DrTrigger, TeamRunStatus
+from masterba.pipeline import Resume, run_impl
+from masterba.pipeline.impl import NothingToRerunError, plan_dr
+from masterba.trace_store import (
+    ProjectStore,
+    add_decision_record,
+    add_document,
+    get_code_index,
+    get_document,
+    query_impact,
+)
+from pipeline.test_impl_pipeline import NEST, Models, happy_models, happy_sandbox
+
+UNIT = SandboxStep.TEST_UNIT
+DETAIL, UT_DOC = "DOC-DETAIL_DESIGN-0001", "DOC-TEST_UT-0001"
+
+
+def first_run(chain: ProjectStore) -> str:
+    result = run_impl(chain, happy_models().picker(), happy_sandbox(), stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    return result.run_id
+
+
+def new_version(store: ProjectStore, doc_id: str, edit: object) -> int:
+    doc, content = get_document(store, doc_id)
+    version = doc.version + 1
+    revised = doc.model_copy(
+        update={
+            "version": version,
+            "content_ref": f"json/{doc.type.value.lower()}/{doc_id}.v{version}.json",
+            "render_ref": None,
+        }
+    )
+    assert callable(edit)
+    add_document(store, revised, edit(content))
+    return version
+
+
+def change_password_reset(store: ProjectStore) -> None:
+    """The reset link now lives 5 minutes (a number: a structural change) in item 3 and UT-0003."""
+
+    def detail(content: DetailDesignContent) -> DetailDesignContent:
+        items = [
+            i.model_copy(update={"spec": i.spec + " The reset link expires after 5 minutes."})
+            if i.item_id == d(3)
+            else i
+            for i in content.items
+        ]
+        return content.model_copy(update={"items": items})
+
+    def tests(content: TestSpecContent) -> TestSpecContent:
+        items = [
+            c.model_copy(update={"expected": c.expected + " The link is dead after 5 minutes."})
+            if c.test_id == "TC-UT-0003"
+            else c
+            for c in content.items
+        ]
+        return content.model_copy(update={"items": items})
+
+    new_version(store, DETAIL, detail)
+    new_version(store, UT_DOC, tests)
+
+
+def propagated_dr(store: ProjectStore, dr_id: str = "DR-0001") -> None:
+    add_decision_record(
+        store,
+        DecisionRecord(
+            id=dr_id,
+            date=dt.date(2026, 12, 12),
+            trigger=DrTrigger.DESIGN_CHANGE,
+            description="The reset link expires after 5 minutes.",
+            decision="Approved.",
+            impacted_items=[d(3)],
+            affected_documents=[DETAIL, UT_DOC],
+            status=DrStatus.PROPAGATED,
+            approver="Neo",
+        ),
+    )
+
+
+def test_the_impact_of_a_design_item_reaches_its_code_units(chain: ProjectStore) -> None:
+    first_run(chain)
+    reached = {n.node_id: n.link_type for n in query_impact(chain, d(1))}
+    code = {k: v for k, v in reached.items() if k.startswith("CODE-")}
+    assert set(code.values()) == {"implements", "tests"}
+    units = {u.id: u for u in get_code_index(chain).units}
+    assert all(d(1) in units[c].design_refs for c, kind in code.items() if kind == "implements")
+    tests = {
+        n.node_id: n.link_type
+        for n in query_impact(chain, get_document(chain, UT_DOC)[1].items[0].item_id)
+        if n.node_id.startswith("CODE-")
+    }
+    assert "tests" in tests.values()
+
+
+def test_a_dr_re_runs_only_the_slices_it_affects(chain: ProjectStore) -> None:
+    first = first_run(chain)
+    baseline = read_baseline(chain)
+    assert baseline is not None and baseline.run_id == first
+    assert read_slice_plan(chain) is not None
+    change_password_reset(chain)
+    propagated_dr(chain)
+    plan = plan_dr(chain, "DR-0001")
+    assert plan.affected == ("SL-02",) and plan.uncovered == ()
+    assert plan.changed_tests == {"TC-UT-0003"}
+
+    models = Models(
+        strong=[OK],
+        std=[
+            CodeChanges(
+                files=[
+                    FileWrite(
+                        path="backend/src/access/application/slice2.service.ts",
+                        content=f"// @trace {d(3)}\nexport class Slice2 {{ ttl = 300; }}\n",
+                    )
+                ]
+            )
+        ],
+        light=[slice_tests(2), e2e_tests()],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, passed=ut(1, 3), failed=ut(2)), *green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, from_dr="DR-0001")
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.run_id != first
+    assert list(result.stats) == ["SL-02"]
+    assert sorted(result.done) == ["SL-01", "SL-02", "SL-03"]
+    assert "reset link expires after 5 minutes" in models.fakes["std"].calls[0].user
+    assert "What changed" in models.fakes["light"].calls[0].user
+    after = read_baseline(chain)
+    assert after is not None and after.run_id == result.run_id
+    assert after.upstream[DETAIL] == 2
+    with pytest.raises(NothingToRerunError):
+        run_impl(chain, models.picker(), FakeSandbox(), from_dr="DR-0001")
+
+
+def test_a_dr_that_changes_nothing_the_code_uses_re_runs_nothing(chain: ProjectStore) -> None:
+    first_run(chain)
+    propagated_dr(chain)
+    before = sorted(p.name for p in (chain.path / "runs").glob("RUN-*"))
+    with pytest.raises(NothingToRerunError):
+        run_impl(chain, happy_models().picker(), FakeSandbox(), from_dr="DR-0001")
+    assert sorted(p.name for p in (chain.path / "runs").glob("RUN-*")) == before
+
+
+def test_only_a_propagated_dr_applies_and_code_must_exist(chain: ProjectStore) -> None:
+    from masterba.trace_store import InvalidDocumentError
+
+    propagated_dr(chain)
+    with pytest.raises(InvalidDocumentError, match="no finished code run"):
+        plan_dr(chain, "DR-0001")
+    first_run(chain)
+    add_decision_record(
+        chain,
+        DecisionRecord(
+            id="DR-0002",
+            date=dt.date(2026, 12, 12),
+            trigger=DrTrigger.DESIGN_CHANGE,
+            description="Pending.",
+            impacted_items=[d(3)],
+            affected_documents=[DETAIL],
+            status=DrStatus.PROPOSED,
+        ),
+    )
+    with pytest.raises(InvalidDocumentError, match="only a propagated DR"):
+        plan_dr(chain, "DR-0002")
+
+
+def test_a_dr_run_that_escalates_resumes_as_a_dr_run(chain: ProjectStore) -> None:
+    first_run(chain)
+    change_password_reset(chain)
+    propagated_dr(chain)
+    from masterba.llm import LLMOutputError
+
+    unusable: list[object] = [LLMOutputError("x", 1, 1)] * 2
+    stuck = Models(strong=list(unusable), std=list(unusable), light=[slice_tests(2)])
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, passed=ut(1, 3), failed=ut(2)))
+    for _ in range(4):
+        sandbox.add(run(SandboxStep.TYPECHECK), run(SandboxStep.LINT), run(UNIT, failed=ut(2)))
+    first = run_impl(chain, stuck.picker(), sandbox, from_dr="DR-0001")
+    assert first.status is TeamRunStatus.ESCALATED
+    assert sorted(first.done) == ["SL-01", "SL-03"]
+    ok = Models(
+        strong=[OK],
+        std=[
+            CodeChanges(
+                files=[
+                    FileWrite(
+                        path="backend/src/access/application/slice2.service.ts",
+                        content=f"// @trace {d(3)}\nexport class Slice2 {{ ttl = 300; }}\n",
+                    )
+                ]
+            )
+        ],
+        light=[slice_tests(2), e2e_tests()],
+    )
+    again = FakeSandbox()
+    again.add(run(UNIT, passed=ut(1, 3), failed=ut(2)), *green(1, 2, 3), *system_green())
+    second = run_impl(chain, ok.picker(), again, resume=Resume(first.run_id))
+    assert second.status is TeamRunStatus.DONE, second.escalations
+    assert second.run_id == first.run_id

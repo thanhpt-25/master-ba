@@ -240,3 +240,49 @@ def test_an_escalated_run_is_listed_with_its_slices_and_can_be_resumed(
     [again] = viewer.get(f"{P}/code/runs").json()
     assert again["status"] == "done" and again["resumable"] is False
     assert [s["state"] for s in again["slices"]] == ["done"] * 3
+
+
+def test_a_propagated_dr_is_listed_and_applied_through_the_api(
+    seeded_root: Path, frontend: Path
+) -> None:
+    from implhelpers import d
+    from masterba.impl.agents import CodeChanges, FileWrite
+    from masterba.trace_store import ProjectStore
+    from pipeline.test_impl_change import change_password_reset, propagated_dr
+
+    models = happy_models()
+    second = FakeSandbox()
+    second.add(run(UNIT, passed=ut(1, 3), failed=ut(2)), *green(1, 2, 3), *system_green())
+    app = build(seeded_root, frontend, models, [happy_sandbox(), second])
+    share(app)
+    run_to_done(app)
+    viewer, approver = sign_in(app, "viewer"), sign_in(app, "approver")
+    assert viewer.get(f"{P}/code/changes").json() == []
+    store = ProjectStore(seeded_root / "projects", "PRJ-001")
+    change_password_reset(store)
+    propagated_dr(store)
+    [listed] = viewer.get(f"{P}/code/changes").json()
+    assert listed["dr_id"] == "DR-0001" and listed["affected"] == ["SL-02"]
+
+    nothing = approver.post(f"{P}/stages/impl/run", json={"from_dr": "DR-0009"})
+    assert nothing.status_code == 404
+    models.fakes["strong"] = FakeLLM([OK])
+    models.fakes["light"] = FakeLLM([slice_tests(2), e2e_tests()])
+    code = CodeChanges(
+        files=[
+            FileWrite(
+                path="backend/src/access/application/slice2.service.ts",
+                content=f"// @trace {d(3)}\nexport class Slice2 {{ ttl = 300; }}\n",
+            )
+        ]
+    )
+    models.fakes["std"] = FakeLLM([code])
+    started = approver.post(f"{P}/stages/impl/run", json={"from_dr": "DR-0001"})
+    assert started.status_code == 202, started.text
+    job = wait_for(app, approver, started.json()["id"])
+    assert job["status"] == "done" and job["result"]["status"] == "done"
+    assert viewer.get(f"{P}/code/changes").json() == []
+    triggers = {r["run_id"]: r["trigger"] for r in viewer.get(f"{P}/code/runs").json()}
+    assert sorted(triggers.values()) == ["DR-0001", "initial"]
+    again = approver.post(f"{P}/stages/impl/run", json={"from_dr": "DR-0001"})
+    assert again.status_code == 400 and "nothing to re-run" in again.json()["detail"]

@@ -20,6 +20,15 @@ from masterba.impl.architecture import (
     check_architecture,
     domain_model_markdown,
 )
+from masterba.impl.changes import (
+    ChangePlan,
+    change_set,
+    plan_change,
+    read_baseline,
+    read_slice_plan,
+    write_baseline,
+    write_slice_plan,
+)
 from masterba.impl.index import assign_code_units
 from masterba.impl.report import build_report, record_results, write_report
 from masterba.impl.sandbox import Limits, Sandbox
@@ -44,7 +53,7 @@ from masterba.models import (
     TestCaseItem,
     TestSpecContent,
 )
-from masterba.models.enums import CodeStage, ItemStatus, ReviewStage, TeamRunStatus
+from masterba.models.enums import CodeStage, DrStatus, ItemStatus, ReviewStage, TeamRunStatus
 from masterba.pipeline.basic import DESIGN_DOC_ID, IT_DOC_ID, ST_DOC_ID
 from masterba.pipeline.detail import DETAIL_DOC_ID, UT_DOC_ID
 from masterba.pipeline.stage import Resume, document_exists
@@ -52,6 +61,7 @@ from masterba.rendering.project import render_to_project
 from masterba.review.gates import ReviewError, phase_state
 from masterba.team import RecordingLLM, ResumeError, Team
 from masterba.team.impl_loop import (
+    ChangeBrief,
     ImplContext,
     ImplProgress,
     SliceStats,
@@ -66,6 +76,7 @@ from masterba.trace_store import (
     ProjectStore,
     get_code_index,
     get_config,
+    get_decision_record,
     get_document,
     write_code_index,
 )
@@ -156,17 +167,52 @@ def documents_view(inputs: Inputs, lines: dict[str, str]) -> str:
     )
 
 
-def check_start(store: ProjectStore) -> None:
-    """Raise when the stage may not start: detail phase in review, or code already generated."""
+def check_review(store: ProjectStore) -> None:
+    """Raise when the detail phase is in review: its documents are not approved yet."""
     if get_config(store).review_gates and phase_state(store, ReviewStage.DETAIL) == "in_review":
         raise ReviewError(
             "the detail phase is in review; approve it first: masterba review approve "
             f"--project {store.project_id} --stage {ReviewStage.DETAIL.value} --by NAME"
         )
+
+
+def check_start(store: ProjectStore) -> None:
+    """Raise when the stage may not start: detail phase in review, or code already generated."""
+    check_review(store)
     if get_code_index(store).units:
         raise InvalidDocumentError(
             "this project already has code; a change goes through a Decision Record"
         )
+
+
+class NothingToRerunError(InvalidDocumentError):
+    """The Decision Record changed nothing the code is built from."""
+
+
+def plan_dr(store: ProjectStore, dr_id: str) -> ChangePlan:
+    """The slices a propagated DR affects (spec 44 section 10.1); refuses when it cannot run."""
+    dr = get_decision_record(store, dr_id)
+    if dr.status is not DrStatus.PROPAGATED:
+        raise InvalidDocumentError(
+            f"{dr_id} is {dr.status.value}; only a propagated DR can be applied"
+        )
+    baseline, plan = read_baseline(store), read_slice_plan(store)
+    if baseline is None or plan is None or not get_code_index(store).units:
+        raise InvalidDocumentError("this project has no finished code run; run `masterba run impl`")
+    found = change_set(store, baseline.upstream, (*REQUIRED_DOCS, *OPTIONAL_DOCS))
+    return plan_change(dr_id, plan, found)
+
+
+def _checked_change(store: ProjectStore, dr_id: str) -> ChangePlan:
+    change = plan_dr(store, dr_id)
+    if change.uncovered:
+        raise InvalidDocumentError(
+            f"{dr_id} adds items no slice covers ({', '.join(change.uncovered)}); "
+            "the architect does not re-plan yet"
+        )
+    if not change.affected:
+        raise NothingToRerunError(f"{dr_id} changed no design item or test case of the code")
+    return change
 
 
 def start_problem(store: ProjectStore) -> str | None:
@@ -275,12 +321,16 @@ def _architect(
 
 
 def _open(
-    store: ProjectStore, upstream: dict[str, int], resume: Resume | None
+    store: ProjectStore, upstream: dict[str, int], resume: Resume | None, trigger: str = "initial"
 ) -> tuple[Team, dict[str, dict[str, Any]]]:
     config = get_config(store)
     if resume is None:
         team = Team.open(
-            store, CodeStage.CODE, max_rounds=10_000, token_budget=config.impl_token_budget
+            store,
+            CodeStage.CODE,
+            max_rounds=10_000,
+            token_budget=config.impl_token_budget,
+            trigger=trigger,
         )
         team.upstream = dict(upstream)
         return team, {}
@@ -305,19 +355,32 @@ def run_impl(
     resume: Resume | None = None,
     limits: Limits | None = None,
     templates_root: Path | None = None,
+    from_dr: str | None = None,
 ) -> ImplResult:
     """Run the implementation team; commits per green slice and once at the end.
+
+    `from_dr` applies a propagated Decision Record to existing code: only the affected slices
+    run (spec 44 section 10.1). A resumed run that was started that way continues as one.
 
     A run that reaches `done` writes its report and the test results as new versions of the
     test specifications, rendered when `templates_root` is given.
     """
-    check_start(store)
+    if from_dr is None and resume is None:
+        check_start(store)
+    else:
+        check_review(store)
     profile, choice = _stack(store, stacks_dir, stack)
     inputs = load_inputs(store)
     lines = design_lines(inputs)
     stack_conventions = conventions(stacks_dir, profile.id)
     config = get_config(store)
-    team, saved = _open(store, inputs.versions, resume)
+    change: ChangePlan | None = None
+    if from_dr is not None and resume is None:
+        change = _checked_change(store, from_dr)
+    team, saved = _open(store, inputs.versions, resume, from_dr or "initial")
+    if resume is not None and team.trigger.startswith("DR-"):
+        from_dr = team.trigger
+        change = _checked_change(store, from_dr)
     code = code_dir(store.path)
     workspace = workspace_dir(store.path)
     stack_path = code / "stack.json"
@@ -332,6 +395,13 @@ def run_impl(
         architecture = Architecture(
             DomainModel.model_validate(saved["domain_model"]),
             SlicePlan.model_validate(saved["slice_plan"]),
+        )
+    elif change is not None:  # a new DR run keeps the model and takes the refreshed plan
+        architecture = Architecture(
+            DomainModel.model_validate_json(
+                (code / "domain-model.json").read_text(encoding="utf-8")
+            ),
+            change.plan,
         )
     else:
         found, reasons = _architect(
@@ -349,12 +419,21 @@ def run_impl(
         )
         copy_scaffold(stacks_dir / profile.id, workspace)
         add_context_folders(workspace, profile, architecture.model)
+        plan_file = write_slice_plan(store, architecture.plan)
         commit(
-            [stack_path, code / "domain-model.json", code / "domain-model.md", workspace],
+            [
+                stack_path,
+                code / "domain-model.json",
+                code / "domain-model.md",
+                plan_file,
+                workspace,
+            ],
             f"domain model {team.run_id} ({profile.id}, {len(architecture.model.contexts)} "
             f"contexts, {len(architecture.plan.slices)} slices)",
         )
     done, stats = stats_from(saved.get("progress"))
+    if change is not None and not saved:
+        done = [i.id for i in architecture.plan.slices if i.id not in change.affected]
     system = system_stats_from(saved_progress.system)
     system_done = saved_progress.system_done
 
@@ -386,6 +465,7 @@ def run_impl(
         results=dict(saved_progress.results),
         coverage=dict(saved_progress.coverage),
         tokens_by_role=tokens_by_role,
+        change=ChangeBrief(change.changed_tests, change.notes) if change else None,
     )
     save(progress_of(done, stats, system.as_dict(), system_done, context))
     escalations = run_slices(context, done)
@@ -420,10 +500,14 @@ def run_impl(
         run_at=run_at,
     )
     report_file = write_report(store, report)
-    commit(
-        [index_path, workspace, report_file],
-        f"implement {team.run_id} ({profile.id}, {len(architecture.plan.slices)} slices)",
-    )
+    baseline_file = write_baseline(store, team.run_id, inputs.versions)
+    paths = [index_path, workspace, report_file, baseline_file]
+    if change is not None:
+        paths.append(write_slice_plan(store, architecture.plan))
+        message = f"change {team.run_id} for {from_dr} ({len(change.affected)} slices re-run)"
+    else:
+        message = f"implement {team.run_id} ({profile.id}, {len(architecture.plan.slices)} slices)"
+    commit(paths, message)
     test_docs = [d for d in TEST_DOCS if d in inputs.versions]
     recorded = record_results(store, test_docs, context.results, team.run_id, run_at)
     if templates_root is not None:

@@ -1123,4 +1123,11 @@ export const JA = {
   "no such slice": "そのスライスはありません。",
   "the code is larger than 100 MB": "コードが 100 MB を超えています。",
   "the project already has code; the stack is fixed": "このプロジェクトにはすでにコードがあるため、スタックは変更できません。",
+  "Needs a new run: the architect does not re-plan yet.": "新しい実行が必要です（アーキテクトはまだ再計画しません）。",
+  "Apply to the code": "コードに反映",
+  "Decision records waiting for the code": "コードへの反映待ちの変更管理票",
+  "Only the slices a record affects are run again.": "変更管理票が影響するスライスだけを再実行します。",
+  "Record": "票",
+  "Affected slices": "影響するスライス",
+  "nothing to re-run": "再実行する対象はありません。",
 };

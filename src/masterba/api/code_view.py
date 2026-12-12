@@ -142,6 +142,7 @@ def runs(store: ProjectStore) -> list[dict[str, Any]]:
         out.append(
             {
                 "run_id": summary.get("run_id"),
+                "trigger": summary.get("trigger", "initial"),
                 "status": summary.get("status"),
                 "escalations": summary.get("escalations") or [],
                 "tokens_used": summary.get("tokens_used"),

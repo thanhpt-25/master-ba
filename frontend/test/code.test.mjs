@@ -61,3 +61,9 @@ test("options start at the saved value, else the first value", () => {
   assert.equal(optionsOf(profile, null)[0].value, "react");
   assert.equal(optionsOf(profile, { options: { frontend: "none" } })[0].value, "none");
 });
+
+test("a change line names the slices and the items no slice covers", async () => {
+  const { changeLine } = await import("../views/code.js");
+  assert.equal(changeLine({ affected: ["SL-02"], uncovered: [] }), "SL-02");
+  assert.equal(changeLine({ affected: [], uncovered: ["DOC-X#item.1"] }), "- (DOC-X#item.1)");
+});

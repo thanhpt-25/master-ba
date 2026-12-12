@@ -97,6 +97,24 @@ function stackPanel(state, picked, canAct, redraw) {
     h("div", { class: "card-grid" }, cards));
 }
 
+// Propagated Decision Records that change what the code was built from (spec 44 section 10.1).
+export function changeLine(change) {
+  const slices = change.affected.length ? change.affected.join(", ") : "-";
+  return change.uncovered.length ? `${slices} (${change.uncovered.join(", ")})` : slices;
+}
+
+function changesPanel(changes, canAct, busy, apply) {
+  if (!changes.length) return null;
+  const rows = changes.map((c) => [
+    h("code", {}, c.dr_id), c.description, changeLine(c),
+    c.uncovered.length ? t("Needs a new run: the architect does not re-plan yet.") : h("button", { type: "button", disabled: !canAct || busy, onClick: () => apply(c.dr_id) }, t("Apply to the code")),
+  ]);
+  return h("section", { class: "panel", "aria-labelledby": "changes-title" },
+    h("h2", { id: "changes-title" }, t("Decision records waiting for the code")),
+    h("p", { class: "muted" }, t("Only the slices a record affects are run again.")),
+    table([t("Record"), t("Change"), t("Affected slices"), ""], rows, t("Decision records waiting for the code")));
+}
+
 function sliceTable(run) {
   if (!run?.slices?.length) return empty(t("No slices yet. The architect plans them at the start of a run."));
   const rows = run.slices.map((s) => [
@@ -193,9 +211,20 @@ export async function render({ main, api, params, me, toast }) {
     ]);
     const job = jobs.find((j) => j.kind === "stage:impl") ?? null;
     const files = await api.get(`${pidPath}/code/tree`);
+    const changes = await api.get(`${pidPath}/code/changes`).catch(() => []);
     const report = await api.get(`${pidPath}/code/report`).catch(() => null);
     const model = await api.get(`${pidPath}/code/domain-model`).catch(() => null);
-    return { state, runs, job, files, report, model };
+    return { state, runs, job, files, report, model, changes };
+  }
+
+  async function applyChange(drId) {
+    try {
+      await api.post(`${pidPath}/stages/impl/run`, { from_dr: drId });
+      toast(t("Started {phase}", { phase: t("Implementation") }));
+      await refresh();
+    } catch (error) {
+      toast(error.message, "error");
+    }
   }
 
   async function start(resume) {
@@ -224,6 +253,7 @@ export async function render({ main, api, params, me, toast }) {
       h("div", { class: "page-actions" }, button),
       !canAct ? h("p", { class: "muted" }, t("Only an approver can start a run.")) : null,
       blocked && !resumable && reason ? h("p", { class: "muted", role: "status" }, reason) : null,
+      changesPanel(data.changes, canAct, active, applyChange),
       stackPanel(data.state, picked, canAct, draw),
       jobPanel(data.job),
       h("section", { class: "panel", "aria-labelledby": "slices-title" }, h("h2", { id: "slices-title" }, t("Slices")), sliceTable(data.runs[0])),
