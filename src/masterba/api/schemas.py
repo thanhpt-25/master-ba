@@ -57,6 +57,18 @@ class RunStageBody(Body):
     rounds: int | None = Field(default=None, ge=1, le=20)
 
 
+class StackBody(Body):
+    """`PUT code/stack` and the optional stack of `stages/impl/run` (spec 44 section 8.1)."""
+
+    profile: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,39}$")
+    options: dict[str, str] = Field(default_factory=dict)
+
+
+class RunImplBody(Body):
+    resume: str | None = Field(default=None, pattern=r"^RUN-\d{4}$")
+    stack: StackBody | None = None
+
+
 class PropagationModeBody(Body):
     propagation_mode: PropagationMode
 

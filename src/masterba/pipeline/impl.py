@@ -156,7 +156,8 @@ def documents_view(inputs: Inputs, lines: dict[str, str]) -> str:
     )
 
 
-def _check_start(store: ProjectStore) -> None:
+def check_start(store: ProjectStore) -> None:
+    """Raise when the stage may not start: detail phase in review, or code already generated."""
     if get_config(store).review_gates and phase_state(store, ReviewStage.DETAIL) == "in_review":
         raise ReviewError(
             "the detail phase is in review; approve it first: masterba review approve "
@@ -166,6 +167,18 @@ def _check_start(store: ProjectStore) -> None:
         raise InvalidDocumentError(
             "this project already has code; a change goes through a Decision Record"
         )
+
+
+def start_problem(store: ProjectStore) -> str | None:
+    """Why `run impl` cannot start now (missing documents included), or None when it can."""
+    missing = [d for d in REQUIRED_DOCS if not document_exists(store, d)]
+    if missing:
+        return f"{', '.join(missing)} does not exist; run the earlier stages first"
+    try:
+        check_start(store)
+    except (InvalidDocumentError, ReviewError) as error:
+        return str(error)
+    return None
 
 
 def stack_of(store: ProjectStore) -> str:
@@ -298,7 +311,7 @@ def run_impl(
     A run that reaches `done` writes its report and the test results as new versions of the
     test specifications, rendered when `templates_root` is given.
     """
-    _check_start(store)
+    check_start(store)
     profile, choice = _stack(store, stacks_dir, stack)
     inputs = load_inputs(store)
     lines = design_lines(inputs)
@@ -427,6 +440,26 @@ def run_impl(
             "results_written": tuple(f"{d} v{v}" for d, v in recorded),
         }
     )
+
+
+def impl_summary(result: ImplResult) -> dict[str, Any]:
+    """The run as plain data: the CLI prints it and the API returns it as the job result."""
+    return {
+        "stage": "CODE",
+        "status": result.status.value,
+        "run_id": result.run_id,
+        "profile": result.profile,
+        "slices": list(result.slices),
+        "done": list(result.done),
+        "escalations": list(result.escalations),
+        "tokens_used": result.tokens_used,
+        "tokens_by_model": result.tokens_by_model,
+        "slice_stats": result.stats,
+        "code_units": result.code_units,
+        "system": result.system,
+        "report": result.report,
+        "results_written": list(result.results_written),
+    }
 
 
 def _result(

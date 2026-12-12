@@ -171,6 +171,7 @@ needing attention), `#/admin-projects`, `#/audit` (filters, paging, CSV) and the
 | Sharing | `GET /projects/{pid}/access`, `POST /projects/{pid}/members`, `DELETE /projects/{pid}/members/{name}`, `POST /projects/{pid}/owner` |
 | Projects | `GET/POST /projects`, `GET /projects/{pid}`, `POST /projects/{pid}/intake` (`.txt`, `.md`, `.docx`, `.pdf`, `.xlsx`; a binary file passes `check_upload` and is converted at once, the response names the stored `.md`), `GET /projects/{pid}/intake` (name, size, lines) and `GET /projects/{pid}/intake/{name}` (text; viewer) |
 | Stage runs | `POST /projects/{pid}/stages/{stage}/run` (returns `202` and a job), `GET /projects/{pid}/jobs`, `GET /jobs/{job_id}` |
+| Implementation (spec 44) | `GET/PUT /projects/{pid}/code/stack`, `POST /projects/{pid}/stages/impl/run` (a job; `503` with the reason when Docker cannot be reached), `GET /projects/{pid}/code/runs`, `code/tree`, `code/file?path=`, `code/slice-diff?run=&slice=`, `code/domain-model`, `code/report`, `code/report.xlsx`, `code/zip`; the project tab 実装 reads them |
 | Documents | `GET /projects/{pid}/documents`, `.../documents/{doc_id}`, `.../documents/{doc_id}/preview` (the default workbook layout as JSON, spec 19 section 14), `.../documents/{doc_id}/xlsx`, `.../documents/{doc_id}/diff` |
 | Runs and activity | `GET /projects/{pid}/runs`, `.../runs/{run_id}`, `.../activity` |
 | Trace | `GET /projects/{pid}/requirements`, `.../rtm/{req_id}`, `.../links`, `.../impact` |

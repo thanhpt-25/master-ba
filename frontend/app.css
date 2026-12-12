@@ -1438,6 +1438,16 @@ svg.chart .bar-group.hover .hit { fill: color-mix(in oklab, var(--ink) 6%, trans
   .usage-banner a { margin-left: 0; }
 }
 
+/* Implementation tab (spec 44 section 8.1) */
+.code-tab > .page-actions { margin-bottom: var(--s3); }
+.card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--s3); }
+.card-grid .vcard.selected { border-color: var(--accent); }
+.split { display: grid; grid-template-columns: minmax(14rem, 22rem) minmax(0, 1fr); gap: var(--s3); align-items: start; }
+.code-tree { max-height: 32rem; overflow: auto; }
+.code-tree ul { list-style: none; margin: 0; padding-left: var(--s3); }
+pre.code { max-height: 32rem; overflow: auto; padding: var(--s3); background: var(--surface-2, var(--accent-soft)); border-radius: var(--radius, 6px); font-size: var(--fs-sm); white-space: pre; }
+@media (max-width: 800px) { .split { grid-template-columns: minmax(0, 1fr); } }
+
 @media (max-width: 640px) {
   .kpi-grid { grid-template-columns: minmax(0, 1fr); }
   .doc-states, .filter-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
