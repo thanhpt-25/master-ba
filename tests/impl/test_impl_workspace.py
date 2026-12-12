@@ -14,6 +14,7 @@ from masterba.impl.workspace import (
     change_problems,
     copy_scaffold,
     files_view,
+    refresh_lint_configs,
     scan_workspace,
     workspace_files,
 )
@@ -148,3 +149,25 @@ def test_every_stack_has_conventions() -> None:
         text = conventions(STACKS_DIR, profile)
         assert "@trace" in text and "TC" in text
     assert conventions(STACKS_DIR, "nope") == ""
+
+
+def test_a_lint_config_of_any_extension_is_protected() -> None:
+    for name in (
+        "backend/eslint.config.js",
+        "backend/eslint.config.mjs",
+        "frontend/eslint.config.cjs",
+    ):
+        assert "protected" in change_problems(NEST, CODER, _changes(name))[0]
+
+
+def test_lint_configs_are_made_the_scaffolds(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    copy_scaffold(STACKS_DIR / "nestjs-react", workspace)
+    assert refresh_lint_configs(STACKS_DIR / "nestjs-react", workspace) == []
+    (workspace / "backend/eslint.config.js").write_text("export default [];\n", encoding="utf-8")
+    (workspace / "backend/eslint.config.mjs").write_text("old\n", encoding="utf-8")
+    changed = refresh_lint_configs(STACKS_DIR / "nestjs-react", workspace)
+    assert sorted(changed) == ["backend/eslint.config.js", "backend/eslint.config.mjs"]
+    assert not (workspace / "backend/eslint.config.js").exists()
+    scaffold = STACKS_DIR / "nestjs-react/scaffold/backend/eslint.config.mjs"
+    assert (workspace / "backend/eslint.config.mjs").read_text() == scaffold.read_text()
