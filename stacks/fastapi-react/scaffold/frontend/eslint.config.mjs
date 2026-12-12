@@ -15,6 +15,9 @@ export default tseslint.config(
     rules: { ...reactHooks.configs.recommended.rules },
   },  {
     files: ['**/*.test.ts', '**/*.test.tsx', 'test/**'],
-    rules: { '@typescript-eslint/no-explicit-any': 'off' },
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'off',
+      '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],
+    },
   },
 );
