@@ -4,13 +4,13 @@ Code assigns every id (`CODE-####`, `BC-##`, `<BC>#<kind>.<n>`, `SL-##`); the mo
 """
 
 from enum import StrEnum
-from typing import Self
+from typing import Any, Self
 
 from pydantic import Field, model_validator
 
 from masterba.models.base import FrozenModel
 from masterba.models.enums import ItemStatus
-from masterba.models.ids import BcId, CodeId, DomainRef, ItemRef, SliceId, TcId
+from masterba.models.ids import BcId, CodeId, DomainRef, ItemRef, RunId, SliceId, TcId
 
 
 class CodeKind(StrEnum):
@@ -160,3 +160,58 @@ class StackChoice(FrozenModel):
 
     profile: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,39}$")
     options: dict[str, str] = Field(default_factory=dict)
+
+
+class CaseReport(FrozenModel):
+    """One test case in a run's report: its result, its test files and the code it covers."""
+
+    test_id: TcId
+    level: str
+    result: str  # passed, failed, error, skipped or not_run
+    seconds: float = 0.0
+    slice_id: SliceId | None = None
+    test_files: list[str] = Field(default_factory=list)
+    code_units: list[CodeId] = Field(default_factory=list)
+
+
+class SliceReport(FrozenModel):
+    id: SliceId
+    title: str
+    red_attempts: int = 0
+    green_attempts: int = 0
+    upgraded: list[str] = Field(default_factory=list)
+    review_rounds: int = 0
+    questions: int = 0
+    gate_failures: int = 0
+    advisories: list[str] = Field(default_factory=list)
+
+
+class RtmRow(FrozenModel):
+    """Requirement -> design -> code -> test -> result, one row per test case (spec 44 2.3)."""
+
+    requirements: list[str] = Field(default_factory=list)
+    design_refs: list[ItemRef] = Field(default_factory=list)
+    code_units: list[CodeId] = Field(default_factory=list)
+    test_id: TcId
+    result: str
+
+
+class CodeReport(FrozenModel):
+    """`code/reports/RUN-####.json`: what one implementation run built and proved (spec 44 s. 9)."""
+
+    run_id: RunId
+    profile: str
+    options: dict[str, str] = Field(default_factory=dict)
+    run_at: str
+    cases: list[CaseReport] = Field(default_factory=list)
+    # passed / failed / error / skipped / not_run counts per level (UT, IT, ST).
+    totals: dict[str, dict[str, int]] = Field(default_factory=dict)
+    coverage_min: float = 0.0
+    coverage_layers: dict[str, float] = Field(default_factory=dict)
+    coverage_contexts: dict[str, float] = Field(default_factory=dict)
+    coverage_files: dict[str, float] = Field(default_factory=dict)
+    slices: list[SliceReport] = Field(default_factory=list)
+    system: dict[str, Any] = Field(default_factory=dict)
+    tokens_by_model: dict[str, int] = Field(default_factory=dict)
+    tokens_by_role: dict[str, int] = Field(default_factory=dict)
+    rtm: list[RtmRow] = Field(default_factory=list)

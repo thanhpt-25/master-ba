@@ -84,8 +84,11 @@ def test_a_fake_run_goes_red_then_green_per_slice_and_commits(
     assert result.status is TeamRunStatus.DONE, result.escalations
     assert result.done == ("SL-01", "SL-02", "SL-03") == result.slices
     run_id = result.run_id
-    assert chain_commits()[:7] == [
+    assert chain_commits()[:10] == [
         f"run(PRJ-001): {run_id} done",
+        "doc(PRJ-001): create DOC-TEST_ST-0001 v2",
+        "doc(PRJ-001): create DOC-TEST_IT-0001 v2",
+        "doc(PRJ-001): create DOC-TEST_UT-0001 v2",
         f"code(PRJ-001): implement {run_id} (nestjs-react, 3 slices)",
         f"code(PRJ-001): system tests {run_id}",
         f"code(PRJ-001): checkpoint {run_id} SL-03",

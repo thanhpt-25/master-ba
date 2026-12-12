@@ -2,15 +2,19 @@
 
 from masterba.models.code import (
     BoundedContext,
+    CaseReport,
     CodeIndex,
     CodeKind,
+    CodeReport,
     CodeUnit,
     DomainElement,
     DomainKind,
     DomainModel,
     Layer,
+    RtmRow,
     Slice,
     SlicePlan,
+    SliceReport,
     StackChoice,
 )
 from masterba.models.entities import (
@@ -58,6 +62,10 @@ from masterba.models.review import Review, ReviewComment, ReviewedDocument
 
 __all__ = [
     "BoundedContext",
+    "CaseReport",
+    "CodeReport",
+    "RtmRow",
+    "SliceReport",
     "CodeIndex",
     "CodeKind",
     "CodeUnit",

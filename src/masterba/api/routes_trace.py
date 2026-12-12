@@ -6,6 +6,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException
 
 from masterba.api.roles import Store, Viewer
+from masterba.impl.report import rtm_columns
 from masterba.models import (
     BasicDesignItem,
     BrdItem,
@@ -75,7 +76,14 @@ def trace_matrix(store: Store, req_id: str) -> dict[str, Any]:
     nodes = {
         n: labels.get(n, {"kind": "item", "text": "", "status": "active"}) for p in paths for n in p
     }
-    return {"requirement": req_id, "paths": paths, "nodes": nodes}
+    code, results = rtm_columns(store, paths)
+    return {
+        "requirement": req_id,
+        "paths": paths,
+        "nodes": nodes,
+        "code": code,
+        "results": results,
+    }
 
 
 @router.get("/links", dependencies=[Viewer])

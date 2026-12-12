@@ -75,6 +75,7 @@ from masterba.pipeline import (
 from masterba.quality.report import project_quality, to_markdown
 from masterba.questions.answer import answer_question, withdraw_question
 from masterba.rendering import RenderError, markdown_filename, render_bytes, render_markdown
+from masterba.rendering.code_report import code_report_bytes, code_report_filename
 from masterba.rendering.registers import register_bytes, register_filename
 from masterba.team import ResumeError
 from masterba.trace_store import (
@@ -205,10 +206,12 @@ def build_parser() -> argparse.ArgumentParser:
     quality.add_argument("--out", type=Path, default=None, help="write Markdown here")
     export = commands.add_parser(
         "export",
-        help="write the change register (変更管理台帳), the Q&A register (QA管理表) "
+        help="write the change register (変更管理台帳), the Q&A register (QA管理表), "
+        "the implementation report (製造・単体テスト結果報告書) "
         "or one document as Excel or Markdown",
     )
-    export.add_argument("register", choices=["changes", "questions", "document"])
+    export.add_argument("register", choices=["changes", "questions", "document", "code-report"])
+    export.add_argument("--run", default=None, help="with code-report: default the latest run")
     export.add_argument("--project", type=_project_id, required=True)
     export.add_argument("--doc", default=None, help="with document: the document id")
     export.add_argument("--version", type=int, default=None, help="with document: default latest")
@@ -615,6 +618,11 @@ def _export_document(args: argparse.Namespace, store: ProjectStore, root: Path) 
 def _export(args: argparse.Namespace, store: ProjectStore, root: Path) -> int:
     if args.register == "document":
         return _export_document(args, store, root)
+    if args.register == "code-report":
+        out = args.out or Path(code_report_filename(store, args.run))
+        out.write_bytes(code_report_bytes(store, args.run))
+        _emit({"register": args.register, "path": str(out)})
+        return 0
     out = args.out or Path(register_filename(store, args.register))
     out.write_bytes(register_bytes(store, args.register))
     _emit({"register": args.register, "path": str(out)})
@@ -635,7 +643,7 @@ def _run_stage(
     args: argparse.Namespace, store: ProjectStore, root: Path, llm_factory: LLMFactory
 ) -> int:
     if args.stage == "impl":
-        return run_impl_cli(args, store, llm_factory)
+        return run_impl_cli(args, store, llm_factory, templates_root=root / "templates")
     model = args.model or os.environ.get("MASTERBA_MODEL") or DEFAULT_MODEL
     writer = llm_factory(model)
     reviewer = llm_factory(args.qa_model) if args.qa_model else None
