@@ -194,6 +194,17 @@ The loop is a new runtime, `team/impl_loop.py`, built on the existing `Team` (ta
 - **Settle and stops.** The first review of a slice may block on anything. A later review keeps a blocker that was already blocking (same check and path), and at most 5 new blockers whose file changed since the previous review or whose check is `keeps_blocking`; the rest become advisory (spec 39 applied to files). The run stops with `no progress` when a review's blockers are the same set as the previous review's, when three reviews in a row have blocker counts that never go down (spec 37), or when blockers remain after the 3rd review of a slice (`MAX_REVIEW_ROUNDS`). Three green attempts in a row that fail the gates without fewer problems also stop the run. Before each model call the loop compares the role's last cost with the budget left (spec 37 section 3).
 - **Stats.** Per slice the checkpoint records review rounds, questions, gate failures and the advisories (at most 20), next to the attempts and upgrades of PR 44.3.
 
+### 4.6 As built (PR 44.5a): frontend in the slices and the system step
+
+- **Frontend in the slices.** A context's screens live in `frontend/src/<context in kebab case>/` (`[workspace] frontend_root`, default `frontend/src`). The slice brief shows those files, the files directly in `frontend_root` (`App.tsx`, `main.tsx`) and the shared folders of `[workspace] frontend_shared` (default `api`, the API client). The frontend unit tests (`*.test.tsx`, Vitest) are written in red and run in green with the backend ones, as the stack's `test_unit` command already does; the coverage gate stays on `domain` and `application`. The stack conventions describe the screens, the API client and the Japanese labels.
+- **System step.** After the last slice is green, `team/impl_system.py` runs once per run (kept in the checkpoint as `system_done`, so `--resume` after a system escalation skips every slice):
+  1. The **end-to-end writer** (light tier, prompt `agents/impl-e2e-writer.md`) writes Playwright tests in `[workspace] e2e_root` (default `e2e/tests`, files `*.e2e.ts`) for every `TC-ST-` case of the approved ST spec. It sees the ST cases, the Basic Design items, the conventions and the frontend files. A file outside that folder, or an ST case with no test named after it, is sent back; the upgrade rule applies. There is no red step for these tests: the system exists already.
+  2. The sandbox runs `test_it` (when there is a `TC-IT-` case) and `test_st` (when there is a `TC-ST-` case and the stack option `frontend` is not `none`). Every IT and ST case must pass.
+  3. A failure goes to the **coder** with a system brief: the failing cases, the design items of the slices that own them (plus the Basic Design when an ST case fails), the tests that name them, the files of those slices and the frontend files. The coder's fix must keep every unit test green (typecheck, lint, unit tests, every `TC-UT` case) and pass the code gates over the files changed since the system step began; then IT and ST run again. The same `impl_max_attempts` cap and upgrade rule apply; the run escalates with the cases still failing.
+  4. The coder may ask about an ST test: the question goes to the end-to-end writer, which may change its tests (every ST case keeps a test, or the change is put back). IT and UT tests are fixed since their slice; a question about them is answered with that. At most 2 questions.
+  The reviewer does not read the system step's fixes (the code gates do); the step's stats (`e2e_attempts`, `fix_attempts`, upgrades, questions, gate failures, the last result of every IT and ST case, advisories) go to the checkpoint and to `ImplResult.system`, and the workspace is committed as `system tests RUN-####` before the final commit.
+- Not in 44.5a: the reports, the RTM columns and the Excel report of section 9 (PR 44.5b).
+
 ## 5. Model per role
 
 MasterBA chooses the model; the user does not have to. Three tiers, read from the server environment like the current models:
@@ -232,8 +243,17 @@ class Sandbox(Protocol):
 - Image tag `masterba-sandbox-<profile>:<12 hex of the stack folder>`, built on first use or with `masterba sandbox build <profile> [--rebuild]`. `MASTERBA_SANDBOX_CA_FILE` adds a CA certificate to the build context (`ca/extra.pem`) for a proxy that re-signs TLS; it is used only while installing dependencies.
 - Inside the image, `masterba-step` links the baked-in `node_modules` into the workspace, sets `HOME=/tmp`, and points Vite's config cache at `/tmp`, because the root file system is read-only.
 - Compose: profile `sandbox` adds `tecnativa/docker-socket-proxy` with only containers, images, volumes, build, ping, POST and DELETE allowed (networks, exec, info, swarm refused; `DISABLE_IPV6=1` for hosts without IPv6). Set `DOCKER_HOST=tcp://sandbox-proxy:2375` in `.env`. `masterba doctor` warns `sandbox` when Docker cannot be reached; `masterba sandbox check` checks it.
-- `Network.INTERNAL` (IT and ST with PostgreSQL) is refused until PR 44.5.
+- `Network.INTERNAL` (IT and ST with PostgreSQL) was refused in this PR; PR 44.5a added it (section 6.2).
 - Checked for real (`pytest -m sandbox`, also through the proxy): both scaffolds pass typecheck, lint, unit tests and coverage; a hostile step finds no network, no `/work`, `/app`, Docker socket or `/root` content, no `MASTERBA*`/`ANTHROPIC*`/`DOCKER*` variable, cannot write the root file system and does not run as root; `sleep 30` with a 3-second limit is a timeout.
+
+### 6.2 As built (PR 44.5a): IT and ST in the sandbox
+
+- **One network per step.** `test_it` and `test_st` (and any step with `Limits.network` internal) run on a new Docker network created with `Internal: true` (no route out), with a throwaway database container on it under the alias `db`: the profile's `[system] database_image` (default `postgres:17-alpine`), pulled if missing, data and run folders on tmpfs, `no-new-privileges`, all capabilities dropped except the five PostgreSQL's entrypoint needs (`CHOWN`, `SETUID`, `SETGID`, `FOWNER`, `DAC_OVERRIDE`), 1 GB of memory, 256 processes. The step container keeps every limit of section 6.1. Both containers, the network and the volume are removed after the step, whatever happens.
+- **Environment.** The step gets `DATABASE_URL` (the profile's `[system] database_url` with a fresh random password), a random `JWT_SECRET`, `ADMIN_LOGIN_ID=admin` with a random `ADMIN_PASSWORD`, `FRONTEND_ORIGIN`, `APP_URL` and `VITE_API_URL`. Nothing of MasterBA's own environment.
+- **Command.** `masterba-wait` (a small Node script baked into the image) waits up to 60 seconds for `db:5432`. For ST the profile's `[system] start` line then builds and starts the backend and the Vite dev server in the background (in a subshell, so a failed build stops the step), and `masterba-wait` waits up to 180 seconds for the `[system] ready` addresses (`127.0.0.1:3000`, `127.0.0.1:5173`). On a failure the end of `/tmp/*.log` (backend and frontend logs) is printed, so the coder sees it.
+- **Images.** Both stack images now start `FROM mcr.microsoft.com/playwright:v1.66.0-noble`, which carries Chromium and its system libraries (the Playwright CDN and the Debian mirrors are not reachable from every build host). The FastAPI image adds Python 3.12 from Ubuntu with a virtual environment in `/opt/venv`. `e2e/node_modules` is baked in like the backend and frontend ones.
+- **Compose.** The socket proxy now allows `NETWORKS`.
+- Checked for real (`pytest -m sandbox`): IT and ST of both scaffolds pass (login through the API against PostgreSQL; login and logout through the screens in headless Chromium), under the same limits as the other steps.
 
 ## 7. Code gates
 
@@ -299,7 +319,8 @@ Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates
 | 44.2 | `DockerSandbox`, two stack profiles with scaffold (including the `identity` context of section 14.1) and images, compose `sandbox` profile, `doctor` check, `sandbox build` | Each scaffold is green in the real sandbox; network and host-path refusal tests pass |
 | 44.3 | Architect + gate, scaffold filling, TDD slice loop (test writer, coder), checkpoints, model tiers and upgrade; backend only, fake model end to end | A fake-model run on the demo chain goes red → green per slice and commits |
 | 44.4 | Code gates, reviewer and checklists, refactor loop, early stops | Gate and review loops tested with fakes |
-| 44.5 | Frontend slices (React), IT with PostgreSQL, ST with Playwright, reports, RTM columns, Excel report | Full fake run produces all reports |
+| 44.5a | Frontend slices (React), IT with PostgreSQL, ST with Playwright, the end-to-end writer and the system step | IT and ST of both scaffolds pass in the real sandbox; a fake run fixes a failing IT case |
+| 44.5b | Reports, RTM columns, Excel report | Full fake run produces all reports |
 | 44.6 | Dashboard tab, API routes, zip download | UI tests pass; screenshots in Japanese |
 | 44.7 | Change management (impact to code, re-run from a DR); live run of `timesheet_ja.md` on one stack, measured as spec 38 section 6 | Live run reaches `done` or the reasons are recorded |
 
