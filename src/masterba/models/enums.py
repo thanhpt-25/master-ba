@@ -14,6 +14,15 @@ class DocType(StrEnum):
     TEST_UAT = "TEST_UAT"
 
 
+class CodeStage(StrEnum):
+    """The stage of a team run that writes code, not a document (spec 44 section 4)."""
+
+    CODE = "CODE"
+
+
+RunStage = DocType | CodeStage
+
+
 class Level(StrEnum):
     UT = "UT"
     IT = "IT"

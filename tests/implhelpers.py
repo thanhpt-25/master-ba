@@ -1,0 +1,141 @@
+"""Scripted answers for the implementation team on the login demo chain (spec 44)."""
+
+from collections.abc import Iterable
+
+from masterba.impl.agents import (
+    ArchitectDraft,
+    DraftContext,
+    DraftElement,
+    DraftSlice,
+    FileChanges,
+    FileWrite,
+    LeftOut,
+)
+from masterba.impl.sandbox import CaseOutcome, SandboxResult, SandboxStep
+from masterba.models import DomainKind
+from masterba.models.enums import TestResult
+
+DETAIL = "DOC-DETAIL_DESIGN-0001"
+BASIC = "DOC-BASIC_DESIGN-0001"
+ENV = {"MASTERBA_MODEL": "std", "MASTERBA_STRONG_MODEL": "strong", "MASTERBA_LIGHT_MODEL": "light"}
+# The UT and IT cases of each demo slice.
+SLICE_TESTS = {
+    1: ["TC-UT-0001", "TC-UT-0002", "TC-UT-0004", "TC-IT-0001", "TC-IT-0002", "TC-IT-0004"],
+    2: ["TC-UT-0003", "TC-IT-0003"],
+    3: ["TC-UT-0005", "TC-IT-0005"],
+}
+
+
+def d(n: int) -> str:
+    return f"{DETAIL}#item.{n}"
+
+
+def element(key: str, kind: DomainKind, *refs: str, aggregate: str | None = None) -> DraftElement:
+    return DraftElement(
+        key=key, kind=kind, name=key.title(), design_refs=list(refs), aggregate=aggregate
+    )
+
+
+def demo_architecture() -> ArchitectDraft:
+    return ArchitectDraft(
+        contexts=[
+            DraftContext(
+                name="access",
+                elements=[
+                    element("account", DomainKind.AGGREGATE, d(1), d(2)),
+                    element("accounts", DomainKind.REPOSITORY, d(1), aggregate="account"),
+                    element("sign_in", DomainKind.SERVICE, d(2)),
+                    element("password_reset", DomainKind.SERVICE, d(3)),
+                ],
+            ),
+            DraftContext(
+                name="order_history",
+                elements=[
+                    element("order", DomainKind.AGGREGATE, d(5)),
+                    element("orders", DomainKind.REPOSITORY, d(5), aggregate="order"),
+                    element("list_orders", DomainKind.SERVICE, d(5)),
+                ],
+            ),
+        ],
+        slices=[
+            DraftSlice(
+                title="Sign in",
+                elements=["account", "accounts", "sign_in"],
+                design_refs=[d(1), d(2)],
+                test_ids=SLICE_TESTS[1],
+            ),
+            DraftSlice(
+                title="Password reset",
+                elements=["password_reset"],
+                design_refs=[d(3)],
+                test_ids=SLICE_TESTS[2],
+                depends_on=[1],
+            ),
+            DraftSlice(
+                title="Order history",
+                elements=["order", "orders", "list_orders"],
+                design_refs=[d(5)],
+                test_ids=SLICE_TESTS[3],
+            ),
+        ],
+        left_out=[LeftOut(ref=d(4), reason="An availability policy; no code of its own.")],
+    )
+
+
+def slice_tests(n: int, context: str = "access") -> FileChanges:
+    ids = SLICE_TESTS[n]
+    unit = "\n".join(f"it('{tc} works', () => expect(1).toBe(2));" for tc in ids if "UT" in tc)
+    it = "\n".join(f"it('{tc} works', () => expect(1).toBe(2));" for tc in ids if "IT" in tc)
+    return FileChanges(
+        files=[
+            FileWrite(path=f"backend/test/unit/{context}/slice{n}.spec.ts", content=unit),
+            FileWrite(path=f"backend/test/it/slice{n}.it-spec.ts", content=it),
+        ]
+    )
+
+
+def code_for(n: int, context: str = "access") -> FileChanges:
+    return FileChanges(
+        files=[
+            FileWrite(
+                path=f"backend/src/{context}/application/slice{n}.service.ts",
+                content=f"// @trace {d(n)}\nexport class Slice{n} {{}}\n",
+            )
+        ]
+    )
+
+
+def run(
+    step: SandboxStep,
+    passed: Iterable[str] = (),
+    failed: Iterable[str] = (),
+    exit_code: int | None = None,
+) -> SandboxResult:
+    cases = [
+        CaseOutcome(name=f"{tc} works", classname="unit", result=TestResult.PASSED, tc_ids=(tc,))
+        for tc in passed
+    ] + [
+        CaseOutcome(
+            name=f"{tc} works",
+            classname="unit",
+            result=TestResult.FAILED,
+            message="expected 2",
+            tc_ids=(tc,),
+        )
+        for tc in failed
+    ]
+    code = exit_code if exit_code is not None else (1 if list(failed) else 0)
+    return SandboxResult(step=step, exit_code=code, cases=tuple(cases))
+
+
+def ut(*slices: int) -> list[str]:
+    return [tc for n in slices for tc in SLICE_TESTS[n] if "UT" in tc]
+
+
+def green(*slices: int) -> list[SandboxResult]:
+    """Typecheck, lint and unit tests passing with the UT cases of these slices."""
+    return [
+        run(SandboxStep.TYPECHECK),
+        run(SandboxStep.LINT),
+        run(SandboxStep.TEST_UNIT, passed=ut(*slices)),
+    ]

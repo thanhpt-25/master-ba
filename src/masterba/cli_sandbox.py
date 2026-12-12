@@ -3,17 +3,26 @@
 import argparse
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from masterba.impl.docker_sandbox import (
     DockerEngine,
+    DockerSandbox,
     Engine,
     SandboxUnavailableError,
     ensure_image,
     image_tag,
 )
 from masterba.impl.stack import STACKS_DIR, list_profiles, load_profile
+from masterba.impl.tiers import ModelPicker
+from masterba.llm import LLM
+from masterba.models import StackChoice
+from masterba.models.enums import TeamRunStatus
+from masterba.pipeline.impl import run_impl, stack_of
+from masterba.pipeline.stage import Resume
+from masterba.trace_store import ProjectStore
 
 
 def add_sandbox_parsers(commands: Any) -> None:
@@ -55,3 +64,77 @@ def dispatch_sandbox(
         return 1
     _emit({"profile": args.profile, "image": tag})
     return 0
+
+
+def _option(value: str) -> tuple[str, str]:
+    key, sep, choice = value.partition("=")
+    if not sep or not key or not choice:
+        raise argparse.ArgumentTypeError(f"{value!r} is not KEY=VALUE")
+    return key, choice
+
+
+def add_impl_parser(stages: Any, project_id: Callable[[str], str]) -> None:
+    impl = stages.add_parser(
+        "impl", help="approved design + tests -> code, by a TDD agent team in the sandbox"
+    )
+    impl.add_argument("--project", type=project_id, required=True)
+    impl.add_argument(
+        "--stack", default=None, help="stack profile id (first run), e.g. nestjs-react"
+    )
+    impl.add_argument(
+        "--option",
+        type=_option,
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="stack option, e.g. frontend=none",
+    )
+    impl.add_argument(
+        "--resume", default=None, metavar="RUN-####", help="continue an escalated run"
+    )
+
+
+def run_impl_cli(
+    args: argparse.Namespace,
+    store: ProjectStore,
+    llm_factory: Callable[[str], LLM],
+    stacks_dir: Path = STACKS_DIR,
+    engine: Engine | None = None,
+) -> int:
+    """`masterba run impl`: build the stack's image if needed, then run the team."""
+    choice = StackChoice(profile=args.stack, options=dict(args.option)) if args.stack else None
+    if choice is None and args.option:
+        raise ValueError("--option needs --stack")
+    profile_id = choice.profile if choice else stack_of(store)
+    profile = load_profile(stacks_dir, profile_id)
+    try:
+        docker = engine or DockerEngine()
+        docker.ping()
+        tag = ensure_image(docker, stacks_dir / profile.id)
+    except SandboxUnavailableError as error:
+        sys.stderr.write(f"masterba: error: {error}\n")
+        return 1
+    result = run_impl(
+        store,
+        ModelPicker(llm_factory),
+        DockerSandbox(profile, tag, docker),
+        stack=choice,
+        stacks_dir=stacks_dir,
+        resume=Resume(args.resume) if args.resume else None,
+    )
+    _emit(
+        {
+            "stage": "CODE",
+            "status": result.status.value,
+            "run_id": result.run_id,
+            "profile": result.profile,
+            "slices": list(result.slices),
+            "done": list(result.done),
+            "escalations": list(result.escalations),
+            "tokens_used": result.tokens_used,
+            "tokens_by_model": result.tokens_by_model,
+            "slice_stats": result.stats,
+            "code_units": result.code_units,
+        }
+    )
+    return 3 if result.status is TeamRunStatus.ESCALATED else 0

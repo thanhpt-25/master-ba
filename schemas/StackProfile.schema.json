@@ -63,6 +63,64 @@
       ],
       "title": "StackOption",
       "type": "object"
+    },
+    "WorkspaceRules": {
+      "additionalProperties": false,
+      "description": "Where the team puts a bounded context's code and tests (spec 44 section 4.2).",
+      "properties": {
+        "context_case": {
+          "default": "kebab",
+          "enum": [
+            "kebab",
+            "snake"
+          ],
+          "title": "Context Case",
+          "type": "string"
+        },
+        "context_root": {
+          "default": "backend/src/{context}",
+          "title": "Context Root",
+          "type": "string"
+        },
+        "it_test_root": {
+          "default": "backend/test/it",
+          "title": "It Test Root",
+          "type": "string"
+        },
+        "package_marker": {
+          "default": "",
+          "title": "Package Marker",
+          "type": "string"
+        },
+        "protected": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Protected",
+          "type": "array"
+        },
+        "red_syntax": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Red Syntax",
+          "type": "array"
+        },
+        "reserved_contexts": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reserved Contexts",
+          "type": "array"
+        },
+        "unit_test_root": {
+          "default": "backend/test/unit/{context}",
+          "title": "Unit Test Root",
+          "type": "string"
+        }
+      },
+      "title": "WorkspaceRules",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -144,6 +202,9 @@
       "minLength": 1,
       "title": "Title",
       "type": "string"
+    },
+    "workspace": {
+      "$ref": "#/$defs/WorkspaceRules"
     }
   },
   "required": [

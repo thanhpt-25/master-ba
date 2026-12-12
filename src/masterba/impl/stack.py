@@ -2,7 +2,7 @@
 
 import tomllib
 from pathlib import Path
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import Field, ValidationError, model_validator
 
@@ -33,6 +33,28 @@ class StackOption(FrozenModel):
     values: list[str] = Field(min_length=1)
 
 
+class WorkspaceRules(FrozenModel):
+    """Where the team puts a bounded context's code and tests (spec 44 section 4.2)."""
+
+    # `{context}` is the context name in `context_case` (kebab: `order-history`).
+    context_root: str = "backend/src/{context}"
+    context_case: Literal["kebab", "snake"] = "kebab"
+    # A file every new package folder needs (`__init__.py`); empty: a `.gitkeep`.
+    package_marker: str = ""
+    unit_test_root: str = "backend/test/unit/{context}"
+    it_test_root: str = "backend/test/it"
+    # Files no agent may change (manifests and lockfiles: the image fixes the dependencies).
+    protected: list[str] = Field(default_factory=list)
+    # Patterns of runner output that mean a test file itself does not parse (red step).
+    red_syntax: list[str] = Field(default_factory=list)
+    # Contexts the scaffold already has; the architect may not create them again.
+    reserved_contexts: list[str] = Field(default_factory=lambda: ["identity", "shared", "health"])
+
+    def folder(self, name: str) -> str:
+        """The folder name of a context (`order_history` -> `order-history` in kebab case)."""
+        return name.replace("_", "-") if self.context_case == "kebab" else name
+
+
 class StackProfile(FrozenModel):
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,39}$")
     title: str = Field(min_length=1)
@@ -47,6 +69,7 @@ class StackProfile(FrozenModel):
     options: dict[str, StackOption] = Field(default_factory=dict)
     coverage_min: int = Field(default=80, ge=0, le=100)
     coverage_layers: list[Layer] = Field(default_factory=lambda: [Layer.DOMAIN, Layer.APPLICATION])
+    workspace: WorkspaceRules = Field(default_factory=WorkspaceRules)
 
     @model_validator(mode="after")
     def _rules(self) -> Self:
@@ -79,6 +102,12 @@ class StackProfile(FrozenModel):
                 raise StackProfileError(f"{key}={value} is not one of {option.values}")
             options[key] = value
         return StackChoice(profile=self.id, options=options)
+
+
+def conventions(stacks_dir: Path, profile_id: str) -> str:
+    """`stacks/<id>/conventions.md`, given to every agent of the team (empty when absent)."""
+    path = stacks_dir / profile_id / "conventions.md"
+    return path.read_text(encoding="utf-8") if path.is_file() else ""
 
 
 def load_profile(stacks_dir: Path, profile_id: str) -> StackProfile:

@@ -176,6 +176,16 @@ After the last slice: the e2e writer writes Playwright tests for the `TC-ST` cas
 
 The loop is a new runtime, `team/impl_loop.py`, built on the existing `Team` (tasks, mailbox, token budget, checkpoint and `--resume`, transcripts), not a copy of it.
 
+### 4.4 As built (PR 44.3)
+
+- **Runs.** An implementation run is a team run like the others (`runs/RUN-####/`, one numbering), with stage `CODE` (`TeamRun.stage` is a document type or `CODE`). It has its own budget and attempt cap in `project.json`: `impl_token_budget` (default 3,000,000) and `impl_max_attempts` (default 4). `--resume RUN-####` keeps the domain model, the slice plan and the green slices from the run's checkpoint.
+- **Architect.** The model names elements by `key` and slices by position; code assigns `BC-##`, `<BC>#<kind>.<n>` and `SL-##` (`impl/architecture.py`, which also holds the gate). The detail design kinds that need code are `module`, `processing_step` and `api` (the kinds the documents have); an item that needs no code of its own goes to `left_out` with a reason. The scaffold's contexts (`identity`, `shared`, `health`) are reserved. Three attempts; a plan that still fails its gate escalates and nothing is written under `code/`.
+- **Stack data.** `profile.toml` gains a `[workspace]` table: where a context and its unit tests live (`context_root`, `unit_test_root`, with kebab or snake case), the package marker (`__init__.py` for Python), the files no agent may change (manifests, lockfiles, tool configs) and the runner patterns that mean a test file does not parse. `stacks/<id>/conventions.md` is given to every agent.
+- **Who writes what.** The test writer writes only files of the `test` layer, the coder only files outside it; a protected file, a path outside the workspace, a generated folder or a file over 60,000 characters is refused and goes back as feedback.
+- **Red.** Only the backend and frontend unit tests run (`test_unit`). A valid red: no `TC-UT` case of the slice passes, and no line of the runner output that names one of the new test files matches the stack's syntax patterns. A run that passes without a test for one of the slice's cases is not a red. Every `TC-UT` and `TC-IT` case of the slice must be named in the test files (the IT tests are written now and run from PR 44.5).
+- **Green.** `typecheck`, `lint` and `test_unit`, in that order, stopping at the first failure; every `TC-UT` case of this slice and of the earlier slices must pass. The coder gets the failing cases (4,000 characters each) and the end of the output.
+- **Not yet.** The coder's questions to the test writer through the mailbox, code gates and review come with PR 44.4.
+
 ## 5. Model per role
 
 MasterBA chooses the model; the user does not have to. Three tiers, read from the server environment like the current models:

@@ -192,6 +192,8 @@ def stage_result(
     open_questions: tuple[str, ...] = (),
     uncovered_lines: tuple[int, ...] = (),
 ) -> StageResult:
+    if not isinstance(run.stage, DocType):
+        raise TypeError(f"{run.run_id} is a {run.stage.value} run, not a document stage")
     recorded = record_run_questions(team, run)
     return StageResult(
         stage=run.stage,

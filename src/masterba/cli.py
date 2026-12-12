@@ -46,7 +46,12 @@ from masterba.cli_library import (
     dispatch_sets,
 )
 from masterba.cli_review import REVIEW_ERRORS, add_review_parsers, dispatch_review
-from masterba.cli_sandbox import add_sandbox_parsers, dispatch_sandbox
+from masterba.cli_sandbox import (
+    add_impl_parser,
+    add_sandbox_parsers,
+    dispatch_sandbox,
+    run_impl_cli,
+)
 from masterba.doctor import init_root, run_checks
 from masterba.llm import DEFAULT_MODEL, LLM, LLMError, make_llm
 from masterba.models import ProjectConfig
@@ -192,6 +197,7 @@ def build_parser() -> argparse.ArgumentParser:
         stage_parser.add_argument(
             "--rounds", type=int, default=None, help="with --resume: rounds to add"
         )
+    add_impl_parser(stages, _project_id)
     _add_dr_parsers(commands)
     _add_question_parsers(commands)
     quality = commands.add_parser("quality", help="quality report of the latest documents")
@@ -628,6 +634,8 @@ def _quality(args: argparse.Namespace, store: ProjectStore) -> int:
 def _run_stage(
     args: argparse.Namespace, store: ProjectStore, root: Path, llm_factory: LLMFactory
 ) -> int:
+    if args.stage == "impl":
+        return run_impl_cli(args, store, llm_factory)
     model = args.model or os.environ.get("MASTERBA_MODEL") or DEFAULT_MODEL
     writer = llm_factory(model)
     reviewer = llm_factory(args.qa_model) if args.qa_model else None
