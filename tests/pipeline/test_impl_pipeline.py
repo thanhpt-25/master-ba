@@ -212,6 +212,9 @@ def test_an_escalated_run_resumes_after_its_last_green_slice(
     assert first.escalations == ("SL-02: still not green after 4 attempts of the coder",)
     assert chain_commits()[1] == f"code(PRJ-001): checkpoint {first.run_id} SL-01"
     assert get_code_index(chain).units == []
+    leftover = chain.path / "code/workspace/backend/src/half-written.ts"
+    leftover.write_text("export const x = 1;\n", encoding="utf-8")  # the stopped slice's code
+    assert (chain.path / "code/workspace/backend/src/half-written.ts").exists()
     models.fakes["light"] = FakeLLM([slice_tests(2), slice_tests(3, "order-history"), e2e_tests()])
     models.fakes["std"] = FakeLLM([code_for(2), code_for(3, "order-history")])
     models.fakes["strong"] = FakeLLM([OK, OK])
@@ -223,6 +226,7 @@ def test_an_escalated_run_resumes_after_its_last_green_slice(
     assert second.run_id == first.run_id
     assert second.done == ("SL-01", "SL-02", "SL-03")
     assert chain_commits()[0] == f"run(PRJ-001): {first.run_id} done (resumed)"
+    assert not leftover.exists()  # spec 44 section 10.2: resume starts from the checkpoint
 
 
 def test_an_architect_that_never_passes_its_gate_escalates_without_code(

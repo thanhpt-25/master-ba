@@ -80,7 +80,7 @@ from masterba.trace_store import (
     get_document,
     write_code_index,
 )
-from masterba.trace_store.git import commit_paths
+from masterba.trace_store.git import commit_paths, restore_paths
 
 ARCHITECT_ATTEMPTS = 3
 REQUIRED_DOCS = (DESIGN_DOC_ID, DETAIL_DOC_ID, UT_DOC_ID)
@@ -387,6 +387,10 @@ def run_impl(
 
     def commit(paths: Sequence[Path], message: str) -> None:
         commit_paths(store.root, list(paths), f"code({store.project_id}): {message}")
+
+    if resume is not None and workspace.exists():
+        # spec 44 section 10.2: the half-written slice of the stopped run is not kept
+        restore_paths(store.root, [workspace])
 
     tokens_by_model: dict[str, int] = {}
     saved_progress = ImplProgress.model_validate(saved.get("progress") or {})

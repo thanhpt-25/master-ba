@@ -112,6 +112,23 @@ def commit_paths(cwd: Path, paths: list[Path], message: str) -> bool:
         return True
 
 
+def restore_paths(cwd: Path, paths: list[Path]) -> None:
+    """Put `paths` back to their last commit: edits are undone, untracked files removed.
+
+    Files that git ignores are kept. Used when a run resumes after it stopped half way.
+    """
+    rels = [str(p) for p in paths]
+    with _commit_lock(cwd):
+        tracked = _run(["ls-files", "--", *rels], cwd).stdout.strip()
+        steps = [["clean", "-fdq", "--", *rels]]
+        if tracked:
+            steps.insert(0, ["restore", "--source=HEAD", "--staged", "--worktree", "--", *rels])
+        for args in steps:
+            done = _run_waiting(args, cwd)
+            if done.returncode != 0:
+                raise GitError(done.stderr.strip())
+
+
 def ensure_ready(cwd: Path) -> None:
     """Fail early unless `cwd` is in a git work tree that can make commits."""
     inside = _run(["rev-parse", "--is-inside-work-tree"], cwd)
