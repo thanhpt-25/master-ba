@@ -38,6 +38,7 @@ from masterba.impl.workspace import (
     add_context_folders,
     code_dir,
     copy_scaffold,
+    refresh_lint_configs,
     scan_workspace,
     workspace_dir,
 )
@@ -391,6 +392,8 @@ def run_impl(
     if resume is not None and workspace.exists():
         # spec 44 section 10.2: the half-written slice of the stopped run is not kept
         restore_paths(store.root, [workspace])
+        if refresh_lint_configs(stacks_dir / profile.id, workspace):
+            commit([workspace], f"refresh lint configuration {team.run_id}")
 
     tokens_by_model: dict[str, int] = {}
     saved_progress = ImplProgress.model_validate(saved.get("progress") or {})

@@ -95,7 +95,7 @@ context_case = "kebab"
 package_marker = ""
 unit_test_root = "backend/test/unit/{context}"
 it_test_root = "backend/test/it"
-protected = ["*/package.json", "*/package-lock.json", "*/tsconfig*.json", "*/eslint.config.mjs", "*/jest.config.js", "*/vite.config.ts", "*/playwright.config.ts", "compose.yaml"]
+protected = ["*/package.json", "*/package-lock.json", "*/tsconfig*.json", "*/eslint.config.*", "*/jest.config.js", "*/vite.config.ts", "*/playwright.config.ts", "compose.yaml"]
 red_syntax = ["error TS1\\d{3}", "SyntaxError"]
 
 [system]

@@ -13,7 +13,14 @@ from pathlib import Path
 
 from masterba.impl.agents import FileChanges
 from masterba.impl.index import ScannedFile
-from masterba.impl.paths import MAX_FILE_CHARS, is_junk, layer_of, path_problem, protected
+from masterba.impl.paths import (
+    MAX_FILE_CHARS,
+    glob_match,
+    is_junk,
+    layer_of,
+    path_problem,
+    protected,
+)
 from masterba.impl.sandbox import tc_ids_in
 from masterba.impl.stack import StackProfile
 from masterba.models import CodeKind, DomainModel, Layer
@@ -48,6 +55,38 @@ def copy_scaffold(stack_dir: Path, workspace: Path) -> None:
     if workspace.exists():
         shutil.rmtree(workspace)
     shutil.copytree(stack_dir / "scaffold", workspace, ignore=_ignore)
+
+
+LINT_CONFIG = "*/eslint.config.*"
+
+
+def refresh_lint_configs(stack_dir: Path, workspace: Path) -> list[str]:
+    """Make the workspace's ESLint configs the scaffold's (spec 44 section 10.2).
+
+    Every `*/eslint.config.*` file of the workspace is removed and the scaffold's are copied
+    in; returns the paths whose content changed or that were removed or added.
+    """
+    changed: list[str] = []
+    scaffold = stack_dir / "scaffold"
+    wanted = {
+        p.relative_to(scaffold).as_posix(): p
+        for p in scaffold.rglob("eslint.config.*")
+        if glob_match(p.relative_to(scaffold).as_posix(), LINT_CONFIG)
+    }
+    for path in sorted(workspace.rglob("eslint.config.*")):
+        rel = path.relative_to(workspace).as_posix()
+        if "node_modules" in path.parts or not glob_match(rel, LINT_CONFIG):
+            continue
+        if rel not in wanted:
+            path.unlink()
+            changed.append(rel)
+    for rel, source in sorted(wanted.items()):
+        target = workspace / rel
+        if not target.exists() or target.read_bytes() != source.read_bytes():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+            changed.append(rel)
+    return changed
 
 
 def add_context_folders(workspace: Path, profile: StackProfile, model: DomainModel) -> list[str]:
