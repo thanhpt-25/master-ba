@@ -1,6 +1,6 @@
 # Spec 44 — Implementation phase: a DDD/TDD agent team builds the system
 
-Status: v0.1 (2026-12-12), draft for the owner. Supersedes the backlog [10-dev-extension.md](10-dev-extension.md) (its sections 3 to 5 are kept and made concrete here). Sources: [00-constitution.md](00-constitution.md), [04-srs-qa-and-team-runtime.md](04-srs-qa-and-team-runtime.md), [05-basic-design-and-tests.md](05-basic-design-and-tests.md), [06-detail-design-and-ut.md](06-detail-design-and-ut.md), [07-change-management.md](07-change-management.md), [15-phase-review-gates.md](15-phase-review-gates.md), [30-sensitive-data-guardrails.md](30-sensitive-data-guardrails.md), [35-qa-convergence.md](35-qa-convergence.md), [37-early-stop.md](37-early-stop.md), [38-patch-revisions.md](38-patch-revisions.md), [42-claude-code-backend.md](42-claude-code-backend.md).
+Status: v0.2 (2026-12-12), approved by the owner with the decisions of section 14. Supersedes the backlog [10-dev-extension.md](10-dev-extension.md) (its sections 3 to 5 are kept and made concrete here). Sources: [00-constitution.md](00-constitution.md), [04-srs-qa-and-team-runtime.md](04-srs-qa-and-team-runtime.md), [05-basic-design-and-tests.md](05-basic-design-and-tests.md), [06-detail-design-and-ut.md](06-detail-design-and-ut.md), [07-change-management.md](07-change-management.md), [15-phase-review-gates.md](15-phase-review-gates.md), [30-sensitive-data-guardrails.md](30-sensitive-data-guardrails.md), [35-qa-convergence.md](35-qa-convergence.md), [37-early-stop.md](37-early-stop.md), [38-patch-revisions.md](38-patch-revisions.md), [42-claude-code-backend.md](42-claude-code-backend.md).
 
 ## Goal
 
@@ -246,9 +246,9 @@ Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates
 
 | PR | Content | Done when |
 |---|---|---|
-| 44.0 | This spec; constitution amendments (folder, ids, commit scope) | Owner approves |
+| 44.0 | This spec; constitution amendments (folder, ids, commit scope) | Owner approves (done 2026-12-12) |
 | 44.1 | Data contracts: `CODE-`/`BC-`/`SL-` ids, `code/index.json`, `DomainModel`, `SlicePlan`, stack profile loader, `last_result` on test cases, `result_only` diff, `Sandbox` protocol with `FakeSandbox` | Existing tests pass unchanged; new model tests |
-| 44.2 | `DockerSandbox`, two stack profiles with scaffold and images, compose `sandbox` profile, `doctor` check, `sandbox build` | Each scaffold is green in the real sandbox; network and host-path refusal tests pass |
+| 44.2 | `DockerSandbox`, two stack profiles with scaffold (including the `identity` context of section 14.1) and images, compose `sandbox` profile, `doctor` check, `sandbox build` | Each scaffold is green in the real sandbox; network and host-path refusal tests pass |
 | 44.3 | Architect + gate, scaffold filling, TDD slice loop (test writer, coder), checkpoints, model tiers and upgrade; backend only, fake model end to end | A fake-model run on the demo chain goes red → green per slice and commits |
 | 44.4 | Code gates, reviewer and checklists, refactor loop, early stops | Gate and review loops tested with fakes |
 | 44.5 | Frontend slices (React), IT with PostgreSQL, ST with Playwright, reports, RTM columns, Excel report | Full fake run produces all reports |
@@ -275,8 +275,17 @@ Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates
 - **Model reliability on free gateway models.** The Phase 5 live run never reached `done` on those models. The first live run (PR 44.7) uses the strongest available model for the strong tier and records the results before any claim of quality.
 - **Allow-list too narrow.** An agent that needs a package outside the list fails the dependency gate. The fix is a reviewed change to `profile.toml` and the image, not network access in the sandbox.
 
-## 14. Open points for the owner
+## 14. Decisions of the owner (2026-12-12)
 
-1. **ORM per stack**: TypeORM for NestJS (proposed) or Prisma; SQLAlchemy for FastAPI.
-2. **Auth in generated systems**: none in the first version (the design documents may still describe it), or a fixed local JWT login from the scaffold.
-3. **Coverage threshold**: 80 % on `domain` and `application` (proposed), or on the whole backend.
+1. **ORM**: TypeORM for NestJS, SQLAlchemy 2 for FastAPI.
+2. **Auth**: every generated system includes a local JWT login. The scaffold provides it (section 14.1), so the agents do not write it from scratch.
+3. **Coverage**: line coverage of at least 80 % on the `domain` and `application` layers (section 7), not the whole backend.
+
+### 14.1 Auth in the scaffold
+
+Each stack's scaffold contains an `identity` bounded context, already green: a `User` aggregate (id, login id, password hash, roles), a repository, `POST /auth/login` returning a signed JWT (HS256, 1 hour, secret read from the environment at start, a random value generated in the sandbox), a guard or dependency that checks the token on every route except login and health, and a React login screen that stores the token in memory and sends it as a bearer header. Passwords are hashed with bcrypt (NestJS) or `passlib[bcrypt]` (FastAPI); both are in `allowed_dependencies`.
+
+- The architect treats `identity` as an existing context: it maps login and role items of the design to it, and adds roles or permissions from the design as data (role names on routes), not as new auth code.
+- Every API route generated by the coder is protected by default; a route the design marks as public must say so in its `@trace` header, and the security checklist flags any other unprotected route.
+- IT tests log in through `POST /auth/login` with a seeded test user; ST tests use the login screen.
+- The JWT secret is never committed: `workspace/.env.example` names it, the compose file reads it from `.env`.
