@@ -370,7 +370,7 @@ The first live run on a copy of PRJ-001 stopped at slice SL-01 because the loop 
 - **A test answer must carry its files or say the tests stay.** When the test writer answers a coder question, an answer with no `files` and no `delete` must start its `note` with `KEEP`. Otherwise the loop asks once more, naming the missing files; if the second answer is still empty, the coder is told the tests stay as they are. The prompt says so.
 - **Resume starts from the last checkpoint.** A run that escalated in the middle of a slice leaves that slice's half-written code in the workspace; on `--resume` the red step would then see tests that already pass and could never be valid. `run_impl` therefore restores `code/workspace/` to its last commit (the last `checkpoint RUN-#### SL-##`, or the domain model commit) and removes untracked files there before the slice is run again. Generated folders that git ignores (dependencies, build output) are kept.
 - **Tolerant answers.** `files` and `delete` given as a JSON string (a list written as text) are parsed before the schema check.
-- **Lint of test files.** The nestjs-react scaffold relaxes `@typescript-eslint/no-explicit-any` for `*.spec.ts`, `*.test.ts(x)` and `test/**` in backend and frontend, because test doubles often need a cast. Production code keeps the rule as `error`.
+- **Lint of test files.** The nestjs-react scaffold relaxes `@typescript-eslint/no-explicit-any` and `@typescript-eslint/no-unused-vars` (to `warn`) for `*.spec.ts`, `*.it-spec.ts`, `*.test.ts(x)` and `test/**` in backend and frontend, because test doubles often need a cast and the coder may not edit tests, so a leftover variable in a test must not stop a slice. Production code keeps both rules as `error`.
 
 ## 11. Delivery plan (phased PRs)
 
