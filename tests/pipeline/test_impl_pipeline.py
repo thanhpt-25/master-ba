@@ -5,7 +5,20 @@ from collections.abc import Callable
 import pytest
 
 from impl.test_docker_sandbox import FakeEngine
-from implhelpers import ENV, OK, code_for, demo_architecture, green, run, slice_tests, ut
+from implhelpers import (
+    ENV,
+    IT_IDS,
+    OK,
+    ST_IDS,
+    code_for,
+    demo_architecture,
+    e2e_tests,
+    green,
+    run,
+    slice_tests,
+    system_green,
+    ut,
+)
 from masterba.cli import build_parser
 from masterba.cli_sandbox import run_impl_cli
 from masterba.impl.agents import CodeChanges, FileChanges, FileWrite
@@ -51,6 +64,7 @@ def happy_sandbox() -> FakeSandbox:
     sandbox.add(run(UNIT, failed=ut(1)), *green(1))
     sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
     sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3))
+    sandbox.add(*system_green())
     return sandbox
 
 
@@ -58,7 +72,7 @@ def happy_models() -> Models:
     return Models(
         strong=[demo_architecture(), OK, OK, OK],
         std=[code_for(1), code_for(2), code_for(3, "order-history")],
-        light=[slice_tests(1), slice_tests(2), slice_tests(3, "order-history")],
+        light=[slice_tests(1), slice_tests(2), slice_tests(3, "order-history"), e2e_tests()],
     )
 
 
@@ -70,16 +84,20 @@ def test_a_fake_run_goes_red_then_green_per_slice_and_commits(
     assert result.status is TeamRunStatus.DONE, result.escalations
     assert result.done == ("SL-01", "SL-02", "SL-03") == result.slices
     run_id = result.run_id
-    assert chain_commits()[:6] == [
+    assert chain_commits()[:7] == [
         f"run(PRJ-001): {run_id} done",
         f"code(PRJ-001): implement {run_id} (nestjs-react, 3 slices)",
+        f"code(PRJ-001): system tests {run_id}",
         f"code(PRJ-001): checkpoint {run_id} SL-03",
         f"code(PRJ-001): checkpoint {run_id} SL-02",
         f"code(PRJ-001): checkpoint {run_id} SL-01",
         f"code(PRJ-001): domain model {run_id} (nestjs-react, 2 contexts, 3 slices)",
     ]
     steps = [step for _, step, _ in sandbox.calls]
-    assert steps == [UNIT, SandboxStep.TYPECHECK, SandboxStep.LINT, UNIT, SandboxStep.COVERAGE] * 3
+    slice_steps = [UNIT, SandboxStep.TYPECHECK, SandboxStep.LINT, UNIT, SandboxStep.COVERAGE] * 3
+    assert steps == [*slice_steps, SandboxStep.TEST_IT, SandboxStep.TEST_ST]
+    assert result.system["results"] == {tc: "passed" for tc in [*IT_IDS, *ST_IDS]}
+    assert result.system["fix_attempts"] == 0
     code = chain.path / "code"
     assert json.loads((code / "stack.json").read_text()) == {
         "profile": "nestjs-react",
@@ -96,7 +114,9 @@ def test_a_fake_run_goes_red_then_green_per_slice_and_commits(
     assert spec.test_ids == ["TC-UT-0001", "TC-UT-0002", "TC-UT-0004"]
     assert all(u.status is ItemStatus.ACTIVE for u in units.values())
     assert result.code_units == len(units)
-    assert result.tokens_by_model == {"strong": 600, "light": 450, "std": 450}
+    assert result.tokens_by_model == {"strong": 600, "light": 600, "std": 450}
+    assert "e2e/tests/system.e2e.ts" in units
+    assert units["e2e/tests/system.e2e.ts"].test_ids == ST_IDS
     # The test writer saw its slice, the conventions and the workspace; the coder its tests.
     light, std = models.fakes["light"], models.fakes["std"]
     assert "Slice SL-02: Password reset" in light.calls[1].user
@@ -113,7 +133,7 @@ def test_the_coder_moves_to_the_strong_tier_after_two_failures(chain: ProjectSto
     models = Models(
         strong=[demo_architecture(), code_for(1), OK, OK, OK],
         std=[code_for(1), code_for(1), code_for(2), code_for(3, "order-history")],
-        light=[slice_tests(1), slice_tests(2), slice_tests(3, "order-history")],
+        light=[slice_tests(1), slice_tests(2), slice_tests(3, "order-history"), e2e_tests()],
     )
     broken = SandboxResult(
         step=SandboxStep.TYPECHECK,
@@ -123,7 +143,7 @@ def test_the_coder_moves_to_the_strong_tier_after_two_failures(chain: ProjectSto
     sandbox = FakeSandbox()
     sandbox.add(run(UNIT, failed=ut(1)), broken, broken, *green(1))
     sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
-    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3), *system_green())
     result = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert result.status is TeamRunStatus.DONE, result.escalations
     assert result.stats["SL-01"] == {
@@ -152,13 +172,13 @@ def test_a_bad_red_goes_back_to_the_test_writer(chain: ProjectStore) -> None:
     models = happy_models()
     models.fakes["strong"] = FakeLLM([demo_architecture(), slice_tests(1), OK, OK, OK])
     models.fakes["light"] = FakeLLM(
-        [no_names, slice_tests(1), slice_tests(2), slice_tests(3, "order-history")]
+        [no_names, slice_tests(1), slice_tests(2), slice_tests(3, "order-history"), e2e_tests()]
     )
     sandbox = FakeSandbox()
     sandbox.add(run(UNIT, passed=ut(1)))  # already passes: proves nothing
     sandbox.add(run(UNIT, failed=ut(1)), *green(1))
     sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
-    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3), *system_green())
     result = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert result.status is TeamRunStatus.DONE, result.escalations
     assert result.stats["SL-01"]["red_attempts"] == 3
@@ -189,12 +209,12 @@ def test_an_escalated_run_resumes_after_its_last_green_slice(
     assert first.escalations == ("SL-02: still not green after 4 attempts of the coder",)
     assert chain_commits()[1] == f"code(PRJ-001): checkpoint {first.run_id} SL-01"
     assert get_code_index(chain).units == []
-    models.fakes["light"] = FakeLLM([slice_tests(2), slice_tests(3, "order-history")])
+    models.fakes["light"] = FakeLLM([slice_tests(2), slice_tests(3, "order-history"), e2e_tests()])
     models.fakes["std"] = FakeLLM([code_for(2), code_for(3, "order-history")])
     models.fakes["strong"] = FakeLLM([OK, OK])
     again = FakeSandbox()
     again.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
-    again.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3))
+    again.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3), *system_green())
     second = run_impl(chain, models.picker(), again, resume=Resume(first.run_id))
     assert second.status is TeamRunStatus.DONE, second.escalations
     assert second.run_id == first.run_id

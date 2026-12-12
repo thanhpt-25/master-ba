@@ -64,6 +64,46 @@
       "title": "StackOption",
       "type": "object"
     },
+    "SystemRules": {
+      "additionalProperties": false,
+      "description": "How the IT and ST steps start the whole system in the sandbox (spec 44 section 6.2).",
+      "properties": {
+        "api_url": {
+          "default": "http://127.0.0.1:3000",
+          "title": "Api Url",
+          "type": "string"
+        },
+        "app_url": {
+          "default": "http://127.0.0.1:5173",
+          "title": "App Url",
+          "type": "string"
+        },
+        "database_image": {
+          "default": "postgres:17-alpine",
+          "title": "Database Image",
+          "type": "string"
+        },
+        "database_url": {
+          "default": "postgres://app:{password}@db:5432/app",
+          "title": "Database Url",
+          "type": "string"
+        },
+        "ready": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Ready",
+          "type": "array"
+        },
+        "start": {
+          "default": "",
+          "title": "Start",
+          "type": "string"
+        }
+      },
+      "title": "SystemRules",
+      "type": "object"
+    },
     "WorkspaceRules": {
       "additionalProperties": false,
       "description": "Where the team puts a bounded context's code and tests (spec 44 section 4.2).",
@@ -87,6 +127,23 @@
             "type": "string"
           },
           "title": "Domain Packages",
+          "type": "array"
+        },
+        "e2e_root": {
+          "default": "e2e/tests",
+          "title": "E2E Root",
+          "type": "string"
+        },
+        "frontend_root": {
+          "default": "frontend/src",
+          "title": "Frontend Root",
+          "type": "string"
+        },
+        "frontend_shared": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Frontend Shared",
           "type": "array"
         },
         "import_names": {
@@ -221,6 +278,9 @@
       },
       "title": "Results",
       "type": "object"
+    },
+    "system": {
+      "$ref": "#/$defs/SystemRules"
     },
     "title": {
       "minLength": 1,

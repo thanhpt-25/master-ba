@@ -20,9 +20,27 @@ The dependencies are fixed by the sandbox image; never change `requirements*.txt
 
 - Unit tests: `backend/tests/unit/<context>/test_*.py`, with an `__init__.py` in the folder. No database, no network,
   no real clock: use in-memory fakes of the repository protocols (`fakes.py` in the same folder).
-- Integration tests: `backend/tests/it/test_*.py` (PostgreSQL; run in a later step).
+- Integration tests: `backend/tests/it/test_*.py` (PostgreSQL; they run after the last slice).
 - Name every test after its test case: `def test_TC_UT_0003_rejects_an_empty_title() -> None:`.
 - Import production code as `from app.order_history.domain.order import Order`.
+
+## Frontend (React)
+
+- React 19 with Vite and TypeScript strict. A context's screens live in `frontend/src/<context>/` (kebab case):
+  one component per screen (`OrderListPage.tsx`), and its unit test next to it (`OrderListPage.test.tsx`,
+  Vitest with Testing Library, named after its `TC-UT-` case like the backend tests).
+- Call the API only through `frontend/src/api/client.ts` (`ApiClient`): add one method per endpoint there; it sends
+  the bearer token. A screen takes the `ApiClient` as a prop, so its test passes a fake.
+- `frontend/src/App.tsx` shows the menu after sign-in: add a button or link per screen there.
+- Labels, headings and messages are the Japanese texts of the Basic Design screens; give every input a `<label>`.
+- Every production file starts with the `@trace` header, as in the backend.
+
+## System tests (ST)
+
+- After the last slice the end-to-end writer adds Playwright tests in `e2e/tests/*.e2e.ts`, one or more per `TC-ST-`
+  case, named after it: `test('TC-ST-0003 an administrator registers an order', ...)`.
+- They run against the whole system: the backend on port 3000 with a fresh PostgreSQL, the frontend on port 5173.
+  Sign in through the login screen with `ADMIN_LOGIN_ID` and `ADMIN_PASSWORD` from the environment.
 
 ## Trace header
 

@@ -2,7 +2,18 @@
 
 import json
 
-from implhelpers import OK, blocker, code_for, demo_architecture, green, run, slice_tests, ut
+from implhelpers import (
+    OK,
+    blocker,
+    code_for,
+    demo_architecture,
+    e2e_tests,
+    green,
+    run,
+    slice_tests,
+    system_green,
+    ut,
+)
 from masterba.impl.agents import CodeChanges, CoderQuestion, FileChanges, FileWrite
 from masterba.impl.sandbox import FakeSandbox, SandboxResult, SandboxStep
 from masterba.models.enums import TeamRunStatus
@@ -18,13 +29,13 @@ def rest() -> tuple[list[CodeChanges], list[FileChanges]]:
     """The coder's and the test writer's answers for slices 2 and 3."""
     return (
         [code_for(2), code_for(3, "order-history")],
-        [slice_tests(2), slice_tests(3, "order-history")],
+        [slice_tests(2), slice_tests(3, "order-history"), e2e_tests()],
     )
 
 
 def later_slices(sandbox: FakeSandbox) -> None:
     sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
-    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3), *system_green())
 
 
 def passing(*slices: int) -> list[SandboxResult]:
@@ -196,7 +207,7 @@ def test_a_third_question_is_refused(chain: ProjectStore) -> None:
     result = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert result.status is TeamRunStatus.DONE, result.escalations
     assert result.stats["SL-01"]["questions"] == 2
-    assert len(models.fakes["light"].calls) == 5
+    assert len(models.fakes["light"].calls) == 6  # with the e2e writer
     types = [m["type"] for m in mailbox(chain, result.run_id)]
     assert types.count("answer") == 2
 

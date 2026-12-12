@@ -130,11 +130,24 @@ def write_code(llm: LLM, *, brief: str, feedback: Sequence[str] = ()) -> LLMResu
     return llm.generate(system=system, user=user, output=CodeChanges, tool_name=CODE_TOOL)
 
 
-def answer_questions(
-    llm: LLM, *, brief: str, questions: Sequence[CoderQuestion]
+def write_e2e_tests(
+    llm: LLM, *, brief: str, feedback: Sequence[str] = ()
 ) -> LLMResult[FileChanges]:
-    """The test writer answers the coder: a note, and test files it changes (or none)."""
-    system = load_system_prompt(PROMPTS / "impl-test-writer.md")
+    """The end-to-end writer: Playwright tests of the ST cases, after the last slice."""
+    system = load_system_prompt(PROMPTS / "impl-e2e-writer.md")
+    user = brief + _feedback(feedback, "Your previous tests were sent back")
+    return llm.generate(system=system, user=user, output=FileChanges, tool_name=TESTS_TOOL)
+
+
+def answer_questions(
+    llm: LLM,
+    *,
+    brief: str,
+    questions: Sequence[CoderQuestion],
+    prompt: str = "impl-test-writer.md",
+) -> LLMResult[FileChanges]:
+    """The test writer (or the e2e writer) answers the coder: a note, and changed test files."""
+    system = load_system_prompt(PROMPTS / prompt)
     asked = "\n".join(f"- {q.test_id}: {q.question}" for q in questions)
     user = (
         f"{brief}\n\n## Questions of the coder about your tests\n\n{asked}\n\n"

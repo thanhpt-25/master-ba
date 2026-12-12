@@ -12,6 +12,8 @@ import hashlib
 import io
 import json
 import os
+import secrets
+import shlex
 import tarfile
 import time
 import uuid
@@ -46,6 +48,11 @@ SKIPPED_PARTS = frozenset(
 # Folders of a stack that never go into its image build context.
 BUILD_SKIPPED_PARTS = SKIPPED_PARTS | {"test-results", ".pytest_cache", ".mypy_cache"}
 CA_FILE_ENV = "MASTERBA_SANDBOX_CA_FILE"
+# The steps that need the database (IT) and the started system (ST), on an internal network.
+SYSTEM_STEPS = frozenset({SandboxStep.TEST_IT, SandboxStep.TEST_ST})
+DATABASE_HOST = "db"
+DB_WAIT_SECONDS = 60
+APP_WAIT_SECONDS = 180
 DOCKER_HOST_ENV = "DOCKER_HOST"
 
 
@@ -69,6 +76,9 @@ class Engine(Protocol):
     def logs(self, container: str) -> tuple[str, str]: ...
     def get_archive(self, container: str, path: str) -> bytes | None: ...
     def remove_container(self, container: str) -> None: ...
+    def pull_image(self, reference: str) -> None: ...
+    def create_network(self, name: str) -> None: ...
+    def remove_network(self, name: str) -> None: ...
 
 
 def demux(raw: bytes) -> tuple[str, str]:
@@ -196,6 +206,30 @@ class DockerEngine:
         self._call(
             "DELETE", f"/containers/{container}", params={"force": "1", "v": "1"}, ok=(204, 404)
         )
+
+    def pull_image(self, reference: str) -> None:
+        name, _, tag = reference.rpartition(":") if ":" in reference else (reference, "", "latest")
+        response = self._call(
+            "POST", "/images/create", params={"fromImage": name, "tag": tag}, timeout=900.0
+        )
+        for line in response.text.splitlines():
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict) and event.get("error"):
+                raise SandboxUnavailableError(f"pulling {reference} failed: {event['error']}")
+
+    def create_network(self, name: str) -> None:
+        # Internal: no route out of the network, only the step and its database inside.
+        self._call(
+            "POST",
+            "/networks/create",
+            json={"Name": name, "Internal": True, "Labels": {LABEL: "network"}},
+        )
+
+    def remove_network(self, name: str) -> None:
+        self._call("DELETE", f"/networks/{name}", ok=(204, 404))
 
 
 def _skipped(relative: PurePosixPath, parts: frozenset[str]) -> bool:
@@ -338,17 +372,24 @@ class DockerSandbox:
         self.image = image
         self.engine = engine
 
-    def _config(self, command: str, volume: str, limits: Limits) -> dict[str, Any]:
-        return {
+    def _config(
+        self,
+        command: str,
+        volume: str,
+        limits: Limits,
+        network: str | None = None,
+        env: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
+        config: dict[str, Any] = {
             "Image": self.image,
             "Cmd": [command],
             "User": f"{SANDBOX_UID}:{SANDBOX_UID}",
             "WorkingDir": WORKSPACE,
-            "Env": ["CI=true"],
-            "NetworkDisabled": True,
+            "Env": ["CI=true", *(f"{k}={v}" for k, v in sorted((env or {}).items()))],
+            "NetworkDisabled": network is None,
             "Labels": {LABEL: "step"},
             "HostConfig": {
-                "NetworkMode": "none",
+                "NetworkMode": network or "none",
                 "ReadonlyRootfs": True,
                 "Tmpfs": {"/tmp": "rw,nosuid,nodev,size=512m"},
                 "CapDrop": ["ALL"],
@@ -360,6 +401,62 @@ class DockerSandbox:
                 "Mounts": [{"Type": "volume", "Source": volume, "Target": WORKSPACE}],
             },
         }
+        return config
+
+    def _database_config(self, network: str, password: str) -> dict[str, Any]:
+        """The throw-away PostgreSQL of an IT or ST step: data in memory, on the step's network."""
+        return {
+            "Image": self.profile.system.database_image,
+            "Env": ["POSTGRES_DB=app", "POSTGRES_USER=app", f"POSTGRES_PASSWORD={password}"],
+            "Labels": {LABEL: "database"},
+            "NetworkingConfig": {"EndpointsConfig": {network: {"Aliases": [DATABASE_HOST]}}},
+            "HostConfig": {
+                "NetworkMode": network,
+                "Tmpfs": {
+                    "/var/lib/postgresql/data": "rw,size=512m",
+                    "/var/run/postgresql": "rw,size=16m",
+                },
+                "CapDrop": ["ALL"],
+                # The image's entry point changes the owner of its data folder, then drops root.
+                "CapAdd": ["CHOWN", "SETUID", "SETGID", "FOWNER", "DAC_OVERRIDE"],
+                "SecurityOpt": ["no-new-privileges"],
+                "PidsLimit": 256,
+                "Memory": 1024 * 1024 * 1024,
+            },
+        }
+
+    def system_env(self, password: str) -> dict[str, str]:
+        """What an IT or ST step sees: generated test values only, never one of MasterBA's."""
+        system = self.profile.system
+        return {
+            "DATABASE_URL": system.database_url.format(password=password),
+            "JWT_SECRET": secrets.token_hex(32),
+            "ADMIN_LOGIN_ID": "admin",
+            "ADMIN_PASSWORD": secrets.token_urlsafe(18),
+            "FRONTEND_ORIGIN": system.app_url,
+            "APP_URL": system.app_url,
+            "VITE_API_URL": system.api_url,
+        }
+
+    def system_command(self, step: SandboxStep) -> str:
+        """The step's command, after the database (and for ST the started system) answers."""
+        command = self.profile.commands[step.value]
+        system = self.profile.system
+        lines = [f"masterba-wait {DB_WAIT_SECONDS} {DATABASE_HOST}:5432 || exit 1"]
+        if step is SandboxStep.TEST_ST:
+            ready = " ".join(shlex.quote(r) for r in system.ready)
+            lines += [
+                # A subshell keeps the step's working directory and stops on a failed build.
+                f"( {system.start} ) || {{ tail -n 60 /tmp/*.log 2>/dev/null; exit 1; }}",
+                f"masterba-wait {APP_WAIT_SECONDS} {ready} || {{ tail -n 60 /tmp/*.log; exit 1; }}",
+            ]
+        lines += [
+            command,
+            "s=$?",
+            '[ "$s" -eq 0 ] || tail -n 60 /tmp/*.log 2>/dev/null',
+            'exit "$s"',
+        ]
+        return "\n".join(lines)
 
     def _collect(self, container: str, step: SandboxStep) -> _Collected:
         patterns = self.profile.results.get(step.value, [])
@@ -392,18 +489,31 @@ class DockerSandbox:
         return _Collected(cases, coverage, error)
 
     def run(self, workspace: Path, step: SandboxStep, limits: Limits) -> SandboxResult:
-        if limits.network is not Network.NONE:
-            return SandboxResult(
-                step=step, exit_code=1, result_error="internal networks come with PR 44.5"
-            )
         archive = workspace_archive(workspace)
         name = f"masterba-sbx-{uuid.uuid4().hex[:12]}"
-        command = self.profile.commands[step.value]
+        system = step in SYSTEM_STEPS or limits.network is Network.INTERNAL
         started = time.monotonic()
         self.engine.create_volume(name)
         container: str | None = None
+        database: str | None = None
+        network: str | None = None
         try:
-            container = self.engine.create_container(name, self._config(command, name, limits))
+            if system:
+                network = name
+                password = secrets.token_hex(16)
+                if not self.engine.image_exists(self.profile.system.database_image):
+                    self.engine.pull_image(self.profile.system.database_image)
+                self.engine.create_network(network)
+                database = self.engine.create_container(
+                    f"{name}-db", self._database_config(network, password)
+                )
+                self.engine.start(database)
+                config = self._config(
+                    self.system_command(step), name, limits, network, self.system_env(password)
+                )
+            else:
+                config = self._config(self.profile.commands[step.value], name, limits)
+            container = self.engine.create_container(name, config)
             self.engine.put_archive(container, WORKSPACE, archive)
             self.engine.start(container)
             code = self.engine.wait(container, limits.wall_seconds)
@@ -415,6 +525,10 @@ class DockerSandbox:
         finally:
             if container is not None:
                 self.engine.remove_container(container)
+            if database is not None:
+                self.engine.remove_container(database)
+            if network is not None:
+                self.engine.remove_network(network)
             self.engine.remove_volume(name)
         return SandboxResult(
             step=step,

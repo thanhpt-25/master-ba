@@ -93,3 +93,9 @@ protected = ["backend/requirements*.txt", "backend/constraints.txt", "backend/py
 red_syntax = ["SyntaxError", "IndentationError", "error TS1\\d{3}"]
 import_roots = { app = "backend/app", tests = "backend/tests" }
 import_names = { pyjwt = ["jwt"], fastapi = ["fastapi", "starlette"], pydantic = ["pydantic", "pydantic_core"] }
+
+[system]
+database_image = "postgres:17-alpine"
+database_url = "postgresql+psycopg://app:{password}@db:5432/app"
+start = "cd /workspace/backend && (uvicorn app.main:create_app --factory --host 127.0.0.1 --port 3000 > /tmp/backend.log 2>&1 &) && cd /workspace/frontend && (npx vite --host 127.0.0.1 --port 5173 --strictPort > /tmp/frontend.log 2>&1 &)"
+ready = ["127.0.0.1:3000", "127.0.0.1:5173"]

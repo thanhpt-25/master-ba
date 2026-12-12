@@ -1,8 +1,8 @@
 """Implementation stage: approved design + tests -> architect -> TDD slices -> code (spec 44).
 
-Built so far: the architect and its gate, scaffold filling, the red/green loop of the backend
-unit tests (44.3), code gates, review and the coder's questions (44.4). Frontend, IT, ST and
-reports (44.5) follow.
+Built so far: the architect and its gate, scaffold filling, the red/green loop of the unit
+tests (44.3), code gates, review and the coder's questions (44.4), frontend files in the slices
+and the system step with IT and ST (44.5). Reports follow.
 """
 
 import json
@@ -56,6 +56,7 @@ from masterba.team.impl_loop import (
     run_slices,
     stats_from,
 )
+from masterba.team.impl_system import run_system, system_stats_from
 from masterba.team.models import MessageType, TaskStatus
 from masterba.trace_store import (
     InvalidDocumentError,
@@ -84,6 +85,8 @@ class ImplResult:
     stats: dict[str, dict[str, object]] = field(default_factory=dict)
     tokens_by_model: dict[str, int] = field(default_factory=dict)
     code_units: int = 0
+    # The system step (IT and ST after the last slice); empty when it did not run.
+    system: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -323,6 +326,9 @@ def run_impl(
             f"contexts, {len(architecture.plan.slices)} slices)",
         )
     done, stats = stats_from(saved.get("progress"))
+    saved_progress = ImplProgress.model_validate(saved.get("progress") or {})
+    system = system_stats_from(saved_progress.system)
+    system_done = saved_progress.system_done
 
     def save(progress: ImplProgress) -> None:
         drafts = {"domain_model": architecture.model, "slice_plan": architecture.plan}
@@ -330,9 +336,9 @@ def run_impl(
 
     def checkpoint(item: Slice, all_stats: dict[str, SliceStats]) -> None:
         commit([workspace], f"checkpoint {team.run_id} {item.id}")
-        save(progress_of(done, all_stats))
+        save(progress_of(done, all_stats, system.as_dict(), system_done))
 
-    save(progress_of(done, stats))
+    save(progress_of(done, stats, system.as_dict(), system_done))
     context = ImplContext(
         team=team,
         picker=picker,
@@ -349,12 +355,20 @@ def run_impl(
         stats=stats,
         tokens_by_model=tokens_by_model,
         language=config.document_language,
+        frontend=choice.options.get("frontend", "react") != "none",
     )
     escalations = run_slices(context, done)
+    if not escalations and not system_done:
+        escalations = run_system(context, system)
+        system_done = not escalations
+        save(progress_of(done, stats, system.as_dict(), system_done))
+        if system_done:
+            commit([workspace], f"system tests {team.run_id}")
     if escalations:
         team.escalate(escalations)
         run = team.finish(TeamRunStatus.ESCALATED)
-        return _result(team, run, profile, architecture, done, stats, context.tokens_by_model)
+        result = _result(team, run, profile, architecture, done, stats, context.tokens_by_model)
+        return ImplResult(**{**result.__dict__, "system": system.as_dict()})
     index = assign_code_units(get_code_index(store), scan_workspace(workspace, profile))
     index_path = write_code_index(store, index)
     commit(
@@ -363,7 +377,9 @@ def run_impl(
     )
     run = team.finish(TeamRunStatus.DONE)
     result = _result(team, run, profile, architecture, done, stats, context.tokens_by_model)
-    return ImplResult(**{**result.__dict__, "code_units": len(index.units)})
+    return ImplResult(
+        **{**result.__dict__, "code_units": len(index.units), "system": system.as_dict()}
+    )
 
 
 def _result(

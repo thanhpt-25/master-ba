@@ -188,3 +188,16 @@ def test_the_team_loop_goes_red_then_green_in_the_real_sandbox(
     assert all(s["red_attempts"] == 1 and s["green_attempts"] == 1 for s in result.stats.values())
     units = {u.path for u in get_code_index(chain).units}
     assert any(p.endswith(("slice3.service.ts", "slice3.py")) for p in units)
+
+
+@pytest.mark.parametrize("profile_id", ["nestjs-react", "fastapi-react"])
+@pytest.mark.parametrize("step", [SandboxStep.TEST_IT, SandboxStep.TEST_ST])
+def test_each_scaffold_passes_it_and_st_with_a_real_database(
+    profile_id: str, step: SandboxStep
+) -> None:
+    """IT against a throwaway PostgreSQL; ST with the system started and Playwright's Chromium."""
+    sandbox = _sandbox(profile_id)
+    result = sandbox.run(STACKS_DIR / profile_id / "scaffold", step, Limits())
+    output = f"{result.stdout[-4000:]}\n{result.stderr[-4000:]}"
+    assert result.passed, f"{step}: {result.result_error}\n{output}"
+    assert result.cases, "no test case was read"

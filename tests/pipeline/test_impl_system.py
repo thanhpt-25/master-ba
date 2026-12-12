@@ -1,0 +1,166 @@
+"""The system step after the last slice: e2e writer, IT and ST, fixes by the coder (spec 44 4.6)."""
+
+import json
+
+from implhelpers import (
+    IT_IDS,
+    OK,
+    ST_IDS,
+    code_for,
+    demo_architecture,
+    e2e_tests,
+    green,
+    run,
+    slice_tests,
+    system_green,
+    ut,
+)
+from masterba.impl.agents import CodeChanges, CoderQuestion, FileChanges, FileWrite
+from masterba.impl.sandbox import FakeSandbox, SandboxStep
+from masterba.llm import FakeLLM
+from masterba.models import StackChoice
+from masterba.models.enums import TeamRunStatus
+from masterba.pipeline import Resume, run_impl
+from masterba.trace_store import ProjectStore, get_config, set_config
+from pipeline.test_impl_pipeline import NEST, Models
+
+UNIT, IT, ST = SandboxStep.TEST_UNIT, SandboxStep.TEST_IT, SandboxStep.TEST_ST
+SLICE_CODE: list[object] = [code_for(1), code_for(2), code_for(3, "order-history")]
+SLICE_TESTS: list[object] = [slice_tests(1), slice_tests(2), slice_tests(3, "order-history")]
+FIX = "backend/src/access/interface/accounts.controller.ts"
+
+
+def slices_green() -> FakeSandbox:
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1))
+    sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3))
+    return sandbox
+
+
+def fix(content: str = "export class AccountsController {}\n") -> CodeChanges:
+    ref = "DOC-DETAIL_DESIGN-0001#item.1"
+    return CodeChanges(files=[FileWrite(path=FIX, content=f"// @trace {ref}\n{content}")])
+
+
+def test_a_failing_it_case_goes_to_the_coder_until_it_and_st_pass(chain: ProjectStore) -> None:
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[*SLICE_CODE, fix()],
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    sandbox.add(run(IT, passed=IT_IDS[1:], failed=IT_IDS[:1]), run(ST, passed=ST_IDS))
+    sandbox.add(*green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.system["fix_attempts"] == 1
+    assert result.system["results"]["TC-IT-0001"] == "passed"
+    steps = [step for _, step, _ in sandbox.calls][15:]
+    assert steps == [IT, ST, *[c.step for c in green(1, 2, 3)], IT, ST]
+    brief = models.fakes["std"].calls[3].user
+    assert "## System step" in brief and "TC-IT-0001 [IT]" in brief
+    assert "Cases not passing: TC-IT-0001 (failed)" in brief
+    assert 'file path="backend/test/it/slice1.it-spec.ts"' in brief
+    assert 'file path="frontend/src/api/client.ts"' in brief
+    e2e = models.fakes["light"].calls[3]
+    assert e2e.system.startswith("You are the end-to-end test writer")
+    assert "TC-ST-0001 [ST]" in e2e.user and 'file path="frontend/src/App.tsx"' in e2e.user
+
+
+def test_without_a_frontend_there_is_no_st_step(chain: ProjectStore) -> None:
+    models = Models(strong=[demo_architecture(), OK, OK, OK], std=SLICE_CODE, light=SLICE_TESTS)
+    sandbox = slices_green()
+    sandbox.add(run(IT, passed=IT_IDS))
+    choice = StackChoice(profile="nestjs-react", options={"frontend": "none"})
+    result = run_impl(chain, models.picker(), sandbox, stack=choice)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert [step for _, step, _ in sandbox.calls][-1] is IT
+    assert ST not in [step for _, step, _ in sandbox.calls]
+    assert "frontend/src/App.tsx" not in models.fakes["light"].calls[0].user.split("## File")[-1]
+
+
+def test_the_e2e_writer_must_cover_every_st_case_in_its_folder(chain: ProjectStore) -> None:
+    outside = FileChanges(files=[FileWrite(path="e2e/system.e2e.ts", content="TC-ST-0001")])
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, e2e_tests()],
+        std=SLICE_CODE,
+        light=[*SLICE_TESTS, e2e_tests(ST_IDS[:2]), outside],
+    )
+    sandbox = slices_green()
+    sandbox.add(*system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.system["e2e_attempts"] == 3
+    assert result.system["upgraded"] == ["e2e-writer"]
+    assert "TC-ST-0003 has no test named after it" in models.fakes["light"].calls[4].user
+    third = models.fakes["strong"].calls[4].user
+    assert "e2e/system.e2e.ts: write only e2e/tests/*.e2e.ts files" in third
+
+
+def test_coder_questions_on_st_tests_go_to_the_e2e_writer(chain: ProjectStore) -> None:
+    asking = fix().model_copy(
+        update={
+            "questions": [
+                CoderQuestion(test_id="TC-ST-0002", question="The screen says 送信, not 登録?"),
+                CoderQuestion(test_id="TC-IT-0001", question="Wrong status?"),
+            ]
+        }
+    )
+    corrected = e2e_tests().model_copy(update={"note": "Fixed the button label."})
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[*SLICE_CODE, asking],
+        light=[*SLICE_TESTS, e2e_tests(), corrected],
+    )
+    sandbox = slices_green()
+    sandbox.add(run(IT, passed=IT_IDS), run(ST, passed=ST_IDS[:1], failed=ST_IDS[1:2]))
+    sandbox.add(*green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.system["questions"] == 1
+    answer = models.fakes["light"].calls[4]
+    assert answer.tool_name == "submit_answer" and "TC-ST-0002: The screen says" in answer.user
+    assert "TC-IT-0001" not in answer.user.split("## Questions of the coder")[1]
+
+
+def test_the_coder_may_not_change_an_e2e_test(chain: ProjectStore) -> None:
+    sneaky = CodeChanges(files=[FileWrite(path="e2e/tests/system.e2e.ts", content="TC-ST-0001")])
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[*SLICE_CODE, sneaky, fix()],
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    sandbox.add(run(IT, passed=IT_IDS), run(ST, passed=ST_IDS[1:], failed=ST_IDS[:1]))
+    sandbox.add(*green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.system["fix_attempts"] == 2
+    assert "the coder may not change tests" in models.fakes["std"].calls[4].user
+
+
+def test_a_system_step_that_stays_red_escalates_and_resumes_without_the_slices(
+    chain: ProjectStore,
+) -> None:
+    set_config(chain, get_config(chain).model_copy(update={"impl_max_attempts": 1}))
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[*SLICE_CODE, fix()],
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    failing = run(IT, passed=IT_IDS[1:], failed=IT_IDS[:1])
+    sandbox.add(failing, run(ST, passed=ST_IDS), *green(1, 2, 3), failing, run(ST, passed=ST_IDS))
+    first = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert first.status is TeamRunStatus.ESCALATED
+    assert first.escalations == ("system: TC-IT-0001 still fail after 1 attempts of the coder",)
+    assert first.done == ("SL-01", "SL-02", "SL-03")
+    models.fakes["light"] = FakeLLM([e2e_tests()])
+    again = FakeSandbox()
+    again.add(*system_green())
+    second = run_impl(chain, models.picker(), again, resume=Resume(first.run_id))
+    assert second.status is TeamRunStatus.DONE, second.escalations
+    assert [step for _, step, _ in again.calls] == [IT, ST]
+    summary = json.loads((chain.path / "runs" / first.run_id / "team-summary.json").read_text())
+    assert summary["status"] == "done"

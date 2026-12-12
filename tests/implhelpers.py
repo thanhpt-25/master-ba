@@ -163,3 +163,18 @@ def blocker(
             )
         ]
     )
+
+
+IT_IDS = [f"TC-IT-000{n}" for n in range(1, 6)]
+ST_IDS = [f"TC-ST-000{n}" for n in range(1, 5)]
+
+
+def e2e_tests(ids: Iterable[str] = ST_IDS) -> FileChanges:
+    """The end-to-end writer's answer: one Playwright test per ST case."""
+    body = "\n".join(f"test('{tc} works', async () => {{}});" for tc in ids)
+    return FileChanges(files=[FileWrite(path="e2e/tests/system.e2e.ts", content=body)])
+
+
+def system_green() -> list[SandboxResult]:
+    """IT and ST runs where every case of the demo chain passes."""
+    return [run(SandboxStep.TEST_IT, passed=IT_IDS), run(SandboxStep.TEST_ST, passed=ST_IDS)]

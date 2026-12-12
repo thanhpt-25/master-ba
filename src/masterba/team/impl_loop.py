@@ -3,7 +3,8 @@
 For each slice: the test writer writes failing tests (red), the coder writes code until every
 test written so far passes and the code gates pass (green), the reviewer reads the slice's diff
 and its blockers go back to the coder (refactor), then the slice is checkpointed. The coder may
-ask the test writer about a test through the mailbox. Frontend slices, IT and ST come in 44.5.
+ask the test writer about a test through the mailbox. After the last slice, `impl_system` runs
+the integration and system tests.
 """
 
 import re
@@ -129,6 +130,8 @@ class ImplContext:
     checklists: Sequence[Checklist] = field(default_factory=load_checklists)
     # The tokens each role spent on its last call: the estimate of its next one (spec 37 s. 3).
     last_cost: dict[str, int] = field(default_factory=dict)
+    # False when the stack option `frontend` is `none`: no screens in the briefs, no ST step.
+    frontend: bool = True
 
 
 @dataclass
@@ -191,13 +194,19 @@ def _relevant_files(ctx: ImplContext, item: Slice) -> list[str]:
         folder = rules.folder(name)
         prefixes.append(rules.context_root.format(context=folder) + "/")
         prefixes.append(rules.unit_test_root.format(context=folder) + "/")
-    shared = rules.context_root.format(context=rules.folder("shared")) + "/"
-    wiring = rules.context_root.split("{context}", 1)[0]
+    shared = [rules.context_root.format(context=rules.folder("shared")) + "/"]
+    roots = [rules.context_root.split("{context}", 1)[0]]
+    if ctx.frontend:
+        prefixes += [
+            rules.frontend_folder(n) + "/" for n in _contexts_of(ctx.architecture.model, item)
+        ]
+        shared += [f"{rules.frontend_root}/{folder}/" for folder in rules.frontend_shared]
+        roots.append(rules.frontend_root + "/")
     return [
         p
         for p in workspace_files(ctx.workspace)
-        if any(p.startswith(x) for x in [*prefixes, shared])
-        or (p.startswith(wiring) and "/" not in p[len(wiring) :])
+        if any(p.startswith(x) for x in [*prefixes, *shared])
+        or any(p.startswith(root) and "/" not in p[len(root) :] for root in roots)
     ]
 
 
@@ -651,10 +660,23 @@ class ImplProgress(FrozenModel):
 
     done: list[SliceId] = Field(default_factory=list)
     stats: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    # The system step after the last slice (IT and ST, spec 44 section 4.6).
+    system_done: bool = False
+    system: dict[str, Any] = Field(default_factory=dict)
 
 
-def progress_of(done: Sequence[str], stats: dict[str, SliceStats]) -> ImplProgress:
-    return ImplProgress(done=list(done), stats={k: v.as_dict() for k, v in stats.items()})
+def progress_of(
+    done: Sequence[str],
+    stats: dict[str, SliceStats],
+    system: dict[str, Any] | None = None,
+    system_done: bool = False,
+) -> ImplProgress:
+    return ImplProgress(
+        done=list(done),
+        stats={k: v.as_dict() for k, v in stats.items()},
+        system_done=system_done,
+        system=dict(system or {}),
+    )
 
 
 def stats_from(data: dict[str, Any] | None) -> tuple[list[str], dict[str, SliceStats]]:

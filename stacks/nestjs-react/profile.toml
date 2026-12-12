@@ -97,3 +97,9 @@ unit_test_root = "backend/test/unit/{context}"
 it_test_root = "backend/test/it"
 protected = ["*/package.json", "*/package-lock.json", "*/tsconfig*.json", "*/eslint.config.mjs", "*/jest.config.js", "*/vite.config.ts", "*/playwright.config.ts", "compose.yaml"]
 red_syntax = ["error TS1\\d{3}", "SyntaxError"]
+
+[system]
+database_image = "postgres:17-alpine"
+database_url = "postgres://app:{password}@db:5432/app"
+start = "cd /workspace/backend && npm run --silent build && (node dist/main.js > /tmp/backend.log 2>&1 &) && cd /workspace/frontend && (npx vite --host 127.0.0.1 --port 5173 --strictPort > /tmp/frontend.log 2>&1 &)"
+ready = ["127.0.0.1:3000", "127.0.0.1:5173"]

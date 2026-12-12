@@ -4,7 +4,9 @@ set -u
 # The root file system is read-only: tools that write to HOME use /tmp.
 export HOME=/tmp RUFF_CACHE_DIR=/tmp/.ruff_cache
 mkdir -p /tmp/vite-temp
-if [ -d /workspace/frontend ] && [ ! -e /workspace/frontend/node_modules ]; then
-  ln -s /opt/deps/frontend/node_modules /workspace/frontend/node_modules
-fi
+for part in frontend e2e; do
+  if [ -d "/workspace/$part" ] && [ ! -e "/workspace/$part/node_modules" ]; then
+    ln -s "/opt/deps/$part/node_modules" "/workspace/$part/node_modules"
+  fi
+done
 exec sh -c "$1"

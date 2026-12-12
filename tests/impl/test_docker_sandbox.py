@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from masterba.impl import Limits, Network, SandboxStep, load_profile
+from masterba.impl import Limits, SandboxStep, load_profile
 from masterba.impl.docker_sandbox import (
     DockerSandbox,
     build_context,
@@ -29,6 +29,7 @@ JUNIT = (
     '<testcase classname="c" name="TC-UT-0002 bad"><failure message="no"/></testcase>'
     "</testsuite></testsuites>"
 )
+JUNIT_OK = '<testsuite name="s"><testcase classname="c" name="TC-IT-0001 ok"/></testsuite>'
 
 
 def _tar(files: Mapping[str, str]) -> bytes:
@@ -49,6 +50,7 @@ class FakeEngine:
         self.calls: list[tuple[str, Any]] = []
         self.images: set[str] = set()
         self.config: Mapping[str, Any] = {}
+        self.configs: dict[str, Mapping[str, Any]] = {}
         self.archive = b""
 
     def ping(self) -> None:
@@ -69,6 +71,9 @@ class FakeEngine:
         self.calls.append(("rm-volume", name))
 
     def create_container(self, name: str, config: Mapping[str, Any]) -> str:
+        self.configs[name] = config
+        if name.endswith("-db"):
+            return "db-cid"
         self.config = config
         return "cid"
 
@@ -99,6 +104,16 @@ class FakeEngine:
 
     def remove_container(self, container: str) -> None:
         self.calls.append(("rm", container))
+
+    def pull_image(self, reference: str) -> None:
+        self.calls.append(("pull", reference))
+        self.images.add(reference)
+
+    def create_network(self, name: str) -> None:
+        self.calls.append(("network", name))
+
+    def remove_network(self, name: str) -> None:
+        self.calls.append(("rm-network", name))
 
 
 @pytest.fixture
@@ -197,11 +212,44 @@ def test_coverage_py_reports_are_relative_to_their_folder() -> None:
     assert coverage_lines(json.dumps(report), path) == {"backend/app/x/domain/a.py": 87.5}
 
 
-def test_an_internal_network_is_not_offered_yet(workspace: Path) -> None:
-    result = DockerSandbox(_profile(), "img", FakeEngine()).run(
-        workspace, SandboxStep.TEST_IT, Limits(network=Network.INTERNAL)
+def test_it_and_st_run_on_an_internal_network_with_a_throwaway_database(
+    workspace: Path,
+) -> None:
+    engine = FakeEngine(files={"backend/reports/junit/backend-it.xml": JUNIT_OK})
+    profile = load_profile(STACKS_DIR, "nestjs-react")
+    result = DockerSandbox(profile, "img", engine).run(workspace, SandboxStep.TEST_IT, Limits())
+    assert result.passed, result.result_error
+    names = [c for c, _ in engine.calls]
+    assert names[:4] == ["volume", "pull", "network", "start"]
+    assert names[-4:] == ["rm", "rm", "rm-network", "rm-volume"]
+    step = engine.config
+    network = step["HostConfig"]["NetworkMode"]
+    assert network.startswith("masterba-sbx-") and step["NetworkDisabled"] is False
+    env = dict(e.split("=", 1) for e in step["Env"])
+    assert env["DATABASE_URL"].startswith("postgres://app:") and env["DATABASE_URL"].endswith(
+        "@db:5432/app"
     )
-    assert not result.passed and "44.5" in (result.result_error or "")
+    assert len(env["JWT_SECRET"]) == 64 and env["ADMIN_LOGIN_ID"] == "admin"
+    assert not any(k.startswith(("MASTERBA", "ANTHROPIC", "DOCKER")) for k in env)
+    assert step["Cmd"][0].startswith("masterba-wait 60 db:5432 || exit 1\n")
+    db = engine.configs[f"{network}-db"]
+    assert db["Image"] == "postgres:17-alpine"
+    assert db["NetworkingConfig"]["EndpointsConfig"][network]["Aliases"] == ["db"]
+    password = env["DATABASE_URL"].split(":")[2].split("@")[0]
+    assert f"POSTGRES_PASSWORD={password}" in db["Env"]
+    st = DockerSandbox(profile, "img", engine).system_command(SandboxStep.TEST_ST)
+    assert "npm run --silent build" in st
+    assert "masterba-wait 180 127.0.0.1:3000 127.0.0.1:5173" in st
+    assert st.splitlines()[-4:] == [
+        "cd e2e && npm run --silent test:st",
+        "s=$?",
+        '[ "$s" -eq 0 ] || tail -n 60 /tmp/*.log 2>/dev/null',
+        'exit "$s"',
+    ]
+    plain = FakeEngine()
+    DockerSandbox(profile, "img", plain).run(workspace, SandboxStep.LINT, Limits())
+    assert "network" not in [c for c, _ in plain.calls]
+    assert plain.config["HostConfig"]["NetworkMode"] == "none"
 
 
 def test_steps_without_result_files_pass_on_exit_code(workspace: Path) -> None:
