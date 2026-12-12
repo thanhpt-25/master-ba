@@ -191,6 +191,60 @@ def test_the_coder_asks_the_test_writer_through_the_mailbox(chain: ProjectStore)
     assert types.count("question") == 2 and types.count("answer") == 1
 
 
+def test_a_type_error_in_a_test_file_goes_to_the_test_writer(chain: ProjectStore) -> None:
+    """Spec 44 section 10.4: the coder keeps its attempt; the test writer fixes its own file."""
+    code, tests = rest()
+    first = slice_tests(1)
+    fixed = FileChanges(
+        files=[
+            first.files[0].model_copy(update={"content": first.files[0].content + "\n// typed\n"}),
+            first.files[1],
+        ],
+        note="Used the real signature.",
+    )
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[code_for(1), *code],
+        light=[first, fixed, *tests],
+    )
+    broken = SandboxResult(
+        step=SandboxStep.TYPECHECK,
+        exit_code=2,
+        stdout="test/unit/access/slice1.spec.ts(3,5): error TS2339: Property 'x' does not exist",
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), broken, *green(1))
+    later_slices(sandbox)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.stats["SL-01"]["green_attempts"] == 1  # the fix did not use a coder attempt
+    asked = models.fakes["light"].calls[1]
+    assert asked.tool_name == "submit_answer" and "fails inside the test files" in asked.user
+    spec = chain.path / "code/workspace/backend/test/unit/access/slice1.spec.ts"
+    assert "// typed" in spec.read_text()
+
+
+def test_an_error_in_the_code_still_goes_to_the_coder(chain: ProjectStore) -> None:
+    code, tests = rest()
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[code_for(1), code_for(1), *code],
+        light=[slice_tests(1), *tests],
+    )
+    broken = SandboxResult(
+        step=SandboxStep.TYPECHECK,
+        exit_code=2,
+        stdout="src/access/application/slice1.service.ts(3,5): error TS2339: nope",
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), broken, *green(1))
+    later_slices(sandbox)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.stats["SL-01"]["green_attempts"] == 2
+    assert len(models.fakes["light"].calls) == 4  # no answer asked of the test writer
+
+
 def test_a_third_question_is_refused(chain: ProjectStore) -> None:
     code, tests = rest()
     models = Models(

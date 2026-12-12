@@ -20,7 +20,14 @@ from masterba.models.enums import TestResult
 
 DETAIL = "DOC-DETAIL_DESIGN-0001"
 BASIC = "DOC-BASIC_DESIGN-0001"
-ENV = {"MASTERBA_MODEL": "std", "MASTERBA_STRONG_MODEL": "strong", "MASTERBA_LIGHT_MODEL": "light"}
+ENV = {
+    "MASTERBA_MODEL": "std",
+    "MASTERBA_STRONG_MODEL": "strong",
+    "MASTERBA_LIGHT_MODEL": "light",
+    # the test writer is a standard-tier role (spec 44 section 10.4); the scripts keep a
+    # separate model for it so the coder's and the test writer's answers stay apart
+    "MASTERBA_IMPL_TEST_WRITER_MODEL": "light",
+}
 # The UT and IT cases of each demo slice.
 SLICE_TESTS = {
     1: ["TC-UT-0001", "TC-UT-0002", "TC-UT-0004", "TC-IT-0001", "TC-IT-0002", "TC-IT-0004"],
