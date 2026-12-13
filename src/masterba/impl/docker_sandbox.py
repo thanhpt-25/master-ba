@@ -56,6 +56,10 @@ APP_WAIT_SECONDS = 180
 DOCKER_HOST_ENV = "DOCKER_HOST"
 
 
+# One wait request lasts at most this long: the Docker socket proxy cuts a request at 600 s.
+WAIT_TURN_SECONDS = 60.0
+
+
 class SandboxUnavailableError(RuntimeError):
     """Docker cannot be reached, or the stack's image cannot be built."""
 
@@ -179,13 +183,19 @@ class DockerEngine:
         self._call("POST", f"/containers/{container}/start", ok=(204, 304))
 
     def wait(self, container: str, seconds: float) -> int | None:
-        try:
-            response = self._call("POST", f"/containers/{container}/wait", timeout=seconds)
-        except SandboxUnavailableError as error:
-            if isinstance(error.__cause__, httpx.TimeoutException):
-                return None
-            raise
-        return int(response.json().get("StatusCode", 1))
+        """The exit code, or None after `seconds`. Asks in short turns: a proxy cuts a long one."""
+        deadline = time.monotonic() + seconds
+        while True:
+            turn = min(WAIT_TURN_SECONDS, max(deadline - time.monotonic(), 0.001))
+            try:
+                response = self._call("POST", f"/containers/{container}/wait", timeout=turn)
+            except SandboxUnavailableError as error:
+                if not isinstance(error.__cause__, httpx.TimeoutException):
+                    raise
+                if time.monotonic() >= deadline:
+                    return None
+                continue
+            return int(response.json().get("StatusCode", 1))
 
     def kill(self, container: str) -> None:
         self._call("POST", f"/containers/{container}/kill", ok=(204, 404, 409))
