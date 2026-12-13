@@ -332,3 +332,33 @@ def test_a_slice_sees_the_code_of_the_slice_it_builds_on_in_another_context(
     assert dependency not in briefs[0]
     assert dependency in briefs[2]  # slice 3: another context, but it builds on slice 1
     assert "do not invent another signature" in briefs[2]
+
+
+def test_the_coder_sees_the_blocking_review_rules_up_front(chain: ProjectStore) -> None:
+    models, sandbox = happy_models_and_sandbox()
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    system = models.fakes["std"].calls[0].system
+    assert "What the reviewer will check" in system
+    assert "- DDD-01:" in system and "- DDD-04:" in system
+    assert "- DDD-07:" not in system  # advisory checks are not listed
+
+
+def test_the_reviewer_is_told_to_sweep_every_file(chain: ProjectStore) -> None:
+    models, sandbox = happy_models_and_sandbox()
+    run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert "Sweep before you answer" in models.fakes["strong"].calls[1].system
+
+
+def happy_models_and_sandbox() -> tuple[Models, FakeSandbox]:
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1))
+    sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3))
+    sandbox.add(*system_green())
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[code_for(1), code_for(2), code_for(3, "order-history")],
+        light=[slice_tests(1), slice_tests(2), slice_tests(3, "order-history"), e2e_tests()],
+    )
+    return models, sandbox

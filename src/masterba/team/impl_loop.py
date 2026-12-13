@@ -333,6 +333,16 @@ def slice_brief(ctx: ImplContext, item: Slice, extra_files: Sequence[str] = ()) 
     return "\n".join(lines)
 
 
+def review_rules(ctx: ImplContext) -> str:
+    """The blocking checks of the review, shown to the coder before its first answer (10.6)."""
+    return "\n".join(
+        f"- {c.id}: {c.text}"
+        for checklist in ctx.checklists
+        for c in checklist.checks
+        if c.severity == "blocking"
+    )
+
+
 def _is_redo(ctx: ImplContext, item: Slice) -> bool:
     """True when this slice was built before and the DR makes it run again (spec 44 10.3)."""
     return ctx.change is not None and item.id in ctx.change.redo
@@ -638,7 +648,7 @@ def _green(
             ctx,
             Role.CODER,
             upgraded,
-            partial(write_code, brief=brief, feedback=tuple(feedback)),
+            partial(write_code, brief=brief, feedback=tuple(feedback), rules=review_rules(ctx)),
         )
         if changes is None:
             feedback = ["your answer could not be read; call the tool with files and paths"]
@@ -904,6 +914,7 @@ __all__ = [
     "ImplProgress",
     "progress_of",
     "red_problems",
+    "review_rules",
     "run_slices",
     "run_step",
     "slice_brief",
