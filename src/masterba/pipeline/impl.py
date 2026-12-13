@@ -556,6 +556,9 @@ def run_impl(
         save(progress_of(done, stats, system.as_dict(), system_done, context))
         if system_done:
             commit([workspace], f"system tests {team.run_id}")
+        else:
+            # spec 44 10.7: the coder's fixes survive the restore of the next resume
+            commit([workspace], f"system fixes in progress {team.run_id}")
     if escalations:
         team.escalate(escalations)
         run = team.finish(TeamRunStatus.ESCALATED)

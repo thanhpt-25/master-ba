@@ -293,3 +293,42 @@ def test_demux_splits_stdout_and_stderr() -> None:
     frames = b"\x01\x00\x00\x00\x00\x00\x00\x03out" + b"\x02\x00\x00\x00\x00\x00\x00\x03err"
     assert demux(frames) == ("out", "err")
     assert demux(b"plain tty text") == ("plain tty text", "")
+
+
+def test_wait_asks_in_short_turns_until_the_container_exits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    from masterba.impl import docker_sandbox
+    from masterba.impl.docker_sandbox import DockerEngine
+
+    monkeypatch.setattr(docker_sandbox, "WAIT_TURN_SECONDS", 0.01)
+    asked: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.extensions["timeout"]["read"])
+        if len(asked) < 4:
+            raise httpx.ReadTimeout("turn over", request=request)
+        return httpx.Response(200, json={"StatusCode": 3})
+
+    engine = DockerEngine(host="tcp://docker:2375")
+    engine._client = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://docker")
+    assert engine.wait("c1", 30.0) == 3
+    assert len(asked) == 4 and max(asked) <= 0.01
+
+
+def test_wait_gives_up_after_the_wall_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    from masterba.impl import docker_sandbox
+    from masterba.impl.docker_sandbox import DockerEngine
+
+    monkeypatch.setattr(docker_sandbox, "WAIT_TURN_SECONDS", 0.01)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("still running", request=request)
+
+    engine = DockerEngine(host="tcp://docker:2375")
+    engine._client = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://docker")
+    assert engine.wait("c1", 0.05) is None

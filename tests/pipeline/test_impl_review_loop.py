@@ -1,6 +1,7 @@
 """Code gates, review rounds, coder questions and early stops of the implementation loop."""
 
 import json
+from collections.abc import Callable
 
 from implhelpers import (
     OK,
@@ -15,6 +16,7 @@ from implhelpers import (
     ut,
 )
 from masterba.impl.agents import CodeChanges, CoderQuestion, FileChanges, FileWrite
+from masterba.impl.docker_sandbox import SandboxUnavailableError
 from masterba.impl.sandbox import FakeSandbox, SandboxResult, SandboxStep
 from masterba.models.enums import TeamRunStatus
 from masterba.pipeline import run_impl
@@ -362,3 +364,26 @@ def happy_models_and_sandbox() -> tuple[Models, FakeSandbox]:
         light=[slice_tests(1), slice_tests(2), slice_tests(3, "order-history"), e2e_tests()],
     )
     return models, sandbox
+
+
+class LostDocker(FakeSandbox):
+    """A sandbox whose Docker goes away when the integration tests start."""
+
+    def run(self, workspace, step, limits):  # type: ignore[no-untyped-def]
+        if step is SandboxStep.TEST_IT:
+            raise SandboxUnavailableError("Docker is not reachable: peer closed connection")
+        return super().run(workspace, step, limits)
+
+
+def test_a_lost_docker_in_the_system_step_escalates_and_keeps_the_files(
+    chain: ProjectStore, chain_commits: Callable[[], list[str]]
+) -> None:
+    models, _ = happy_models_and_sandbox()
+    sandbox = LostDocker()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1))
+    sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3))
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.ESCALATED
+    assert any("sandbox was lost" in e for e in result.escalations)
+    assert f"code(PRJ-001): system fixes in progress {result.run_id}" in chain_commits()

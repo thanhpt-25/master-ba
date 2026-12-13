@@ -19,6 +19,7 @@ from masterba.impl.agents import (
     write_e2e_tests,
 )
 from masterba.impl.code_gates import hashes, snapshot
+from masterba.impl.docker_sandbox import SandboxUnavailableError
 from masterba.impl.paths import layer_of
 from masterba.impl.sandbox import SandboxStep, cut, tc_ids_in
 from masterba.impl.tiers import UPGRADE_AFTER, Role
@@ -321,6 +322,8 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
             failing, feedback = _fix(ctx, stats, state, failing, feedback, ut_ids, it_ids, st_ids)
     except _Stop as stop:
         return [str(stop)]
+    except SandboxUnavailableError as error:
+        return [f"system: the sandbox was lost: {error}"]
     team.set_status(run_task, TaskStatus.DONE)
     team.post(
         "coder",
