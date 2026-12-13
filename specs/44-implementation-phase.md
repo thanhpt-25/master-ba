@@ -415,6 +415,14 @@ The third live attempt reached 17 of 17 slices and then crashed twice in the sys
 - **A lost Docker is an escalation.** In the system step, a `SandboxUnavailableError` stops the step like any other blocker: the run escalates with the message, and `--resume` can continue it. The slice steps are unchanged.
 - **Fixes of the system step are kept.** When the system step escalates, the files the coder changed are committed as `system fixes in progress RUN-####` (the commit is not a checkpoint), so the restore of 10.2 keeps them and the next resume starts the system step from the fixed code. The step's attempts count (`fix_attempts`) is saved with the run as before.
 
+### 10.8 Tests that are wrong in the system step (PR 44.16)
+
+The system step of the third live attempt ended with IT 22 of 30 and no ST run. Three causes lay in the harness:
+
+- **The dependency gate read a string as an import.** The pattern for a bare `import 'x'` also matched `.endsWith('/migration/import') && r.request()` in an e2e test, reported `") && r"` as a package that is not allowed, and failed four times on a file the coder may not change. A bare import counts only at the start of a statement (the start of a line or after `;`).
+- **Wrong IT tests could not be fixed.** The coder asked four times about integration tests that disagree with the design (roles that are not the ones of the design, a helper that inserts the same key twice, an entity missing from the test data source), and the answer was always "the tests of IT cases are fixed since their slice". Questions about IT cases now go to the test writer, with the brief of the slice that owns the case, under the rules of section 10.2 (it may only write test files, every case of the slice keeps its test, a note starting with `KEEP` means the tests stay). They count against the system step's question limit.
+- **The e2e writer is a standard-tier role**, like the test writer (`MASTERBA_IMPL_E2E_WRITER_MODEL` still pins it): a light-tier model needed the strong tier for the ST tests.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
