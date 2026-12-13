@@ -399,6 +399,14 @@ The second live attempt stopped at SL-12 with the same review finding three time
 - **The brief says why.** A line above the file block tells the agent that these modules exist already, that it must call them by the names they export, and that it may not invent another signature.
 - **Nothing else changes.** The reviewer and the system step keep their own file selection.
 
+### 10.6 Review rules known before the first line, and swept in one review (PR 44.14)
+
+The third live attempt finished 16 of 17 slices and stopped at SL-17 (several aggregates, one transaction). The reviewer blocked three rounds in a row, each time on a rule placed in the wrong layer (DDD-01, DDD-04), and the coder fixed what was named and met the next finding of the same kind in the next round. The coder learns the rules only through the findings, one round late.
+
+- **The coder sees the blocking checklist entries up front.** Its system prompt lists every blocking check of the review checklists (id and text) under "What the reviewer will check", with the instruction to satisfy them in the first answer: business rules in the domain layer, nothing in the design left out, nothing the design does not ask for. The entries are the ones the reviewer uses, so the two cannot drift apart.
+- **The reviewer sweeps.** Its prompt adds a rule: when one file breaks an entry, look for the same kind of break in every file of the diff and report each occurrence in this review, so that the coder can fix them in one round. Two findings that need the same change may be one issue that names every path.
+- **Nothing else changes.** The round limit, the stall rule and the late-blocker rule of section 4.5 stay as they are.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
