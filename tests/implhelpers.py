@@ -27,6 +27,7 @@ ENV = {
     # the test writer is a standard-tier role (spec 44 section 10.4); the scripts keep a
     # separate model for it so the coder's and the test writer's answers stay apart
     "MASTERBA_IMPL_TEST_WRITER_MODEL": "light",
+    "MASTERBA_IMPL_E2E_WRITER_MODEL": "light",
 }
 # The UT and IT cases of each demo slice.
 SLICE_TESTS = {
