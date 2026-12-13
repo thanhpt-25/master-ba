@@ -302,6 +302,7 @@ def _architect(
     stack_conventions: str,
     tokens_by_model: dict[str, int],
     tokens_by_role: dict[str, int],
+    frontend: bool = True,
 ) -> tuple[Architecture | None, list[str]]:
     view = documents_view(inputs, lines)
     detail_items = list(inputs.detail.items)
@@ -340,6 +341,8 @@ def _architect(
                 test_cases=inputs.cases,
                 known_refs=set(lines),
                 reserved_contexts=profile.workspace.reserved_contexts,
+                basic_items=inputs.basic.items,
+                frontend=frontend,
             )
         if not errors and architecture is not None:
             team.set_status(task, TaskStatus.DONE)
@@ -472,7 +475,15 @@ def run_impl(
         )
     else:
         found, reasons = _architect(
-            team, picker, inputs, lines, profile, stack_conventions, tokens_by_model, tokens_by_role
+            team,
+            picker,
+            inputs,
+            lines,
+            profile,
+            stack_conventions,
+            tokens_by_model,
+            tokens_by_role,
+            choice.options.get("frontend", "react") != "none",
         )
         if found is None:
             team.escalate(reasons)

@@ -89,7 +89,10 @@ def demo_architecture() -> ArchitectDraft:
                 test_ids=SLICE_TESTS[3],
             ),
         ],
-        left_out=[LeftOut(ref=d(4), reason="An availability policy; no code of its own.")],
+        left_out=[
+            LeftOut(ref=d(4), reason="An availability policy; no code of its own."),
+            LeftOut(ref=f"{BASIC}#item.1", reason="The login screen the scaffold already has."),
+        ],
     )
 
 

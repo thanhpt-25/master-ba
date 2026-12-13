@@ -311,7 +311,9 @@ def slice_brief(ctx: ImplContext, item: Slice, extra_files: Sequence[str] = ()) 
         )
     lines += ["", "<design>"]
     lines += [ctx.design_lines.get(ref, ref) for ref in item.design_refs]
-    lines += ["</design>", "", "<test_cases>"]
+    lines += ["</design>", ""]
+    lines += _screen_lines(ctx, item)
+    lines += ["<test_cases>"]
     lines += [_case_line(ctx.cases[tc]) for tc in item.test_ids if tc in ctx.cases]
     lines += ["</test_cases>", ""]
     lines += _change_lines(ctx, item)
@@ -341,6 +343,22 @@ def review_rules(ctx: ImplContext) -> str:
         for c in checklist.checks
         if c.severity == "blocking"
     )
+
+
+def _screen_lines(ctx: ImplContext, item: Slice) -> list[str]:
+    """What to build for the screens of the slice's design items (spec 44 10.9)."""
+    refs = [r for r in item.design_refs if " [screen] " in ctx.design_lines.get(r, "")]
+    if not ctx.frontend or not refs:
+        return []
+    return [
+        "## Screens to build",
+        "",
+        f"The design items {', '.join(refs)} are screens. Build each as a React component in "
+        "the frontend folder of its context, register it in `App`, add the API client method it "
+        "needs, and write its unit test in red like any other test. Use the Japanese labels "
+        "of the design.",
+        "",
+    ]
 
 
 def _is_redo(ctx: ImplContext, item: Slice) -> bool:

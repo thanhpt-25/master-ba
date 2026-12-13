@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from masterba.impl.agents import ArchitectDraft, LeftOut
 from masterba.models import (
+    BasicDesignItem,
     BoundedContext,
     DetailDesignItem,
     DomainElement,
@@ -21,7 +22,7 @@ from masterba.models import (
     SlicePlan,
     TestCaseItem,
 )
-from masterba.models.enums import DetailDesignKind, ItemStatus, Level
+from masterba.models.enums import BasicDesignKind, DetailDesignKind, ItemStatus, Level
 
 # Detail design items that need code of their own: each is in exactly one slice.
 CODE_KINDS = frozenset(
@@ -134,6 +135,8 @@ def check_architecture(
     test_cases: Sequence[TestCaseItem],
     known_refs: Collection[str],
     reserved_contexts: Collection[str] = (),
+    basic_items: Sequence[BasicDesignItem] = (),
+    frontend: bool = False,
 ) -> list[str]:
     """The gate of spec 44 section 4.1; an empty list means the plan may run."""
     errors: list[str] = []
@@ -163,17 +166,23 @@ def check_architecture(
             in_slices[ref].append(item.id)
     left = Counter(o.ref for o in architecture.left_out)
     active = [i for i in detail_items if i.status is ItemStatus.ACTIVE]
-    detail_refs = {i.item_id for i in active}
+    # spec 44 10.9: with a frontend, every Basic Design screen is built by exactly one slice
+    screens = [
+        i for i in basic_items if i.status is ItemStatus.ACTIVE and i.kind is BasicDesignKind.SCREEN
+    ]
+    detail_refs = {i.item_id for i in active} | {i.item_id for i in screens}
     errors += [
-        f"left_out names {ref}, which is not a detail design item"
+        f"left_out names {ref}, which is not a detail design item or a screen of the basic design"
         for ref in left
         if ref not in detail_refs
     ]
-    for detail in active:
-        if detail.kind not in CODE_KINDS:
-            continue
-        slices, excluded = in_slices.get(detail.item_id, []), left[detail.item_id]
-        where = f"{detail.item_id} ({detail.name})"
+    if not frontend:
+        screens = []
+    covered = [(d.item_id, d.name) for d in active if d.kind in CODE_KINDS]
+    covered += [(i.item_id, i.name) for i in screens]
+    for item_id, name in covered:
+        slices, excluded = in_slices.get(item_id, []), left[item_id]
+        where = f"{item_id} ({name})"
         if slices and excluded:
             errors.append(f"{where} is both in {slices} and left out")
         elif len(slices) > 1:

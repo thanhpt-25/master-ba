@@ -1,4 +1,4 @@
-from implhelpers import d, demo_architecture, element
+from implhelpers import BASIC, d, demo_architecture, element
 from masterba.impl.agents import ArchitectDraft, DraftContext, DraftSlice, LeftOut
 from masterba.impl.architecture import (
     Architecture,
@@ -6,8 +6,8 @@ from masterba.impl.architecture import (
     check_architecture,
     domain_model_markdown,
 )
-from masterba.models import DetailDesignItem, DomainKind, TestCaseItem
-from masterba.models.enums import DetailDesignKind, Level
+from masterba.models import BasicDesignItem, DetailDesignItem, DomainKind, TestCaseItem
+from masterba.models.enums import BasicDesignKind, DetailDesignKind, Level
 
 KINDS = [
     DetailDesignKind.MODULE,
@@ -51,13 +51,23 @@ def assigned(draft: ArchitectDraft) -> Architecture:
     return architecture
 
 
-def gate(draft: ArchitectDraft) -> list[str]:
+SCREEN = BasicDesignItem(
+    item_id=f"{BASIC}#item.1",
+    kind=BasicDesignKind.SCREEN,
+    name="Login screen",
+    description="Email and password form.",
+)
+
+
+def gate(draft: ArchitectDraft, *, frontend: bool = True) -> list[str]:
     return check_architecture(
         assigned(draft),
         detail_items=DETAIL,
         test_cases=CASES,
-        known_refs=KNOWN,
+        known_refs=KNOWN | {SCREEN.item_id},
         reserved_contexts=["identity"],
+        basic_items=[SCREEN],
+        frontend=frontend,
     )
 
 
@@ -175,3 +185,29 @@ def test_domain_model_markdown_draws_every_context() -> None:
     assert text.count("```mermaid") == 2
     assert "BC_01_repository_1 --> BC_01_aggregate_1" in text
     assert "| SL-02 | Password reset |" in text
+
+
+def test_a_basic_design_screen_is_in_one_slice_or_left_out() -> None:
+    draft = demo_architecture()
+    kept = [x for x in draft.left_out if x.ref != SCREEN.item_id]
+    assert gate(draft) == []
+    missing = gate(draft.model_copy(update={"left_out": kept}))
+    assert missing == [f"{SCREEN.item_id} (Login screen) is in no slice and not left out"]
+    slices = [
+        s.model_copy(update={"design_refs": [*s.design_refs, SCREEN.item_id]})
+        for s in draft.slices[:2]
+    ]
+    twice = gate(draft.model_copy(update={"slices": [*slices, draft.slices[2]], "left_out": kept}))
+    assert any("is in 2 slices" in e for e in twice)
+    both = draft.slices[0].model_copy(
+        update={"design_refs": [*draft.slices[0].design_refs, SCREEN.item_id]}
+    )
+    assert any(
+        "both in" in e for e in gate(draft.model_copy(update={"slices": [both, *draft.slices[1:]]}))
+    )
+
+
+def test_without_a_frontend_a_screen_needs_no_slice() -> None:
+    draft = demo_architecture()
+    kept = [x for x in draft.left_out if x.ref != SCREEN.item_id]
+    assert gate(draft.model_copy(update={"left_out": kept}), frontend=False) == []
