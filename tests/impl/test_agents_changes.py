@@ -14,3 +14,9 @@ def test_files_that_are_not_json_text_still_fail() -> None:
 
     with pytest.raises(ValidationError):
         FileChanges.model_validate({"files": "not json"})
+
+
+def test_json_text_with_raw_line_breaks_in_a_file_is_read() -> None:
+    text = '[{"path": "e2e/tests/a.e2e.ts", "content": "line 1\nline 2"}]'
+    changes = FileChanges.model_validate({"files": text})
+    assert changes.files[0].content == "line 1\nline 2"

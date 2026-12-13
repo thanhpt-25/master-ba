@@ -81,7 +81,7 @@ class FileChanges(FrozenModel):
         """Some models write the list as JSON text; read it before the schema check."""
         if isinstance(value, str):
             try:
-                return json.loads(value)
+                return json.loads(value, strict=False)
             except ValueError:
                 return value
         return value
