@@ -234,3 +234,18 @@ def test_size_is_advisory(tmp_path: Path) -> None:
     assert check_size(tmp_path, FASTAPI, paths).advisories[0] == (
         "backend/app/o/domain/big.py: function long has 66 lines (over 60)"
     )
+
+
+def test_a_string_ending_in_import_is_not_a_bare_import(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        {
+            "e2e/tests/system.e2e.ts": (
+                "const done = r.url().endsWith('/migration/import') && r.request().method();\n"
+                "import 'reflect-metadata';\n"
+                "const x = 1; import './setup';\n"
+            ),
+        },
+    )
+    found = imports_of(tmp_path, NEST, "e2e/tests/system.e2e.ts")
+    assert [i.target for i in found] == ["reflect-metadata", "./setup"]

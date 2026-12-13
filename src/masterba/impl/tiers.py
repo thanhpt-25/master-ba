@@ -31,7 +31,7 @@ ROLE_TIERS: dict[Role, Tier] = {
     Role.TEST_WRITER: Tier.STANDARD,
     Role.CODER: Tier.STANDARD,
     Role.REVIEWER: Tier.STRONG,
-    Role.E2E_WRITER: Tier.LIGHT,
+    Role.E2E_WRITER: Tier.STANDARD,
 }
 # Failed attempts of one role on one slice after which it moves to the strong tier.
 UPGRADE_AFTER = 2

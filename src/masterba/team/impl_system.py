@@ -32,6 +32,7 @@ from masterba.team.impl_loop import (
     MAX_ADVISORIES,
     MAX_QUESTIONS,
     ImplContext,
+    SliceStats,
     _apply,
     _call,
     _case_line,
@@ -42,6 +43,9 @@ from masterba.team.impl_loop import (
     _test_layer,
     failure_text,
     run_step,
+)
+from masterba.team.impl_loop import (
+    _answer as _slice_answer,
 )
 from masterba.team.models import MessageType, TaskStatus
 
@@ -199,22 +203,51 @@ def _write_e2e(ctx: ImplContext, stats: SystemStats, st_ids: Sequence[str]) -> l
     raise _Stop(f"system: the e2e writer did not cover the ST cases in {ctx.max_attempts} attempts")
 
 
+def _ask_test_writer(
+    ctx: ImplContext,
+    stats: SystemStats,
+    state: _SliceState,
+    questions: Sequence[CoderQuestion],
+) -> list[str]:
+    """Questions on IT cases go to the test writer, with the brief of the slice that owns them."""
+    plan = ctx.architecture.plan.slices
+    notes: list[str] = []
+    for item in plan:
+        asked = [q for q in questions if q.test_id in item.test_ids]
+        if not asked:
+            continue
+        if stats.questions >= MAX_QUESTIONS:
+            notes.append(f"No more questions ({MAX_QUESTIONS} were asked).")
+            break
+        stats.questions += 1
+        owner = _SliceState(
+            before=state.before,
+            test_files=list(hashes(ctx.workspace, _test_layer(ctx))),
+        )
+        notes.append(_slice_answer(ctx, item, SliceStats(), owner, asked, counted=False))
+        state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
+    return notes
+
+
 def _answer(
     ctx: ImplContext,
     stats: SystemStats,
     state: _SliceState,
     questions: Sequence[CoderQuestion],
     st_ids: Sequence[str],
+    it_ids: Sequence[str] = (),
 ) -> str:
-    """Questions on ST tests go to the e2e writer; IT and UT tests are fixed by now."""
+    """ST questions go to the e2e writer, IT questions to the test writer (10.8); UT are fixed."""
     team = ctx.team
-    fixed = [q.test_id for q in questions if q.test_id not in st_ids]
+    from_it = [q for q in questions if q.test_id in it_ids]
+    fixed = [q.test_id for q in questions if q.test_id not in st_ids and q not in from_it]
     asked = [q for q in questions if q.test_id in st_ids]
     notes = (
         [f"The tests of {', '.join(fixed)} are fixed since their slice; make them pass."]
         if fixed
         else []
     )
+    notes += _ask_test_writer(ctx, stats, state, from_it) if from_it else []
     if not asked:
         return " ".join(notes)
     if stats.questions >= MAX_QUESTIONS:
@@ -361,7 +394,9 @@ def _fix(
         return failing, ["your answer could not be read; call the tool with files and paths"]
     team.log("coder-files", changes.model_dump_json(indent=2))
     _, problems = _apply(ctx, CODER, changes)
-    answer = _answer(ctx, stats, state, changes.questions, st_ids) if changes.questions else ""
+    answer = (
+        _answer(ctx, stats, state, changes.questions, st_ids, it_ids) if changes.questions else ""
+    )
     extra = [answer] if answer else []
     if problems:
         team.post("sandbox", "coder", MessageType.FEEDBACK, None, "system: " + "; ".join(problems))

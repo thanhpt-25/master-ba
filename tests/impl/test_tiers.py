@@ -35,7 +35,7 @@ def test_tiers_fall_back_as_the_spec_says(env: dict[str, str], strong: str, ligh
 def test_roles_map_to_tiers_and_can_be_pinned() -> None:
     assert role_model(Role.ARCHITECT, FULL) == "strong"
     assert role_model(Role.TEST_WRITER, FULL) == "std"  # spec 44 section 10.4
-    assert role_model(Role.E2E_WRITER, FULL) == "light"
+    assert role_model(Role.E2E_WRITER, FULL) == "std"  # spec 44 section 10.8
     assert role_model(Role.CODER, FULL) == "std"
     assert pin_variable(Role.TEST_WRITER) == "MASTERBA_IMPL_TEST_WRITER_MODEL"
     pinned = {**FULL, "MASTERBA_IMPL_CODER_MODEL": "claude-code:sonnet"}

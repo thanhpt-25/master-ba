@@ -108,18 +108,24 @@ def test_coder_questions_on_st_tests_go_to_the_e2e_writer(chain: ProjectStore) -
         }
     )
     corrected = e2e_tests().model_copy(update={"note": "Fixed the button label."})
+    keep = FileChanges(note="KEEP: the status is right")
     models = Models(
         strong=[demo_architecture(), OK, OK, OK],
         std=[*SLICE_CODE, asking],
-        light=[*SLICE_TESTS, e2e_tests(), corrected],
+        light=[*SLICE_TESTS, e2e_tests(), keep, corrected],
     )
     sandbox = slices_green()
     sandbox.add(run(IT, passed=IT_IDS), run(ST, passed=ST_IDS[:1], failed=ST_IDS[1:2]))
     sandbox.add(*green(1, 2, 3), *system_green())
     result = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert result.status is TeamRunStatus.DONE, result.escalations
-    assert result.system["questions"] == 1
-    answer = models.fakes["light"].calls[4]
+    assert result.system["questions"] == 2
+    calls = models.fakes["light"].calls
+    # an IT question goes to the test writer with the brief of the slice that owns it (10.8)
+    it_answer = calls[4]
+    assert it_answer.tool_name == "submit_answer" and "TC-IT-0001: Wrong status?" in it_answer.user
+    assert "## Slice SL-01" in it_answer.user
+    answer = calls[5]
     assert answer.tool_name == "submit_answer" and "TC-ST-0002: The screen says" in answer.user
     assert "TC-IT-0001" not in answer.user.split("## Questions of the coder")[1]
 

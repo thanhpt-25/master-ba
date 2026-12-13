@@ -68,7 +68,8 @@ NODE_BUILTINS = frozenset(
 _TS_SUFFIXES = (".ts", ".tsx", ".js", ".mjs")
 _TS_IMPORTS = (
     re.compile(r"""\b(?:import|export)\s[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]"""),
-    re.compile(r"""\bimport\s*['"]([^'"]+)['"]"""),
+    # a bare `import 'x'` counts only at the start of a statement (spec 44 10.8)
+    re.compile(r"""(?:^|;)[ \t]*import\s*['"]([^'"]+)['"]""", re.MULTILINE),
     re.compile(r"""\b(?:require|import)\(\s*['"]([^'"]+)['"]\s*\)"""),
 )
 _TS_OPENS = re.compile(r"(?:\)\s*(?::\s*[^{=]+)?|=>\s*)\{$")
