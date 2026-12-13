@@ -407,6 +407,14 @@ The third live attempt finished 16 of 17 slices and stopped at SL-17 (several ag
 - **The reviewer sweeps.** Its prompt adds a rule: when one file breaks an entry, look for the same kind of break in every file of the diff and report each occurrence in this review, so that the coder can fix them in one round. Two findings that need the same change may be one issue that names every path.
 - **Nothing else changes.** The round limit, the stall rule and the late-blocker rule of section 4.5 stay as they are.
 
+### 10.7 The system step survives a long wait and keeps its fixes (PR 44.15)
+
+The third live attempt reached 17 of 17 slices and then crashed twice in the system step. The Docker socket proxy (haproxy) cuts a request after 600 seconds; the sandbox waited for a container with one `POST /containers/<id>/wait` as long as the step's wall limit, so a step that ran past 10 minutes ended in `SandboxUnavailableError`, which stopped the whole run with exit code 1 instead of escalating. Each resume then ran the system step again from the start, because the coder's fixes of the first attempt were in the workspace but not in a commit, and the restore of section 10.2 dropped them.
+
+- **The wait is polled.** `DockerEngine.wait` asks the engine in turns of at most 60 seconds and repeats until the container has exited or the wall limit is reached, so no single request is long enough for a proxy to cut. The result is unchanged: the exit code, or `None` after the wall limit.
+- **A lost Docker is an escalation.** In the system step, a `SandboxUnavailableError` stops the step like any other blocker: the run escalates with the message, and `--resume` can continue it. The slice steps are unchanged.
+- **Fixes of the system step are kept.** When the system step escalates, the files the coder changed are committed as `system fixes in progress RUN-####` (the commit is not a checkpoint), so the restore of 10.2 keeps them and the next resume starts the system step from the fixed code. The step's attempts count (`fix_attempts`) is saved with the run as before.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
