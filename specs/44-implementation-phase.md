@@ -424,6 +424,15 @@ The system step of the third live attempt ended with IT 22 of 30 and no ST run. 
 - **JSON text with raw line breaks is read.** The e2e writer returned `files` as JSON text whose file contents held real line breaks, which a strict JSON reader refuses; the text is now read with control characters allowed (the tolerant answers of section 10.2).
 - **The e2e writer is a standard-tier role**, like the test writer (`MASTERBA_IMPL_E2E_WRITER_MODEL` still pins it): a light-tier model needed the strong tier for the ST tests.
 
+### 10.9 Screens belong to a slice (PR 44.17)
+
+The system step of the third live attempt ran 49 ST cases against a frontend of five files: a login page, the import page, `App`, the API client and `main`. The ST cases work on the screens of the Basic Design (employee registration, search, departments, and so on), but the gate of section 4.1 only asks for the Detail Design items of kind module, processing step and API (Detail Design has no `screen` kind, so the sentence of section 4.1 about screens was never checked). The architect planned backend slices, the coder had no reason to build a screen, and the system step cannot build fifteen screens in four fix attempts.
+
+- **The gate covers the screens.** When the stack option `frontend` is not `none`, every active Basic Design item of kind `screen` is in exactly one slice's `design_refs`, or in `left_out` with a reason (for example the login screen the scaffold already has). A screen in two slices, or in a slice and in `left_out`, is refused like any other item. `left_out` may name a Detail Design item or a Basic Design screen.
+- **The architect is told.** Rule 5 of its prompt gains the screens: the slice that owns an API or use case owns the screens that call it, so the screen is built with the API it needs (the API of an earlier slice comes through `depends_on`).
+- **The brief says what to build.** A slice whose design items include a screen gets a line in its brief: build the screen as a React component in the context's frontend folder, register it in `App`, add its API client method, and write the unit test of the screen in red like any other (Vitest, section 4.6). The screen's labels are the Japanese texts of the design item.
+- **Existing runs.** A project that already has code is not re-planned (section 10.1): a screen added to the gate afterwards is uncovered there and needs a new project run. The change affects new runs only.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
