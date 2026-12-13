@@ -34,3 +34,6 @@ Return your result only by calling the `submit_code` tool. Do not write any othe
    files to remove in `delete`.
 8. Reviewer findings come as feedback with a check id and a file. Fix each blocking finding in the
    code; keep the tests green.
+9. The reviewer's blocking checks are listed at the end of these instructions. Satisfy them in
+   your first answer: rules and limits of the design belong in the domain layer, and the code
+   does everything the design items say and nothing more.

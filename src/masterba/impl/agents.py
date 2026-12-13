@@ -136,8 +136,12 @@ def write_tests(llm: LLM, *, brief: str, feedback: Sequence[str] = ()) -> LLMRes
     return llm.generate(system=system, user=user, output=FileChanges, tool_name=TESTS_TOOL)
 
 
-def write_code(llm: LLM, *, brief: str, feedback: Sequence[str] = ()) -> LLMResult[CodeChanges]:
+def write_code(
+    llm: LLM, *, brief: str, feedback: Sequence[str] = (), rules: str = ""
+) -> LLMResult[CodeChanges]:
     system = load_system_prompt(PROMPTS / "impl-coder.md")
+    if rules:
+        system += f"\n\n## What the reviewer will check\n\n{rules}"
     user = brief + _feedback(feedback, "Fix these before anything else")
     return llm.generate(system=system, user=user, output=CodeChanges, tool_name=CODE_TOOL)
 
