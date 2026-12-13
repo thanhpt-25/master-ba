@@ -35,6 +35,9 @@ Return your result only by calling the `submit_architecture` tool. Do not write 
 5. Every Detail Design item of kind module, processing step or API is in **exactly one** slice's
    `design_refs`. An item that needs no code of its own (a policy, an operational rule) goes to
    `left_out` with a reason instead; never both. Table items may appear in any slice.
+   Every Basic Design item of kind **screen** is in **exactly one** slice's `design_refs` too (or
+   in `left_out` with a reason, such as the login screen the scaffold already has): give a screen
+   to the slice that owns the API or use case it calls, so that it is built with it.
 6. Every `TC-UT-` and `TC-IT-` case is in **exactly one** slice's `test_ids`: the slice whose
    code it tests. `TC-ST-` cases are never in a slice; they run end to end after the last slice.
 7. A slice's `elements` lists the keys of the domain elements it builds or changes.
