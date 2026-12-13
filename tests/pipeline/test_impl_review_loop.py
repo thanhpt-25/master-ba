@@ -307,3 +307,28 @@ def test_a_call_that_would_exceed_the_budget_is_not_made(chain: ProjectStore) ->
     assert result.escalations == ("token budget would be exceeded (600 + ~150 > 700)",)
     assert result.done == ("SL-01",)
     assert len(models.fakes["light"].calls) == 1
+
+
+def test_a_slice_sees_the_code_of_the_slice_it_builds_on_in_another_context(
+    chain: ProjectStore,
+) -> None:
+    draft = demo_architecture()
+    slices = list(draft.slices)
+    slices[2] = slices[2].model_copy(update={"depends_on": [1]})
+    models = Models(
+        strong=[draft.model_copy(update={"slices": slices}), OK, OK, OK],
+        std=[code_for(1), code_for(2), code_for(3, "order-history")],
+        light=[slice_tests(1), slice_tests(2), slice_tests(3, "order-history"), e2e_tests()],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1))
+    sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3))
+    sandbox.add(*system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    dependency = '<file path="backend/src/access/application/slice1.service.ts">'
+    briefs = [c.user for c in models.fakes["std"].calls]
+    assert dependency not in briefs[0]
+    assert dependency in briefs[2]  # slice 3: another context, but it builds on slice 1
+    assert "do not invent another signature" in briefs[2]
