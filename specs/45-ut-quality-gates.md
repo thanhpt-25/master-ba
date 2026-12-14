@@ -1,4 +1,4 @@
-# Spec 44 — UT quality gates
+# Spec 45 — UT quality gates
 
 Status: v0.1 (2026-12-09), part 1 (gate 1) implemented; gates 2 to 4 specified as interfaces only. Sources: [06-detail-design-and-tests.md](06-detail-design-and-tests.md), [19-deliverable-fit.md](19-deliverable-fit.md) (quality report), [10-dev-extension.md](10-dev-extension.md) (code generation, backlog). Evidence: the study of group M3, course IT5440 (program analysis), Hanoi University of Science and Technology, 2026, which measured UT specifications produced by this tool on open-source projects (section "Evidence").
 

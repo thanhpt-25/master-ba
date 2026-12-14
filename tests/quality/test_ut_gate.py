@@ -1,4 +1,4 @@
-"""Gate 1 of the UT quality gates: acceptance targets kept by UT cases (spec 44)."""
+"""Gate 1 of the UT quality gates: acceptance targets kept by UT cases (spec 45)."""
 
 from factories import doc_id, make_document, make_test_item, make_test_spec
 from masterba.models.enums import DocType, ItemStatus, Level

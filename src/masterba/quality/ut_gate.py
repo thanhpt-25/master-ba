@@ -1,4 +1,4 @@
-"""Gate 1 of the UT quality gates (spec 44): does a UT case keep what the acceptance step checks?
+"""Gate 1 of the UT quality gates (spec 45): does a UT case keep what the acceptance step checks?
 
 An English Gherkin intake says what is observed in its `Then` steps ("Then expect the path used
 to be ..."). A UT case that names none of those observed things in its expected result or steps

@@ -81,7 +81,7 @@ def _figures(content: Payload) -> dict[str, str]:
 
 
 def _ut_gate(store: ProjectStore, doc: Document, content: Payload) -> list[Finding]:
-    """Gate 1 of spec 44 on a UT test specification, against every intake of the project."""
+    """Gate 1 of spec 45 on a UT test specification, against every intake of the project."""
     if doc.type is not DocType.TEST_UT:
         return []
     targets = [
