@@ -1,0 +1,8 @@
+# Runtime dependencies, pinned; the sandbox image installs exactly these.
+fastapi==0.168.0
+uvicorn==0.56.0
+sqlalchemy==2.1.10
+pydantic==2.14.4
+pyjwt==2.15.1
+bcrypt==5.1.0
+psycopg[binary]==3.3.10

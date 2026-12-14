@@ -1,0 +1,185 @@
+"""The model calls of the implementation team (spec 44 section 4).
+
+Every agent answers through one forced tool call. Code assigns every id afterwards: the
+architect names its elements and slices with keys and positions, never with `BC-`/`SL-` ids.
+"""
+
+import json
+from collections.abc import Sequence
+from typing import Literal
+
+from pydantic import Field, field_validator
+
+from masterba.agents.requirements_analyst import REPO_ROOT, load_system_prompt
+from masterba.llm import LLM, LLMResult
+from masterba.models import DomainKind
+from masterba.models.base import FrozenModel
+from masterba.models.ids import ItemRef, TcId
+
+PROMPTS = REPO_ROOT / "agents"
+ARCHITECT_TOOL = "submit_architecture"
+TESTS_TOOL = "submit_tests"
+CODE_TOOL = "submit_code"
+ANSWER_TOOL = "submit_answer"
+REVIEW_TOOL = "submit_code_review"
+_KEY = r"^[a-z][a-z0-9_]{0,39}$"
+
+
+class DraftElement(FrozenModel):
+    key: str = Field(pattern=_KEY)
+    kind: DomainKind
+    name: str = Field(min_length=1, max_length=80)
+    description: str = ""
+    invariants: list[str] = Field(default_factory=list)
+    # A repository: the key of the aggregate it stores.
+    aggregate: str | None = None
+    design_refs: list[ItemRef] = Field(min_length=1)
+
+
+class DraftContext(FrozenModel):
+    name: str = Field(pattern=_KEY)  # the machine name; the folder follows the stack's case
+    description: str = ""
+    elements: list[DraftElement] = Field(default_factory=list)
+
+
+class DraftSlice(FrozenModel):
+    title: str = Field(min_length=1)
+    elements: list[str] = Field(default_factory=list)  # element keys
+    design_refs: list[ItemRef] = Field(min_length=1)
+    test_ids: list[TcId] = Field(default_factory=list)
+    depends_on: list[int] = Field(default_factory=list)  # 1-based positions of earlier slices
+
+
+class LeftOut(FrozenModel):
+    """A detail design item that needs no code of its own (a policy, a note), with why."""
+
+    ref: ItemRef
+    reason: str = Field(min_length=1)
+
+
+class ArchitectDraft(FrozenModel):
+    contexts: list[DraftContext] = Field(min_length=1)
+    slices: list[DraftSlice] = Field(min_length=1)
+    left_out: list[LeftOut] = Field(default_factory=list)
+
+
+class FileWrite(FrozenModel):
+    path: str = Field(min_length=1)
+    content: str
+
+
+class FileChanges(FrozenModel):
+    """Whole files to write and paths to delete, relative to the workspace root."""
+
+    files: list[FileWrite] = Field(default_factory=list)
+    delete: list[str] = Field(default_factory=list)
+    note: str = ""
+
+    @field_validator("files", "delete", mode="before")
+    @classmethod
+    def _json_text(cls, value: object) -> object:
+        """Some models write the list as JSON text; read it before the schema check."""
+        if isinstance(value, str):
+            try:
+                return json.loads(value, strict=False)
+            except ValueError:
+                return value
+        return value
+
+
+class CoderQuestion(FrozenModel):
+    """The coder thinks the test of this case is wrong; the test writer answers."""
+
+    test_id: TcId
+    question: str = Field(min_length=1)
+
+
+class CodeChanges(FileChanges):
+    """The coder's answer: files, and questions about tests it cannot change."""
+
+    questions: list[CoderQuestion] = Field(default_factory=list)
+
+
+class CodeIssue(FrozenModel):
+    checklist_id: str = Field(min_length=1)
+    severity: Literal["blocking", "advisory"]
+    path: str | None = None  # a file of the diff, or None for the slice as a whole
+    message: str = Field(min_length=1)
+    action_required: str | None = None
+
+
+class CodeReview(FrozenModel):
+    issues: list[CodeIssue] = Field(default_factory=list)
+
+
+def _feedback(lines: Sequence[str], title: str) -> str:
+    if not lines:
+        return ""
+    body = "\n".join(f"- {line}" for line in lines)
+    return f"\n\n## {title}\n\n{body}\n"
+
+
+def propose_architecture(
+    llm: LLM, *, documents: str, conventions: str, feedback: Sequence[str] = ()
+) -> LLMResult[ArchitectDraft]:
+    system = load_system_prompt(PROMPTS / "impl-architect.md")
+    user = (
+        f"## Stack conventions\n\n{conventions}\n\n## Approved documents\n\n{documents}"
+        + _feedback(feedback, "Your previous answer failed these checks; fix every one")
+    )
+    return llm.generate(system=system, user=user, output=ArchitectDraft, tool_name=ARCHITECT_TOOL)
+
+
+def write_tests(llm: LLM, *, brief: str, feedback: Sequence[str] = ()) -> LLMResult[FileChanges]:
+    system = load_system_prompt(PROMPTS / "impl-test-writer.md")
+    user = brief + _feedback(feedback, "Your previous tests were sent back")
+    return llm.generate(system=system, user=user, output=FileChanges, tool_name=TESTS_TOOL)
+
+
+def write_code(
+    llm: LLM, *, brief: str, feedback: Sequence[str] = (), rules: str = ""
+) -> LLMResult[CodeChanges]:
+    system = load_system_prompt(PROMPTS / "impl-coder.md")
+    if rules:
+        system += f"\n\n## What the reviewer will check\n\n{rules}"
+    user = brief + _feedback(feedback, "Fix these before anything else")
+    return llm.generate(system=system, user=user, output=CodeChanges, tool_name=CODE_TOOL)
+
+
+def write_e2e_tests(
+    llm: LLM, *, brief: str, feedback: Sequence[str] = ()
+) -> LLMResult[FileChanges]:
+    """The end-to-end writer: Playwright tests of the ST cases, after the last slice."""
+    system = load_system_prompt(PROMPTS / "impl-e2e-writer.md")
+    user = brief + _feedback(feedback, "Your previous tests were sent back")
+    return llm.generate(system=system, user=user, output=FileChanges, tool_name=TESTS_TOOL)
+
+
+def answer_questions(
+    llm: LLM,
+    *,
+    brief: str,
+    questions: Sequence[CoderQuestion],
+    prompt: str = "impl-test-writer.md",
+) -> LLMResult[FileChanges]:
+    """The test writer (or the e2e writer) answers the coder: a note, and changed test files."""
+    system = load_system_prompt(PROMPTS / prompt)
+    asked = "\n".join(f"- {q.test_id}: {q.question}" for q in questions)
+    user = (
+        f"{brief}\n\n## Questions of the coder about your tests\n\n{asked}\n\n"
+        "Answer in `note`. If a test is wrong against the design, return the corrected test "
+        "files in `files`; if it is right, return no files, begin `note` with `KEEP` and "
+        "explain what the code must do."
+    )
+    return llm.generate(system=system, user=user, output=FileChanges, tool_name=ANSWER_TOOL)
+
+
+def review_code(
+    llm: LLM, *, system: str, brief: str, diff: str, gates: Sequence[str]
+) -> LLMResult[CodeReview]:
+    checks = "\n".join(f"- {line}" for line in gates) or "- (no advisory)"
+    user = (
+        f"{brief}\n\n## Gate advisories\n\n{checks}\n\n"
+        f"## Diff of this slice\n\n<diff>\n{diff}\n</diff>"
+    )
+    return llm.generate(system=system, user=user, output=CodeReview, tool_name=REVIEW_TOOL)

@@ -73,9 +73,13 @@ def _update_errors(label: str, change: ChangedItem, drops: list[str]) -> list[st
 def undeclared_drops(patch: RevisionPatch, changes: tuple[ChangedItem, ...]) -> list[str]:
     """Gate errors for every deletion the patch's `drops` do not declare."""
     by_item = {c.item_id: c for c in changes}
+    by_section = {c.item_id.rsplit("#", 1)[1]: c for c in changes if c.op == "section"}
     errors: list[str] = []
     for n, op in enumerate(patch.operations, start=1):
-        change = by_item.get(op.item_id or "")
+        if op.op == "section":
+            change = by_section.get(op.section.value if op.section else "")
+        else:
+            change = by_item.get(op.item_id or "")
         if change is None or op.op == "add":
             continue
         label = f"operation {n} ({op.op})"

@@ -1,5 +1,6 @@
 """Content payloads, one per document family (specs/01-data-contracts.md section 2.1)."""
 
+import datetime as dt
 from collections.abc import Sequence
 
 from pydantic import Field
@@ -16,8 +17,9 @@ from masterba.models.enums import (
     Scope,
     SectionKey,
     SrsKind,
+    TestResult,
 )
-from masterba.models.ids import ItemRef, ReqId, ReqOrItemRef, TcId
+from masterba.models.ids import ItemRef, ReqId, ReqOrItemRef, RunId, TcId
 from masterba.models.knowledge import KbCitation
 
 
@@ -110,6 +112,10 @@ class TestCaseItem(PayloadItem):
     steps: list[str]
     expected: str = Field(min_length=1)
     verifies: list[ReqOrItemRef] = Field(default_factory=list)
+    # Set only by an implementation run (spec 44 section 2.4); a change here is `result_only`.
+    last_result: TestResult | None = None
+    run_id: RunId | None = None
+    run_at: dt.datetime | None = None
 
 
 class TestExclusion(FrozenModel):

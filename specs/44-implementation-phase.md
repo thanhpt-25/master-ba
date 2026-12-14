@@ -1,0 +1,485 @@
+# Spec 44 — Implementation phase: a DDD/TDD agent team builds the system
+
+Status: v0.2 (2026-12-12), approved by the owner with the decisions of section 14. Supersedes the backlog [10-dev-extension.md](10-dev-extension.md) (its sections 3 to 5 are kept and made concrete here). Sources: [00-constitution.md](00-constitution.md), [04-srs-qa-and-team-runtime.md](04-srs-qa-and-team-runtime.md), [05-basic-design-and-tests.md](05-basic-design-and-tests.md), [06-detail-design-and-ut.md](06-detail-design-and-ut.md), [07-change-management.md](07-change-management.md), [15-phase-review-gates.md](15-phase-review-gates.md), [30-sensitive-data-guardrails.md](30-sensitive-data-guardrails.md), [35-qa-convergence.md](35-qa-convergence.md), [37-early-stop.md](37-early-stop.md), [38-patch-revisions.md](38-patch-revisions.md), [42-claude-code-backend.md](42-claude-code-backend.md).
+
+## Goal
+
+Add the last step of the V-model, **Implementation** (製造), after Detail Design. From the approved documents (BRD, SRS, 基本設計書, 詳細設計書) and test specifications (UT, IT, ST), a team of agents builds a working system, frontend and backend, in the tech stack the user picks. Two principles are binding:
+
+- **DDD.** The code is shaped by a domain model taken from the documents: bounded contexts, aggregates, entities, value objects, domain events, repositories and application services. The code is layered `domain / application / infrastructure / interface`, and the domain layer depends on nothing else.
+- **TDD.** Tests come first. Every test is written from a test case of the UT, IT or ST specification and carries its id (`TC-UT-0045`). A test must fail before the code for it exists (red), pass after (green), and keep passing after the review changes (refactor).
+
+The owner's decisions of 2026-12-12:
+
+1. Generated code builds and runs its tests in a **Docker sandbox that MasterBA builds itself**.
+2. The output lives **in git, like the documents**: per project, versioned, one commit per business action.
+3. **Frontend and backend** both.
+4. First stacks: **NestJS (TypeScript)** and **FastAPI (Python)** for the backend, React for the frontend; the stack is chosen in the UI and more can be added.
+5. The agents run **autonomously, with no human gate** inside the run. MasterBA picks a suitable model per agent role (cheap models for routine work, stronger ones for architecture and review).
+
+## Non-goals
+
+- No deployment of the generated system (no cloud, no CI of the customer). The output is a repository that runs with `docker compose up`.
+- No push to an external Git host in this spec. The code stays in the MasterBA work tree; export is a zip download. Pushing to the customer's repository needs credentials and is a later decision.
+- No Vue, Spring Boot or .NET in the first version (section 3 makes them a data change, not a code change).
+- No human approval step inside a run. The phase review gate of spec 15 still applies **after** the run, as for every other stage.
+- The system is not merged or released by MasterBA; the human reviews the code like any deliverable.
+
+## 1. Where the phase sits
+
+```
+BRD → SRS → BASIC_DESIGN (+TEST_IT, TEST_ST) → DETAIL_DESIGN (+TEST_UT) → IMPLEMENTATION
+                                                                              │
+     architect ─► domain model + slice plan ─► scaffold (deterministic, per stack)
+                                                                              │
+     for each slice:  test writer ─► RED in sandbox ─► coder ─► GREEN in sandbox
+                      ─► code gates ─► reviewer ─► (coder fixes ─► GREEN) ─► slice done
+                                                                              │
+     whole system: IT + ST in sandbox ─► reports (tests, coverage, trace) ─► commit
+```
+
+The stage name is `impl` (`masterba run impl --project PRJ-001 --stack nestjs-react`). It may start only when the `detail` phase review (spec 15) is approved, so that it builds on documents the human accepted. It is the last stage in the V order used by impact analysis and the dashboard's V diagram (the 製造 box at the bottom of the V).
+
+## 2. Storage and ids
+
+### 2.1 Folder
+
+A new folder `projects/<project_id>/code/` (added to constitution section 2 in the same PR as the first code):
+
+```
+code/
+  stack.json              # the chosen stack profile id and its options (section 3)
+  domain-model.json       # the architect's domain model (section 4.1), versioned in git
+  index.json              # CODE-#### units: path, kind, layer, design refs, test refs, hash
+  workspace/              # the generated repository (backend/, frontend/, compose.yaml, README.md)
+  reports/RUN-####.json   # test results, coverage, gate results of one run
+```
+
+`workspace/` is a normal source tree, committed in the project's git like the documents. It never holds a secret: the sandbox gets only generated test values, and the existing guardrails (spec 30) scan every file before commit.
+
+### 2.2 Ids (added to constitution section 3)
+
+| Entity | Format | Example | Unique within |
+|---|---|---|---|
+| Code unit (one source file) | `CODE-####` | `CODE-0007` | one project |
+| Bounded context | `BC-##` | `BC-02` | one project |
+| Domain element (aggregate, entity, value object, event, repository, service) | `<BC>#<kind>.<n>` | `BC-02#aggregate.1` | one bounded context |
+| Slice | `SL-##` | `SL-04` | one project |
+
+Code assigns every number, never the model, as for every other id. The ID Stability Rule applies: a file that is deleted is kept in `index.json` with `status: removed` and its number is never reused. A moved file keeps its id (the index maps id to path, the path is not the id).
+
+### 2.3 Trace links
+
+`known_nodes` gains the kind `code_unit`, read from `code/index.json`. Links, all of existing types:
+
+- `CODE-0007 implements DOC-DETAIL_DESIGN-0001#item.12` (production code);
+- `CODE-0031 tests TC-UT-0045` (a test file, one link per test case it contains);
+- `CODE-0007 realizes BC-02#aggregate.1` is **not** a trace link; domain refs are stored in `index.json` only.
+
+Links are not taken from the model's word. After every green run the index is rebuilt by code from two markers:
+
+- each production file starts with a header comment `@trace DOC-DETAIL_DESIGN-0001#item.12, ...`;
+- each test is named or tagged with its test case id (`it("TC-UT-0045 ...")`, `def test_TC_UT_0045_...`, `@pytest.mark.tc("TC-UT-0045")`).
+
+The JUnit XML of the run links a passing test to its id. The RTM gains two columns, "code" and "result".
+
+### 2.4 Commits
+
+One business action, one commit (constitution section 5), new scope `code`:
+
+- `code(PRJ-001): implement RUN-0031 (nestjs-react, 12 slices)` at the end of a run that reached `done`;
+- `code(PRJ-001): checkpoint RUN-0031 SL-04` after each green slice (so a resumed run does not lose work; the same convention as run checkpoints);
+- a run that escalates commits its checkpoints only, never a red tree as the result.
+
+Test results are written to `TEST_UT`, `TEST_IT` and `TEST_ST` as new document versions with `last_result`, `run_id` and `run_at` per case (spec 10 section 3.2, kept). The diff classifier treats a result-only change as `result_only`, so it never triggers propagation.
+
+## 3. Stack profiles
+
+A stack is **data**, a folder under `stacks/<profile_id>/` (new top-level folder), so that adding Spring Boot or Vue later needs no change to the team code:
+
+```
+stacks/nestjs-react/
+  profile.toml       # languages, commands, layer rules, allowed dependencies, coverage tool
+  scaffold/          # the skeleton copied into workspace/ (package.json, tsconfig, jest, vite, compose.yaml…)
+  Dockerfile         # the sandbox image for this stack, dependencies baked in
+  conventions.md     # given to every agent: folder layout, naming, test style, DDD patterns of the stack
+```
+
+The first two profiles:
+
+| Profile | Backend | Frontend | DB | Unit/IT tests | ST |
+|---|---|---|---|---|---|
+| `nestjs-react` | NestJS 11, TypeScript, TypeORM | React + Vite + TypeScript | PostgreSQL | Jest, supertest | Playwright |
+| `fastapi-react` | FastAPI, Python 3.12, SQLAlchemy 2, Pydantic 2 | React + Vite + TypeScript | PostgreSQL | pytest, httpx | Playwright |
+
+Frontend tests use Vitest + Testing Library in both. `profile.toml` names:
+
+- `commands`: `typecheck`, `lint`, `test_unit`, `test_it`, `test_st`, `coverage`, shell commands run from the workspace root;
+- `results`: per command, the files it leaves (JUnit XML for test steps; an Istanbul `coverage-summary.json` or a coverage.py `coverage json` report for `coverage`), as globs relative to the workspace. A step with a `results` entry whose file is missing fails;
+- `layers`: path globs per layer and the allowed direction (`domain` imports nothing outside itself and the language's standard library; `application` imports `domain`; `infrastructure` and `interface` import both);
+- `allowed_dependencies`: the exact packages and versions baked into the sandbox image. The agents may import only these. Tests therefore run **without network** (section 6);
+- `options` the UI shows: frontend `react | none`, database `postgresql` (more later).
+
+The user picks the profile in the UI (section 8) or with `--stack`; the choice is stored in `code/stack.json`. Changing the stack of a project that has code starts a new code tree (the old one stays in git history); it is not a migration.
+
+### 3.1 As built (PR 44.2)
+
+- `nestjs-react`: NestJS 11 (CommonJS; NestJS 12 is ESM-only, which Jest does not handle well), TypeORM 0.3, Jest 30 + ts-jest, TypeScript 5.9, ESLint 10. Frontend: React 19, Vite 8, Vitest 5, Testing Library. E2E: Playwright 1.66 (run in 44.5).
+- `fastapi-react`: Python 3.12, FastAPI, SQLAlchemy 2.1, psycopg 3, PyJWT, bcrypt; pytest + pytest-cov, ruff, mypy strict; the same React frontend. `constraints.txt` pins every installed package.
+- Every version is pinned (lockfiles committed); `allowed_dependencies` is exactly the union of the manifests, which a test checks.
+- Unit tests of both scaffolds run with no I/O (the FastAPI API tests use SQLite in memory); the IT tests need PostgreSQL and pass against `postgres:17-alpine`.
+
+## 4. The agent team
+
+All agents return structured data through a forced tool call, run through `LLM` (so `FakeLLM` tests work), and see documents masked by the guardrails of spec 30. Prompts are `agents/impl-*.md`, skills are `skills/impl-*/SKILL.md`.
+
+| Role | Model tier (section 5) | Input | Output |
+|---|---|---|---|
+| `architect` | strong | BRD, SRS, Basic and Detail Design (focused views, spec 43), test spec index, stack conventions | `DomainModel` and `SlicePlan` |
+| `test-writer` | standard | one slice: its test cases (UT, IT), the domain model part, the stack conventions, the files the slice touches | test files only |
+| `coder` | standard, upgraded on failure | one slice: the failing tests, their output, the domain model part, the files it may change | changed files only (patch, as spec 38) |
+| `reviewer` | strong | the slice's diff, the gate results, the DDD and security checklists | issues (blocker / advisory), as the QA reviewer |
+| `e2e-writer` | light | the ST cases and the screens of the Basic Design | Playwright tests |
+
+### 4.1 Architect: domain model and slices
+
+`DomainModel` lists bounded contexts, and per context its aggregates (root entity, invariants), entities, value objects, domain events, repositories (interfaces in `domain`, implementations in `infrastructure`) and application services (one per use case). Every element carries the design refs it comes from (`DOC-BASIC_DESIGN-0001#item.3`, `DOC-DETAIL_DESIGN-0001#item.12`).
+
+`SlicePlan` orders the work in vertical slices, one use case (or one screen with its API) each, smallest dependencies first. Every slice names its domain elements, its design items and its test cases.
+
+A deterministic gate (`impl/gates.py`) checks the architect's answer before anything runs:
+
+- every `DETAIL_DESIGN` item of kind function, API, batch or screen is in exactly one slice;
+- every `TC-UT`, `TC-IT` case is in a slice; `TC-ST` cases go to the end-to-end step;
+- every aggregate has a repository; no repository for a non-root entity;
+- every element has at least one design ref; no ref points outside the approved documents.
+
+The domain model is rendered to Markdown with a Mermaid class diagram (spec 31 machinery) as `code/domain-model.md`, so a human can read it.
+
+### 4.2 Scaffold
+
+The scaffold is **not** written by a model: `stacks/<profile>/scaffold/` is copied into `workspace/`, then code fills in names from the domain model (module per bounded context, folders per layer). This saves tokens and removes a whole class of build errors. The scaffold must be green on its own (an empty test suite passes, typecheck and lint pass); a test of this repository checks that for each profile in the sandbox.
+
+### 4.3 The TDD loop per slice
+
+For each slice, in plan order:
+
+1. **Test writer** writes the tests of the slice's test cases. Gate: every case of the slice has a test with its id; tests touch only test folders.
+2. **Red.** The sandbox runs typecheck and the slice's tests. Expected: the tests are collected and **fail**. A test that already passes is sent back (it proves nothing); a test that does not compile because a domain name is missing is a valid red (the coder creates the name). A syntax error in the test itself goes back to the test writer.
+3. **Coder** writes the production code. It may change only the files the slice owns plus shared files the plan lists; it may not change a test (a test that the coder thinks is wrong becomes a question to the test writer through the mailbox, as in the designer/tester loop of spec 05).
+4. **Green.** The sandbox runs typecheck, lint and **all** tests written so far. A failure goes back to the coder with the runner's output (JUnit failures, cut to 4k characters per test). Up to `impl_max_attempts` (default 4) per slice.
+5. **Code gates** (deterministic, section 7). A failure goes back to the coder.
+6. **Review (refactor).** The reviewer reads the slice's diff and the gate results with the checklists `impl-ddd.toml` and `impl-security.toml`. Blockers go to the coder, who changes the code; steps 4 and 5 run again. The settle rule of spec 39 and the QA stall of spec 37 apply: a review that only swaps blockers stops the run.
+7. **Checkpoint.** The slice is committed (section 2.4) and marked done in the run checkpoint.
+
+After the last slice: the e2e writer writes Playwright tests for the `TC-ST` cases; the sandbox starts the whole system with its compose file and runs IT and ST; failures go to the coder of the slice that owns the failing screen or API (one round per failure group, same attempt cap). Then the reports (section 9) are written and the run commits.
+
+The loop is a new runtime, `team/impl_loop.py`, built on the existing `Team` (tasks, mailbox, token budget, checkpoint and `--resume`, transcripts), not a copy of it.
+
+### 4.4 As built (PR 44.3)
+
+- **Runs.** An implementation run is a team run like the others (`runs/RUN-####/`, one numbering), with stage `CODE` (`TeamRun.stage` is a document type or `CODE`). It has its own budget and attempt cap in `project.json`: `impl_token_budget` (default 3,000,000) and `impl_max_attempts` (default 4). `--resume RUN-####` keeps the domain model, the slice plan and the green slices from the run's checkpoint.
+- **Architect.** The model names elements by `key` and slices by position; code assigns `BC-##`, `<BC>#<kind>.<n>` and `SL-##` (`impl/architecture.py`, which also holds the gate). The detail design kinds that need code are `module`, `processing_step` and `api` (the kinds the documents have); an item that needs no code of its own goes to `left_out` with a reason. The scaffold's contexts (`identity`, `shared`, `health`) are reserved. Three attempts; a plan that still fails its gate escalates and nothing is written under `code/`.
+- **Stack data.** `profile.toml` gains a `[workspace]` table: where a context and its unit tests live (`context_root`, `unit_test_root`, with kebab or snake case), the package marker (`__init__.py` for Python), the files no agent may change (manifests, lockfiles, tool configs) and the runner patterns that mean a test file does not parse. `stacks/<id>/conventions.md` is given to every agent.
+- **Who writes what.** The test writer writes only files of the `test` layer, the coder only files outside it; a protected file, a path outside the workspace, a generated folder or a file over 60,000 characters is refused and goes back as feedback.
+- **Red.** Only the backend and frontend unit tests run (`test_unit`). A valid red: no `TC-UT` case of the slice passes, and no line of the runner output that names one of the new test files matches the stack's syntax patterns. A run that passes without a test for one of the slice's cases is not a red. Every `TC-UT` and `TC-IT` case of the slice must be named in the test files (the IT tests are written now and run from PR 44.5).
+- **Green.** `typecheck`, `lint` and `test_unit`, in that order, stopping at the first failure; every `TC-UT` case of this slice and of the earlier slices must pass. The coder gets the failing cases (4,000 characters each) and the end of the output.
+- **Not yet.** The coder's questions to the test writer through the mailbox, code gates and review come with PR 44.4 (section 4.5).
+
+### 4.5 As built (PR 44.4)
+
+- **Order per slice.** Red, then green (typecheck, lint, unit tests), then the code gates of section 7, then review. A gate failure goes back to the coder as one more attempt of the green step, with the problems as feedback; green and the gates share the `impl_max_attempts` cap and the upgrade rule. The coverage gate runs the profile's `coverage` step.
+- **Coder questions.** The coder's answer may carry `questions` (a test case id and why its test looks wrong). The question goes to the test writer through the mailbox (`question`, then `answer`); the test writer answers in a note and may change test files (the same write rules as in red, and every case of the slice must stay named). The answer and the changed files go back to the coder. At most 2 questions per slice; later questions are refused in the feedback. The coder's code changes in the same answer are applied as usual.
+- **Review.** The reviewer (strong tier) reads the slice brief without file contents, the slice's diff against the workspace before the slice (unified diff, at most 60,000 characters), the gate advisories, and the checklists `impl-ddd.toml` and `impl-security.toml` (in `skills/qa-review/checklists/`, same format as the document checklists). It returns issues with a check id, a severity, an optional file path, a message and the change required. Code normalises the report: an unknown check is dropped; the severity is capped by the check; a blocking issue without a required change, or on a test file (the coder may not change tests), becomes advisory; a path outside the diff is cleared. Messages are written in the project's document language.
+- **Settle and stops.** The first review of a slice may block on anything. A later review keeps a blocker that was already blocking (same check and path), and at most 5 new blockers whose file changed since the previous review or whose check is `keeps_blocking`; the rest become advisory (spec 39 applied to files). The run stops with `no progress` when a review's blockers are the same set as the previous review's, when three reviews in a row have blocker counts that never go down (spec 37), or when blockers remain after the 3rd review of a slice (`MAX_REVIEW_ROUNDS`). Three green attempts in a row that fail the gates without fewer problems also stop the run. Before each model call the loop compares the role's last cost with the budget left (spec 37 section 3).
+- **Stats.** Per slice the checkpoint records review rounds, questions, gate failures and the advisories (at most 20), next to the attempts and upgrades of PR 44.3.
+
+### 4.6 As built (PR 44.5a): frontend in the slices and the system step
+
+- **Frontend in the slices.** A context's screens live in `frontend/src/<context in kebab case>/` (`[workspace] frontend_root`, default `frontend/src`). The slice brief shows those files, the files directly in `frontend_root` (`App.tsx`, `main.tsx`) and the shared folders of `[workspace] frontend_shared` (default `api`, the API client). The frontend unit tests (`*.test.tsx`, Vitest) are written in red and run in green with the backend ones, as the stack's `test_unit` command already does; the coverage gate stays on `domain` and `application`. The stack conventions describe the screens, the API client and the Japanese labels.
+- **System step.** After the last slice is green, `team/impl_system.py` runs once per run (kept in the checkpoint as `system_done`, so `--resume` after a system escalation skips every slice):
+  1. The **end-to-end writer** (light tier, prompt `agents/impl-e2e-writer.md`) writes Playwright tests in `[workspace] e2e_root` (default `e2e/tests`, files `*.e2e.ts`) for every `TC-ST-` case of the approved ST spec. It sees the ST cases, the Basic Design items, the conventions and the frontend files. A file outside that folder, or an ST case with no test named after it, is sent back; the upgrade rule applies. There is no red step for these tests: the system exists already.
+  2. The sandbox runs `test_it` (when there is a `TC-IT-` case) and `test_st` (when there is a `TC-ST-` case and the stack option `frontend` is not `none`). Every IT and ST case must pass.
+  3. A failure goes to the **coder** with a system brief: the failing cases, the design items of the slices that own them (plus the Basic Design when an ST case fails), the tests that name them, the files of those slices and the frontend files. The coder's fix must keep every unit test green (typecheck, lint, unit tests, every `TC-UT` case) and pass the code gates over the files changed since the system step began; then IT and ST run again. The same `impl_max_attempts` cap and upgrade rule apply; the run escalates with the cases still failing.
+  4. The coder may ask about an ST test: the question goes to the end-to-end writer, which may change its tests (every ST case keeps a test, or the change is put back). IT and UT tests are fixed since their slice; a question about them is answered with that. At most 2 questions.
+  The reviewer does not read the system step's fixes (the code gates do); the step's stats (`e2e_attempts`, `fix_attempts`, upgrades, questions, gate failures, the last result of every IT and ST case, advisories) go to the checkpoint and to `ImplResult.system`, and the workspace is committed as `system tests RUN-####` before the final commit.
+- Not in 44.5a: the reports, the RTM columns and the Excel report of section 9 (PR 44.5b).
+
+## 5. Model per role
+
+MasterBA chooses the model; the user does not have to. Three tiers, read from the server environment like the current models:
+
+| Tier | Environment | Default when unset |
+|---|---|---|
+| `strong` | `MASTERBA_STRONG_MODEL` | `MASTERBA_QA_MODEL`, else `MASTERBA_MODEL` |
+| `standard` | `MASTERBA_MODEL` | `DEFAULT_MODEL` |
+| `light` | `MASTERBA_LIGHT_MODEL` | `MASTERBA_TEST_MODEL`, else `MASTERBA_MODEL` |
+
+Roles map to tiers as in section 4. An administrator may pin a role with `MASTERBA_IMPL_<ROLE>_MODEL` (for example `MASTERBA_IMPL_CODER_MODEL`). Any backend of `make_llm` works, including `claude-code:` (spec 42).
+
+**Upgrade on failure.** When the coder fails the green step twice on the same slice, the next attempt uses the `strong` tier; the test writer gets the same rule for repeated red-gate failures. The upgrade is recorded in the run summary per slice, so the usage page shows where the expensive model was needed. Every call goes through `MeteredLLM`, so per-user limits (spec 23) count implementation tokens like any other stage.
+
+## 6. The sandbox
+
+Running generated code is the one new risk of this phase, so it is behind a Protocol with a fake:
+
+```python
+class Sandbox(Protocol):
+    def run(self, workspace: Path, step: SandboxStep, limits: Limits) -> SandboxResult: ...
+```
+
+`SandboxResult` holds the exit code, the parsed JUnit XML or coverage JSON (never text the code printed), stdout/stderr as transcripts, and the duration. A timeout or a missing result file is `error`, never `passed`; a missing test is `skipped`.
+
+`DockerSandbox` is the real one:
+
+- **Images.** One per stack profile, `masterba-sandbox-<profile>:<hash of the profile folder>`, built by MasterBA from `stacks/<profile>/Dockerfile` the first time it is needed (`masterba sandbox build <profile>` builds it ahead). All allowed dependencies are baked in, so a run needs no package registry.
+- **Isolation.** A fresh container per step: `--network none` for unit tests; for IT and ST an internal Docker network with only the app and a throw-away PostgreSQL container (no route out). Non-root user, `--cap-drop ALL`, `--security-opt no-new-privileges`, read-only root file system, the workspace copied in (never bind-mounted from the work tree), `--pids-limit 512`, CPU 2, memory 2 GB, wall clock 10 minutes per step (all in `Limits`, overridable by an administrator). No environment variable of MasterBA, no key, no `.masterba/`, no other project is ever visible inside.
+- **Reaching Docker.** MasterBA itself runs in a container. The compose file gets an opt-in profile `sandbox` with a socket proxy service (`tecnativa/docker-socket-proxy`, or an equivalent) that allows only the container, image, network and exec calls the sandbox needs; the MasterBA service talks to the proxy, never to the raw socket. Without the profile, `masterba doctor` reports "sandbox unavailable" and `run impl` refuses to start with that message (no silent fallback that skips the tests). On a plain host install `DockerSandbox` uses the local Docker Engine directly.
+- `FakeSandbox` returns scripted results, so the whole loop is tested without Docker; tests marked `sandbox` (like `live`) run the real one in the CI job `sandbox`.
+
+### 6.1 As built (PR 44.2)
+
+- `impl/docker_sandbox.py`: `DockerEngine` speaks the Engine API with httpx over the socket or `DOCKER_HOST=tcp://...`; `DockerSandbox.run` creates a volume and a container (`NetworkMode none`, `ReadonlyRootfs`, `/tmp` as tmpfs, `CapDrop ALL`, `no-new-privileges`, user 1000, CPU/memory/PID limits, `Env` only `CI=true`), copies the workspace in as a tar owned by user 1000 (no symlinks, no `node_modules`, `reports`, `dist`, at most 50 MB), waits with the wall-clock limit (a timeout kills the container and is `error`), reads the result files from the container as a tar in memory (never extracted to disk), then removes the container and the volume.
+- Image tag `masterba-sandbox-<profile>:<12 hex of the stack folder>`, built on first use or with `masterba sandbox build <profile> [--rebuild]`. `MASTERBA_SANDBOX_CA_FILE` adds a CA certificate to the build context (`ca/extra.pem`) for a proxy that re-signs TLS; it is used only while installing dependencies.
+- Inside the image, `masterba-step` links the baked-in `node_modules` into the workspace, sets `HOME=/tmp`, and points Vite's config cache at `/tmp`, because the root file system is read-only.
+- Compose: profile `sandbox` adds `tecnativa/docker-socket-proxy` with only containers, images, volumes, build, ping, POST and DELETE allowed (networks, exec, info, swarm refused; `DISABLE_IPV6=1` for hosts without IPv6). Set `DOCKER_HOST=tcp://sandbox-proxy:2375` in `.env`. `masterba doctor` warns `sandbox` when Docker cannot be reached; `masterba sandbox check` checks it.
+- `Network.INTERNAL` (IT and ST with PostgreSQL) was refused in this PR; PR 44.5a added it (section 6.2).
+- Checked for real (`pytest -m sandbox`, also through the proxy): both scaffolds pass typecheck, lint, unit tests and coverage; a hostile step finds no network, no `/work`, `/app`, Docker socket or `/root` content, no `MASTERBA*`/`ANTHROPIC*`/`DOCKER*` variable, cannot write the root file system and does not run as root; `sleep 30` with a 3-second limit is a timeout.
+
+### 6.2 As built (PR 44.5a): IT and ST in the sandbox
+
+- **One network per step.** `test_it` and `test_st` (and any step with `Limits.network` internal) run on a new Docker network created with `Internal: true` (no route out), with a throwaway database container on it under the alias `db`: the profile's `[system] database_image` (default `postgres:17-alpine`), pulled if missing, data and run folders on tmpfs, `no-new-privileges`, all capabilities dropped except the five PostgreSQL's entrypoint needs (`CHOWN`, `SETUID`, `SETGID`, `FOWNER`, `DAC_OVERRIDE`), 1 GB of memory, 256 processes. The step container keeps every limit of section 6.1. Both containers, the network and the volume are removed after the step, whatever happens.
+- **Environment.** The step gets `DATABASE_URL` (the profile's `[system] database_url` with a fresh random password), a random `JWT_SECRET`, `ADMIN_LOGIN_ID=admin` with a random `ADMIN_PASSWORD`, `FRONTEND_ORIGIN`, `APP_URL` and `VITE_API_URL`. Nothing of MasterBA's own environment.
+- **Command.** `masterba-wait` (a small Node script baked into the image) waits up to 60 seconds for `db:5432`. For ST the profile's `[system] start` line then builds and starts the backend and the Vite dev server in the background (in a subshell, so a failed build stops the step), and `masterba-wait` waits up to 180 seconds for the `[system] ready` addresses (`127.0.0.1:3000`, `127.0.0.1:5173`). On a failure the end of `/tmp/*.log` (backend and frontend logs) is printed, so the coder sees it.
+- **Images.** Both stack images now start `FROM mcr.microsoft.com/playwright:v1.66.0-noble`, which carries Chromium and its system libraries (the Playwright CDN and the Debian mirrors are not reachable from every build host). The FastAPI image adds Python 3.12 from Ubuntu with a virtual environment in `/opt/venv`. `e2e/node_modules` is baked in like the backend and frontend ones.
+- **Compose.** The socket proxy now allows `NETWORKS`.
+- Checked for real (`pytest -m sandbox`): IT and ST of both scaffolds pass (login through the API against PostgreSQL; login and logout through the screens in headless Chromium), under the same limits as the other steps.
+
+## 7. Code gates
+
+Deterministic checks between green and review, implemented in Python over the workspace (no model):
+
+| Gate | Rule |
+|---|---|
+| Layers | Imports follow `profile.toml` `layers`; `domain` imports no framework, ORM or HTTP package. |
+| Dependencies | Every import resolves to the workspace, the standard library or `allowed_dependencies`. |
+| Trace header | Every production file has an `@trace` header whose refs exist; every test names a test case of its slice. |
+| Tests untouched | The coder's patch changes no test file. |
+| Secrets | The guardrail scanner of spec 30 finds no secret or personal data in any file. |
+| Coverage | Line coverage of `domain` and `application` ≥ 80 % for the slice's files (the threshold is in `profile.toml`). |
+| Size | No file over 400 lines; no function over 60 lines (refactor signal, advisory only). |
+
+### 7.1 As built (PR 44.4)
+
+`impl/code_gates.py` checks the files the slice touched (written by the test writer or the coder since the slice started), never the whole scaffold:
+
+- **Imports** are read with Python's `ast` for `.py` files and with patterns (`import ... from`, `export ... from`, `require()`, `import()`) for TypeScript and JavaScript. A relative import resolves to a workspace path, an absolute Python import whose first name is in the profile's `[workspace] import_roots` (`app = "backend/app"`) too.
+- **Layers**: an import from a checked layer into another checked layer must be in `may_import`; an import that leaves the workspace is refused. The `domain` layer may import no third-party package except `[workspace] domain_packages` (empty by default), only the standard library and the workspace.
+- **Dependencies**: a package import must be the standard library (`sys.stdlib_module_names`, Node's built-in modules with or without `node:`) or in `allowed_dependencies`. Python distribution names are normalised (lower case, `-` to `_`, extras dropped) and `[workspace] import_names` maps the others (`pyjwt = ["jwt"]`).
+- **Trace header**: a production source file (not a test, not empty) needs an `@trace` header in its first 5 lines with at least one design reference; every design reference must be one of the approved items, and a domain reference (`BC-01#aggregate.1`) must exist in the domain model. `@trace scaffold` is accepted only on a file that existed before the slice with that header. Each test file the slice wrote (`*.spec.ts`, `*.it-spec.ts`, `*.test.ts(x)`, `test_*.py`) must name a test case of the slice; this is checked in the red step, as the test writer's fault.
+- **Tests untouched**: the hashes of the test files after red (or after an answer of the test writer) must not change before the gates run.
+- **Secrets**: the detector of spec 30 runs over each touched file. A secret, a card number or a My Number fails the gate; an e-mail address, phone number or IPv4 address is an advisory (test data often has them).
+- **Coverage**: the line coverage of each touched production file in `coverage_layers` must reach `coverage_min`, per file. A file the report does not list (a type-only file, which the runners do not instrument) is not counted; a missing or unreadable report fails the gate.
+- **Size** (advisory): a file over 400 lines, a Python function over 60 lines (from `ast`), a TypeScript function or method over 60 lines (brace matching from its first line).
+
+## 8. Dashboard
+
+All UI text is Japanese by default (English through the i18n table). A new stage tab **実装** in the project workspace:
+
+- **Stack picker** (before the first run): cards for the profiles of section 3 with their options; the choice is saved to `code/stack.json`. The start button is disabled until the `detail` review is approved, with the reason shown.
+- **Run view**: the slice list with each slice's state (red / green / review / done / escalated), attempts, the model tier used, and tokens; the same run controls as other stages (resume with more rounds or budget).
+- **Code browser**: the explorer of spec 26 over `workspace/`, with syntax highlighting, per-file trace refs (click to open the design item) and the diff of each slice.
+- **Reports**: test results per level (UT / IT / ST) with pass, fail, skipped; coverage per layer; the domain model diagram; the trace matrix requirement → design item → code unit → test case → result.
+- **Download**: a zip of `workspace/` and the reports, built on request.
+
+The API adds `POST /api/projects/{id}/stages/impl` (start or resume), `GET /api/projects/{id}/code/stack|tree|file|report|zip`, `PUT /api/projects/{id}/code/stack`. Every route calls the same library functions as the CLI and checks project access (spec 23).
+
+### 8.1 As built (PR 44.6)
+
+All routes are under `/api/projects/{id}`, in `api/routes_code.py` (included before the generic stage route, so `stages/impl/run` is not taken as a document stage). Viewers read; approvers start runs and choose the stack, as for the document stages.
+
+| Route | Role | What it does |
+|---|---|---|
+| `GET code/stack` | viewer | The profiles (id, title, description, languages, options with their values), the saved choice, whether it is locked (the project already has code), and the start state: `can_start` with a `reason` (detail phase in review or missing documents, code already generated, sandbox unavailable) |
+| `PUT code/stack` | approver | Saves `code/stack.json` (checked by `StackProfile.resolve`) and commits it (`code(P): choose stack ...`); 409 once the project has code |
+| `POST stages/impl/run` | approver | Starts or resumes (`resume`: an escalated `CODE` run) the run as a job, with the same checks as the document stages (one job per project, review gate, token quota, model configured) plus the sandbox: 503 with the reason when Docker cannot be reached |
+| `GET code/runs` | viewer | The `CODE` runs, newest first: status, escalations, tokens, and per slice its state (`done`, `escalated`, `pending`) and, for a slice the checkpoint holds (a finished one), attempts, review rounds, questions, gate failures, upgraded roles and advisories |
+| `GET code/tree` | viewer | The workspace files with size and, for an indexed file, its code unit (`CODE-####`, kind, layer, design refs, test ids) |
+| `GET code/file?path=` | viewer | A file's text (cut at 300,000 characters; the path is checked like the agents' writes, no symlinks) with its code unit |
+| `GET code/slice-diff?run=&slice=` | viewer | The patch of a slice's checkpoint commit, from git (cut at 200,000 characters) |
+| `GET code/domain-model` | viewer | `domain-model.md` (the Mermaid class diagram) and the model |
+| `GET code/report?run=` | viewer | The `CodeReport` of section 9 (the latest run by default) |
+| `GET code/report.xlsx?run=` | viewer | The Excel report of section 9.1 |
+| `GET code/zip` | viewer | A zip of `workspace/`, `reports/` and `domain-model.md`, built in memory with fixed timestamps (at most 100 MB) |
+
+The server's sandbox comes from `Settings.sandbox_factory` (tests inject a `FakeSandbox`); without it, `DockerSandbox` over the local Docker Engine or `DOCKER_HOST`, with the image built on first use inside the job. `GET code/stack` pings Docker (and reports "sandbox unavailable" with the reason) but never builds an image.
+
+The web app gets a project tab **実装** (`views/code.js`), Japanese by default:
+
+- **Stack picker**: one card per profile with its options; saved with `PUT code/stack`; shown read-only once the project has code. The start button is disabled with the reason from `can_start`.
+- **Run**: a start or resume button, the job panel while it runs (polled like the stage jobs), and a table of the slices with state, attempts, review rounds, questions and the roles that moved to the strong tier. The per-slice token count of the first plan is not kept; tokens are per role and model in the report.
+- **Code browser**: the file list grouped by folder, the file text, the design items it traces to (links to the document), its test case ids, and the diff of a slice.
+- **Reports**: tests per level, coverage per layer and per context against the minimum, the domain model, the trace matrix with the code and result columns, and links to the zip and the Excel report.
+
+## 9. Reports
+
+`code/reports/RUN-####.json`, rendered in the dashboard and exported as an Excel register (`export code-report`, print-ready as spec 28) named 製造・単体テスト結果報告書:
+
+- per test case: id, level, result, duration, the test file and the code units it covers;
+- coverage per layer and per bounded context;
+- per slice: attempts, upgrades, review issues raised and fixed;
+- gate results;
+- tokens per role and model.
+
+### 9.1 As built (PR 44.5b)
+
+- **What the run records.** Every `test_unit`, `test_it` and `test_st` run the loop makes stores the result of each test case it names (the worst result of the case's tests, and their summed duration); every `coverage` run replaces the coverage per file. The latest values are the ones of the final code, since every later step runs on it. They are kept in the run checkpoint (`results`, `coverage`, `tokens_by_role`), so a resumed run keeps them. Tokens are counted per role (architect, test writer, coder, reviewer, e2e writer) and per model.
+- **`code/reports/RUN-####.json`** (`CodeReport`, schema in `schemas/`), written and committed with the code when a run reaches `done` (an escalated run writes none):
+  - per test case: level, result (`passed`, `failed`, `error`, `skipped`, or `not_run` when no run named it), duration, its slice, its test files (from the code index) and the production code units implementing a design item above it;
+  - totals per level;
+  - line coverage per layer and per bounded context (the mean of the files' line coverage), and per file, with the stack's minimum;
+  - per slice: attempts, upgrades, review rounds, questions, gate failures, advisories;
+  - the system step's stats; tokens per role and per model;
+  - the RTM rows: requirements, design items, code units, test case and result. Requirements and design items are the case's ancestors in the trace graph (plus what it verifies).
+- **Results in the test specifications.** After the final commit, each of `TEST_UT`, `TEST_IT` and `TEST_ST` that has a recorded case gets a new version with `last_result`, `run_id` and `run_at` on those cases; the status of the previous version is kept, and the diff classifies the change as `result_only`, so it never starts propagation. `masterba run impl` renders those versions (Excel and Markdown) like any document version.
+- **RTM.** `GET /api/projects/{id}/trace/rtm/{req}` gains `code` and `results`, keyed by the test case that ends each path: the active production code units implementing a design item of the path, and the case's last result (`not_run` without one). The dashboard shows them in PR 44.6.
+- **Excel.** `masterba export code-report --project P [--run RUN-####]` writes 製造・単体テスト結果報告書 (`rendering/code_report.py`), byte-deterministic and print-ready, with the sheets 概要 (run, stack, totals per level, coverage of the domain and application layers against the minimum), テスト結果, カバレッジ, スライス, トレーサビリティ and トークン. Without `--run` it uses the latest report.
+
+## 10. Change management
+
+The impact walk of spec 07 follows `implements` and `tests` one hop further, so a DR lists the code units and tests it affects. After the DR's documents are propagated, `run impl --resume-from-dr DR-0007` re-runs only the slices whose design items or test cases changed: the test writer updates their tests first (red), then the coder (green), then review. Slices not affected keep their code; all tests run in the green step, so a regression elsewhere is caught.
+
+### 10.1 As built (PR 44.7)
+
+- **Impact walk.** `build_graph` derives two kinds of edge from `code/index.json` (not stored in `trace-links`, so the RTM paths do not change): `<design item> -> CODE-####` (`implements`) for an active source unit that cites the item, and `<test case item> -> CODE-####` (`tests`) for an active test unit that names the case. A DR's impact therefore lists the code units and test files it reaches, one hop below the design items and test cases; the affected documents are unchanged.
+- **Kept in git.** The first run commits `code/slice-plan.json` next to the domain model, and every `done` run commits `code/baseline.json` (`run_id` and the document versions the code was built from). The checkpoint under `runs/` is not tracked, so the baseline cannot live there.
+- **The change set** (`impl/changes.py`). Each input document (basic and detail design, UT, IT and ST specifications) is compared, by `diff_documents`, with the version in `code/baseline.json`. Changes classified `result_only` or `reworded_only` are ignored. What remains is the set of modified or removed item references, the added ones, and the test case ids among them. A slice is **affected** when one of its design items or test cases is in the changed set. An added test case joins the slice whose design items it verifies; an added design item or test case that no slice can take is **uncovered**.
+- **`masterba run impl --project P --resume-from-dr DR-0007`** (and `POST stages/impl/run` with `from_dr`) needs code, a `propagated` DR and no uncovered item (the architect does not re-plan in this PR: the run is refused and names the items; they need a new project run). It opens a new `CODE` run whose trigger is the DR id, loads the domain model and the slice plan from `code/`, marks every unaffected slice done, and runs the affected ones in plan order:
+  1. If a test case of the slice changed, the test writer updates only those tests (the brief lists them and what changed in the design, old and new text); the red run must fail for the changed UT cases and may pass for the others. If no test case changed, the red step is skipped.
+  2. The coder works against the whole unit suite (every UT case of every slice must pass), then the gates and the review rounds run as in section 4.
+  3. The slice is checkpointed (`checkpoint RUN-#### SL-##`). A DR run that escalates resumes with `--resume` like any run (the DR id is the run's trigger).
+  After the last slice the system step runs IT and ST again in full; then the index keeps its ids (`assign_code_units`), a new report is written, the test results go into new test specification versions, and `code/slice-plan.json` and `code/baseline.json` are committed with the code (`code(P): change RUN-#### for DR-####`).
+- **Nothing to re-run.** When the changed set touches no slice (a DR on a requirement that changed no design item the code uses), the command stops with `nothing to re-run` and writes no run.
+- **API and UI.** `GET code/changes` lists the propagated DRs not yet applied (a DR applies once a run with that trigger is `done`) with their change plan (affected slices, uncovered items); `POST stages/impl/run` accepts `from_dr`; the 実装 tab shows the list and a button per DR.
+- **Live run.** The live run of `timesheet_ja.md` on one stack is measured like spec 38 section 6 and recorded in `docs/live-runs/` (a Markdown file per run).
+
+### 10.2 Fixes from the first live run (PR 44.8)
+
+The first live run on a copy of PRJ-001 stopped at slice SL-01 because the loop could not recover from a lint error in a test file. Four rules close that gap (the third came from the second live attempt):
+
+- **A test answer must carry its files or say the tests stay.** When the test writer answers a coder question, an answer with no `files` and no `delete` must start its `note` with `KEEP`. Otherwise the loop asks once more, naming the missing files; if the second answer is still empty, the coder is told the tests stay as they are. The prompt says so.
+- **Resume starts from the last checkpoint.** A run that escalated in the middle of a slice leaves that slice's half-written code in the workspace; on `--resume` the red step would then see tests that already pass and could never be valid. `run_impl` therefore restores `code/workspace/` to its last commit (the last `checkpoint RUN-#### SL-##`, or the domain model commit) and removes untracked files there before the slice is run again. Generated folders that git ignores (dependencies, build output) are kept.
+- **Lint configuration is the scaffold's.** The protected list names `*/eslint.config.*` (any extension), because a coder that may not edit `eslint.config.mjs` otherwise adds an `eslint.config.js`, which ESLint reads first, to switch rules off. On `--resume`, after the workspace is restored, every `*/eslint.config.*` file of the workspace is replaced by the scaffold's current ones and any other is removed, so a run started before a scaffold fix gets the fix, and a config an agent added earlier is dropped. The refresh is committed as `refresh lint configuration RUN-####`, before the slice runs again.
+- **Tolerant answers.** `files` and `delete` given as a JSON string (a list written as text) are parsed before the schema check.
+- **Lint of test files.** The nestjs-react scaffold relaxes `@typescript-eslint/no-explicit-any` and `@typescript-eslint/no-unused-vars` (to `warn`) for `*.spec.ts`, `*.it-spec.ts`, `*.test.ts(x)` and `test/**` in backend and frontend, because test doubles often need a cast and the coder may not edit tests, so a leftover variable in a test must not stop a slice. Production code keeps both rules as `error`.
+
+### 10.3 A DR applied to a run that escalated (PR 44.11)
+
+The first live run showed a gap: a run that escalated because the design lacked something (a catalogue of role codes) could not continue after the DR that added it. `--resume` refuses because its inputs changed, `--resume-from-dr` needed a finished run, and a new run is refused because the project already has code.
+
+- **`--resume-from-dr DR-####` finds the stopped run.** When the project has no `code/baseline.json` (no run has finished), the command uses the newest `CODE` run that escalated and has a checkpoint; with none it stops with the old message. It reopens that run (same run id, same checkpoint) instead of opening a new one.
+- **Baseline.** The documents the stopped run started from are the checkpoint's `upstream`; the change set and the affected slices are computed against them exactly as in section 10.1, with the slice plan of the checkpoint. The reopened run records the new document versions as its inputs, so a later plain `--resume` works.
+- **What runs.** Slices the run finished and the DR does not affect stay done. Affected slices that were done run again as in 10.1 (only changed unit cases must be red, a "What changed" block in the briefs). Slices the run had not finished run as in an ordinary run (a full red). The half-written code of the stopped slice is dropped by the restore of section 10.2.
+- **Kept in the checkpoint.** `ImplProgress` gains `change` (the DR id, the slices that run again, the changed test cases and the notes), so a plain `--resume` of this run keeps treating those slices as DR re-runs.
+- **Tokens.** A reopened run counts the tokens of the stopped attempts too (the larger of the checkpoint's and the summary's total), so `tokens_used` no longer drops after a resume.
+- **Done.** The finished run commits `change RUN-#### for DR-#### (...)` and writes `code/baseline.json` like any run. `GET code/changes` and `POST stages/impl/run` accept the same DR in this state. A DR that adds items no slice can take is refused as before.
+
+### 10.4 Test writer tier and test-only failures (PR 44.12)
+
+The live run on a copy of PRJ-001 (11 of 17 slices, `docs/live-runs/2026-12-12-impl-timesheet-ja.md`) showed that a light-tier test writer was the main cost: it used about 61% of the tokens of the DR run, and 6 of 11 slices had to move it to the strong tier. Tests drive the coder, so a wrong test costs the whole slice. Two rules follow.
+
+- **The test writer is a standard-tier role** (the `e2e-writer` stays light). `MASTERBA_IMPL_TEST_WRITER_MODEL` still pins it.
+- **A failure that lies only in test files goes back to the test writer.** When the type check or the lint step of the green loop fails and every file named in its output is a test file (the `test` layer of the profile), the loop asks the test writer to correct those files, as it answers a coder question (same rules: it may only write test files, every test case must keep its test, and a note starting with `KEEP` means the tests stay). The step then runs again in the same attempt, so the coder does not spend an attempt on errors it may not fix. This happens at most 3 times per slice; after that, or when the test writer changes nothing, the failure goes to the coder as before.
+
+### 10.5 The API of the slices a slice builds on (PR 44.13)
+
+The second live attempt stopped at SL-12 with the same review finding three times. The design item asks to write a view of one's own data to the operation log; the coder never saw the class or the method signature of the logging service, because that service belongs to a slice listed in `depends_on` and to another bounded context, and the brief only showed the files of the slice's own contexts. It guessed method names and cast through `unknown`, then fell back to a console logger. The test writer's invented APIs (SL-04, SL-12) have the same cause.
+
+- **The brief shows the production code of every slice it builds on.** For the slices in `depends_on`, followed transitively, the brief of the test writer and of the coder adds the production files of their bounded contexts (backend layers and frontend folders, not their tests) to the files shown. They come after the slice's own files, so the size limit of the file block drops them first, and the "not shown" line names what was left out.
+- **The brief says why.** A line above the file block tells the agent that these modules exist already, that it must call them by the names they export, and that it may not invent another signature.
+- **Nothing else changes.** The reviewer and the system step keep their own file selection.
+
+### 10.6 Review rules known before the first line, and swept in one review (PR 44.14)
+
+The third live attempt finished 16 of 17 slices and stopped at SL-17 (several aggregates, one transaction). The reviewer blocked three rounds in a row, each time on a rule placed in the wrong layer (DDD-01, DDD-04), and the coder fixed what was named and met the next finding of the same kind in the next round. The coder learns the rules only through the findings, one round late.
+
+- **The coder sees the blocking checklist entries up front.** Its system prompt lists every blocking check of the review checklists (id and text) under "What the reviewer will check", with the instruction to satisfy them in the first answer: business rules in the domain layer, nothing in the design left out, nothing the design does not ask for. The entries are the ones the reviewer uses, so the two cannot drift apart.
+- **The reviewer sweeps.** Its prompt adds a rule: when one file breaks an entry, look for the same kind of break in every file of the diff and report each occurrence in this review, so that the coder can fix them in one round. Two findings that need the same change may be one issue that names every path.
+- **Nothing else changes.** The round limit, the stall rule and the late-blocker rule of section 4.5 stay as they are.
+
+### 10.7 The system step survives a long wait and keeps its fixes (PR 44.15)
+
+The third live attempt reached 17 of 17 slices and then crashed twice in the system step. The Docker socket proxy (haproxy) cuts a request after 600 seconds; the sandbox waited for a container with one `POST /containers/<id>/wait` as long as the step's wall limit, so a step that ran past 10 minutes ended in `SandboxUnavailableError`, which stopped the whole run with exit code 1 instead of escalating. Each resume then ran the system step again from the start, because the coder's fixes of the first attempt were in the workspace but not in a commit, and the restore of section 10.2 dropped them.
+
+- **The wait is polled.** `DockerEngine.wait` asks the engine in turns of at most 60 seconds and repeats until the container has exited or the wall limit is reached, so no single request is long enough for a proxy to cut. The result is unchanged: the exit code, or `None` after the wall limit.
+- **A lost Docker is an escalation.** In the system step, a `SandboxUnavailableError` stops the step like any other blocker: the run escalates with the message, and `--resume` can continue it. The slice steps are unchanged.
+- **Fixes of the system step are kept.** When the system step escalates, the files the coder changed are committed as `system fixes in progress RUN-####` (the commit is not a checkpoint), so the restore of 10.2 keeps them and the next resume starts the system step from the fixed code. The step's attempts count (`fix_attempts`) is saved with the run as before.
+
+### 10.8 Tests that are wrong in the system step (PR 44.16)
+
+The system step of the third live attempt ended with IT 22 of 30 and no ST run. Three causes lay in the harness:
+
+- **The dependency gate read a string as an import.** The pattern for a bare `import 'x'` also matched `.endsWith('/migration/import') && r.request()` in an e2e test, reported `") && r"` as a package that is not allowed, and failed four times on a file the coder may not change. A bare import counts only at the start of a statement (the start of a line or after `;`).
+- **Wrong IT tests could not be fixed.** The coder asked four times about integration tests that disagree with the design (roles that are not the ones of the design, a helper that inserts the same key twice, an entity missing from the test data source), and the answer was always "the tests of IT cases are fixed since their slice". Questions about IT cases now go to the test writer, with the brief of the slice that owns the case, under the rules of section 10.2 (it may only write test files, every case of the slice keeps its test, a note starting with `KEEP` means the tests stay). They count against the system step's question limit.
+- **JSON text with raw line breaks is read.** The e2e writer returned `files` as JSON text whose file contents held real line breaks, which a strict JSON reader refuses; the text is now read with control characters allowed (the tolerant answers of section 10.2).
+- **The e2e writer is a standard-tier role**, like the test writer (`MASTERBA_IMPL_E2E_WRITER_MODEL` still pins it): a light-tier model needed the strong tier for the ST tests.
+
+### 10.9 Screens belong to a slice (PR 44.17)
+
+The system step of the third live attempt ran 49 ST cases against a frontend of five files: a login page, the import page, `App`, the API client and `main`. The ST cases work on the screens of the Basic Design (employee registration, search, departments, and so on), but the gate of section 4.1 only asks for the Detail Design items of kind module, processing step and API (Detail Design has no `screen` kind, so the sentence of section 4.1 about screens was never checked). The architect planned backend slices, the coder had no reason to build a screen, and the system step cannot build fifteen screens in four fix attempts.
+
+- **The gate covers the screens.** When the stack option `frontend` is not `none`, every active Basic Design item of kind `screen` is in exactly one slice's `design_refs`, or in `left_out` with a reason (for example the login screen the scaffold already has). A screen in two slices, or in a slice and in `left_out`, is refused like any other item. `left_out` may name a Detail Design item or a Basic Design screen.
+- **The architect is told.** Rule 5 of its prompt gains the screens: the slice that owns an API or use case owns the screens that call it, so the screen is built with the API it needs (the API of an earlier slice comes through `depends_on`).
+- **The brief says what to build.** A slice whose design items include a screen gets a line in its brief: build the screen as a React component in the context's frontend folder, register it in `App`, add its API client method, and write the unit test of the screen in red like any other (Vitest, section 4.6). The screen's labels are the Japanese texts of the design item.
+- **Existing runs.** A project that already has code is not re-planned (section 10.1): a screen added to the gate afterwards is uncovered there and needs a new project run. The change affects new runs only.
+
+## 11. Delivery plan (phased PRs)
+
+Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
+
+| PR | Content | Done when |
+|---|---|---|
+| 44.0 | This spec; constitution amendments (folder, ids, commit scope) | Owner approves (done 2026-12-12) |
+| 44.1 | Data contracts: `CODE-`/`BC-`/`SL-` ids, `code/index.json`, `DomainModel`, `SlicePlan`, stack profile loader, `last_result` on test cases, `result_only` diff, `Sandbox` protocol with `FakeSandbox` | Existing tests pass unchanged; new model tests |
+| 44.2 | `DockerSandbox`, two stack profiles with scaffold (including the `identity` context of section 14.1) and images, compose `sandbox` profile, `doctor` check, `sandbox build` | Each scaffold is green in the real sandbox; network and host-path refusal tests pass |
+| 44.3 | Architect + gate, scaffold filling, TDD slice loop (test writer, coder), checkpoints, model tiers and upgrade; backend only, fake model end to end | A fake-model run on the demo chain goes red → green per slice and commits |
+| 44.4 | Code gates, reviewer and checklists, refactor loop, early stops | Gate and review loops tested with fakes |
+| 44.5a | Frontend slices (React), IT with PostgreSQL, ST with Playwright, the end-to-end writer and the system step | IT and ST of both scaffolds pass in the real sandbox; a fake run fixes a failing IT case |
+| 44.5b | Reports, RTM columns, Excel report | Full fake run produces all reports |
+| 44.6 | Dashboard tab, API routes, zip download | API and UI tests pass; the tab renders in Japanese |
+| 44.7 | Change management (impact to code, re-run from a DR); live run of `timesheet_ja.md` on one stack, measured as spec 38 section 6 | A DR re-runs only the affected slices (fake-model test); live run reaches `done` or the reasons are recorded |
+
+## 12. Acceptance criteria
+
+1. `run impl` refuses to start before the `detail` review is approved, and without a working sandbox, with a clear message in each case.
+2. A fake-model run on the demo chain produces a domain model, a slice plan, a workspace that builds, tests for every UT and IT case in the plan, and a report where every test result comes from JUnit XML.
+3. For every slice the transcript shows a red run before the first green run.
+4. The layer gate rejects a domain file that imports the ORM; the dependency gate rejects an import outside the allow-list; the coder cannot change a test.
+5. Inside the sandbox, a test that opens a network connection, reads `/work` or reads an environment variable of MasterBA fails; a test that runs longer than the limit is `error`.
+6. Trace: every production file maps to at least one design item, every test to a test case, and the RTM shows requirement → design → code → test → result.
+7. The model tier of each call follows section 5, and a twice-failing slice is retried with the strong tier.
+8. An escalated run keeps its green slices; `--resume` continues from the next slice.
+9. A DR on a detail-design item lists the affected code units and re-runs only their slices.
+10. `uv run pytest`, `ruff`, `mypy` and `node --test` in `frontend/` pass.
+
+## 13. Risks
+
+- **Socket access is host access.** Anyone who controls the Docker API controls the host. The proxy limits the calls, the profile is opt-in, and the doctor check says so. A later option is a separate runner host.
+- **Cost.** A system of 10 to 20 slices is many model calls. Slices keep each call small, patches keep outputs small (spec 38), light models do routine work, and the run budget and early stops (spec 37) bound the spend.
+- **Model reliability on free gateway models.** The Phase 5 live run never reached `done` on those models. The first live run (PR 44.7) uses the strongest available model for the strong tier and records the results before any claim of quality.
+- **Allow-list too narrow.** An agent that needs a package outside the list fails the dependency gate. The fix is a reviewed change to `profile.toml` and the image, not network access in the sandbox.
+
+## 14. Decisions of the owner (2026-12-12)
+
+1. **ORM**: TypeORM for NestJS, SQLAlchemy 2 for FastAPI.
+2. **Auth**: every generated system includes a local JWT login. The scaffold provides it (section 14.1), so the agents do not write it from scratch.
+3. **Coverage**: line coverage of at least 80 % on the `domain` and `application` layers (section 7), not the whole backend.
+
+### 14.1 Auth in the scaffold
+
+Each stack's scaffold contains an `identity` bounded context, already green: a `User` aggregate (id, login id, password hash, roles), a repository, `POST /auth/login` returning a signed JWT (HS256, 1 hour, secret read from the environment at start, a random value generated in the sandbox), a guard or dependency that checks the token on every route except login and health, and a React login screen that stores the token in memory and sends it as a bearer header. Passwords are hashed with `bcryptjs` (NestJS, pure JavaScript, so the image needs no compiler) or `bcrypt` (FastAPI); JWTs are signed with `@nestjs/jwt` or `PyJWT`. All are in `allowed_dependencies`.
+
+- The architect treats `identity` as an existing context: it maps login and role items of the design to it, and adds roles or permissions from the design as data (role names on routes), not as new auth code.
+- Every API route generated by the coder is protected by default; a route the design marks as public must say so in its `@trace` header, and the security checklist flags any other unprotected route.
+- IT tests log in through `POST /auth/login` with a seeded test user; ST tests use the login screen.
+- The JWT secret is never committed: `workspace/.env.example` names it, the compose file reads it from `.env`.

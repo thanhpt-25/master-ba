@@ -294,3 +294,21 @@ def test_add_intake_rejects_unsafe_names(store: ProjectStore, name: str) -> None
 def test_get_missing_intake_fails(store: ProjectStore) -> None:
     with pytest.raises(NotFoundError):
         get_intake(store, "nope.txt")
+
+
+def test_code_units_are_trace_nodes(store: ProjectStore) -> None:
+    from masterba.models import CodeIndex, CodeKind, CodeUnit, Layer
+    from masterba.trace_store import get_code_index, known_nodes, write_code_index
+
+    assert get_code_index(store) == CodeIndex()
+    unit = CodeUnit(
+        id="CODE-0001",
+        path="backend/a.ts",
+        kind=CodeKind.SOURCE,
+        layer=Layer.DOMAIN,
+        sha256="0" * 64,
+    )
+    path = write_code_index(store, CodeIndex(units=[unit]))
+    assert path == store.path / "code" / "index.json"
+    assert get_code_index(store).units == [unit]
+    assert known_nodes(store)["CODE-0001"] == "code_unit"

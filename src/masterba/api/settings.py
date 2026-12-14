@@ -5,10 +5,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from masterba.impl.sandbox import Sandbox
+from masterba.impl.stack import StackProfile
 from masterba.llm import DEFAULT_MODEL, LLM, make_llm
 
 MAX_UPLOAD_CHARS = 200_000
 LLMFactory = Callable[[str], LLM]
+SandboxFactory = Callable[[StackProfile], Sandbox]
 
 
 def _default_factory(model: str) -> LLM:
@@ -24,6 +27,8 @@ class Settings:
     test_model: str | None = None
     session_hours: int = 8
     hash_iterations: int = 600_000
+    # Tests inject a fake sandbox; None: the local Docker Engine (spec 44 section 8.1).
+    sandbox_factory: SandboxFactory | None = None
 
     @property
     def projects(self) -> Path:

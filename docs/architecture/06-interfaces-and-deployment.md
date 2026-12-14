@@ -35,6 +35,7 @@ CLI refuses to run outside a work tree that can commit (only `doctor` runs witho
 | `run srs --project P` | BRD to SRS |
 | `run basic --project P` | SRS to Basic Design with IT and ST tests |
 | `run detail --project P` | Basic Design to Detail Design with UT tests |
+| `run impl --project P [--stack ID] [--option K=V] [--resume RUN-####]` | approved design and tests to code: the TDD agent team in the Docker sandbox (spec 44; the stack is needed on the first run and kept in `code/stack.json`) |
 | `dr new / from-run / approve / reject / propagate / close / list / show / diff` | Decision Records ([document 5](05-change-management-flow.md)); `dr propagate` takes several ids or `--all-approved` |
 | `template calibrate / show / check / set / preview / confirm / unconfirm / list` | company templates from a sample workbook (6.6) |
 | `template sets / share / clone`, `project set-template / coverage / reissue` | the template library and a project's set (6.7) |
@@ -55,6 +56,13 @@ The model key is read only from the environment: `ANTHROPIC_API_KEY`, and for a 
 `MASTERBA_RATE_LIMIT_RETRIES` (default 3) is how often a request rate limited by the endpoint (429, 503,
 529) is retried, waiting as long as the endpoint asks, at most 300 seconds (spec 40);
 `MASTERBA_EMBED_MODEL` picks the embedding model of the knowledge base.
+
+`run impl` picks a model per role (spec 44 section 5): `MASTERBA_STRONG_MODEL` (architect, reviewer;
+default `MASTERBA_QA_MODEL`, then `MASTERBA_MODEL`), `MASTERBA_MODEL` (coder) and
+`MASTERBA_LIGHT_MODEL` (test writer; default `MASTERBA_TEST_MODEL`, then `MASTERBA_MODEL`).
+`MASTERBA_IMPL_<ROLE>_MODEL` pins one role, for example `MASTERBA_IMPL_CODER_MODEL`. It ignores
+`--model`; its summary lists the tokens per model and, per slice, the attempts and the roles that
+were moved to the strong tier.
 
 ## 6.3 The dashboard
 
@@ -163,6 +171,7 @@ needing attention), `#/admin-projects`, `#/audit` (filters, paging, CSV) and the
 | Sharing | `GET /projects/{pid}/access`, `POST /projects/{pid}/members`, `DELETE /projects/{pid}/members/{name}`, `POST /projects/{pid}/owner` |
 | Projects | `GET/POST /projects`, `GET /projects/{pid}`, `POST /projects/{pid}/intake` (`.txt`, `.md`, `.docx`, `.pdf`, `.xlsx`; a binary file passes `check_upload` and is converted at once, the response names the stored `.md`), `GET /projects/{pid}/intake` (name, size, lines) and `GET /projects/{pid}/intake/{name}` (text; viewer) |
 | Stage runs | `POST /projects/{pid}/stages/{stage}/run` (returns `202` and a job), `GET /projects/{pid}/jobs`, `GET /jobs/{job_id}` |
+| Implementation (spec 44) | `GET/PUT /projects/{pid}/code/stack`, `POST /projects/{pid}/stages/impl/run` (a job; `503` with the reason when Docker cannot be reached), `GET /projects/{pid}/code/runs`, `code/tree`, `code/file?path=`, `code/slice-diff?run=&slice=`, `code/domain-model`, `code/report`, `code/report.xlsx`, `code/zip`; the project tab 実装 reads them |
 | Documents | `GET /projects/{pid}/documents`, `.../documents/{doc_id}`, `.../documents/{doc_id}/preview` (the default workbook layout as JSON, spec 19 section 14), `.../documents/{doc_id}/xlsx`, `.../documents/{doc_id}/diff` |
 | Runs and activity | `GET /projects/{pid}/runs`, `.../runs/{run_id}`, `.../activity` |
 | Trace | `GET /projects/{pid}/requirements`, `.../rtm/{req_id}`, `.../links`, `.../impact` |
@@ -437,6 +446,7 @@ flowchart LR
 | Secrets | the key lives in `.env` (gitignored) or the shell; the image holds none, and CI scans for it |
 | Model cache | `HF_HOME=/models` on the named volume `model-cache`; an image built with `EXTRAS=rag` downloads the embedding model there once (`kb setup`); `torch` comes from the CPU-only index on Linux |
 | First use | `docker compose build`, `docker compose run --rm masterba doctor --init`, then `docker compose run --rm masterba user add admin --role admin`, then `docker compose up -d`; on macOS put `UID` and `GID` in `.env` |
+| Sandbox (spec 44) | opt-in profile `sandbox`: `docker compose --profile sandbox up -d` adds `sandbox-proxy` (a Docker socket proxy that allows only container, image, volume and build calls) and `DOCKER_HOST=tcp://sandbox-proxy:2375` in `.env` lets MasterBA run generated code in throw-away containers (no network, read-only root, no capabilities, user 1000, limits). `masterba sandbox build <profile>` builds a stack's image ahead of time; `doctor` warns when Docker is unreachable |
 
 ## 6.8 Continuous integration
 
@@ -446,6 +456,7 @@ flowchart LR
 |---|---|---|
 | `quick` | always | `ruff check`, `ruff format --check`, `mypy src tests`, `pytest -m "not slow and not live"` |
 | `full` | on `main` and on pull requests | all tests with the 80% coverage gate |
+| `sandbox` | on `main` and on pull requests | `pytest -m sandbox tests/impl`: both stack scaffolds are green in their real sandbox image, a hostile step is contained, a slow step times out |
 | `image` | on `main` and on pull requests | builds the image; runs `doctor --init` and `init-project` in it as a non-root user; checks the commit author; scans the image history and filesystem for a key or `.env` |
 
 The `slow` marker is set per test module from measured durations, and the `live` marker (real model

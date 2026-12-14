@@ -36,6 +36,13 @@ def test_polite_style_and_long_sentences_are_reported() -> None:
     assert rules(lint_text("x", " ".join(["word"] * 51) + ".", EN)) == ["STY-03"]
 
 
+def test_a_quoted_screen_message_keeps_its_polite_wording() -> None:
+    # PRJ-001 Detail Design item.2 (2026-12-10): a confirmed message, not the document's style.
+    spec = "上限到達時は「システム管理者に連絡してください。登録できません。」と表示する。"
+    assert lint_text("x", spec, JA) == []
+    assert rules(lint_text("x", "「確認」ボタンを押します。", JA)) == ["STY-06"]
+
+
 def test_requirement_statements_need_an_obligation_ending() -> None:
     assert lint_statement("x", "利用者はログインできること。", JA) == []
     assert lint_statement("x", "承認しなければならない", JA) == []

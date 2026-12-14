@@ -1,0 +1,38 @@
+stage = "IMPL_DDD"
+
+[[checks]]
+id = "DDD-01"
+severity = "blocking"
+keeps_blocking = true
+text = "The business rules and invariants of the slice live in the domain layer (aggregates, entities, value objects, domain services). An application service, controller, router or repository implementation that decides a business rule itself breaks this entry."
+
+[[checks]]
+id = "DDD-02"
+severity = "blocking"
+text = "An aggregate is changed only through its root, keeps its invariants after every public method, and refers to other aggregates by id, never by holding them."
+
+[[checks]]
+id = "DDD-03"
+severity = "blocking"
+text = "An application service runs one use case: it loads through a repository interface of the domain, calls the domain, saves, and returns a result. It does not reach the ORM, HTTP objects or the framework directly."
+
+[[checks]]
+id = "DDD-04"
+severity = "blocking"
+keeps_blocking = true
+text = "The code does what the slice's design items say, including every error exit, limit and branch they state, and nothing the design does not ask for."
+
+[[checks]]
+id = "DDD-05"
+severity = "advisory"
+text = "Names of classes, methods and fields follow the domain model and the design (the ubiquitous language), not technical or invented names."
+
+[[checks]]
+id = "DDD-06"
+severity = "advisory"
+text = "Value objects are immutable and validated when created; entities are compared by id."
+
+[[checks]]
+id = "DDD-07"
+severity = "advisory"
+text = "The code is easy to read: no dead code, duplicated logic, unclear names or functions that do several unrelated things."

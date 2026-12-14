@@ -64,5 +64,7 @@ def record_run_questions(team: Team, run: TeamRun) -> Recorded:
 
     A run waiting for input records its customer questions only (spec 35 section 1.4).
     """
+    if not isinstance(run.stage, DocType):
+        return Recorded((), 0)  # a code run asks the customer nothing (spec 44)
     drafts = team.collected_questions(escalated=run.status is TeamRunStatus.ESCALATED)
     return record_questions(team.store, run.run_id, run.stage, drafts)

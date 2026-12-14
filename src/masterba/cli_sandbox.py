@@ -1,0 +1,139 @@
+"""`masterba sandbox ...`: list stacks, check Docker, build a stack's image (spec 44 section 6)."""
+
+import argparse
+import json
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from masterba.impl.docker_sandbox import (
+    DockerEngine,
+    DockerSandbox,
+    Engine,
+    SandboxUnavailableError,
+    ensure_image,
+    image_tag,
+)
+from masterba.impl.stack import STACKS_DIR, list_profiles, load_profile
+from masterba.impl.tiers import ModelPicker
+from masterba.llm import LLM
+from masterba.models import StackChoice
+from masterba.models.enums import TeamRunStatus
+from masterba.pipeline.impl import NothingToRerunError, impl_summary, run_impl, stack_of
+from masterba.pipeline.stage import Resume
+from masterba.trace_store import ProjectStore
+
+
+def add_sandbox_parsers(commands: Any) -> None:
+    sandbox = commands.add_parser("sandbox", help="the Docker sandbox of the Implementation phase")
+    subs = sandbox.add_subparsers(dest="sandbox_command", required=True)
+    subs.add_parser("stacks", help="list the stack profiles")
+    subs.add_parser("check", help="check that Docker can be reached")
+    build = subs.add_parser("build", help="build a stack's sandbox image")
+    build.add_argument("profile", help="stack profile id, e.g. nestjs-react")
+    build.add_argument("--rebuild", action="store_true", help="build even if the image exists")
+
+
+def _emit(data: object) -> None:
+    sys.stdout.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+
+
+def dispatch_sandbox(
+    args: argparse.Namespace, stacks_dir: Path = STACKS_DIR, engine: Engine | None = None
+) -> int:
+    command: str = args.sandbox_command
+    if command == "stacks":
+        _emit(
+            [
+                {"id": p.id, "title": p.title, "image": image_tag(stacks_dir / p.id)}
+                for p in list_profiles(stacks_dir)
+            ]
+        )
+        return 0
+    try:
+        docker = engine or DockerEngine()
+        docker.ping()
+        if command == "check":
+            _emit({"docker": "ok"})
+            return 0
+        load_profile(stacks_dir, args.profile)
+        tag = ensure_image(docker, stacks_dir / args.profile, rebuild=args.rebuild)
+    except SandboxUnavailableError as error:
+        sys.stderr.write(f"error: {error}\n")
+        return 1
+    _emit({"profile": args.profile, "image": tag})
+    return 0
+
+
+def _option(value: str) -> tuple[str, str]:
+    key, sep, choice = value.partition("=")
+    if not sep or not key or not choice:
+        raise argparse.ArgumentTypeError(f"{value!r} is not KEY=VALUE")
+    return key, choice
+
+
+def add_impl_parser(stages: Any, project_id: Callable[[str], str]) -> None:
+    impl = stages.add_parser(
+        "impl", help="approved design + tests -> code, by a TDD agent team in the sandbox"
+    )
+    impl.add_argument("--project", type=project_id, required=True)
+    impl.add_argument(
+        "--stack", default=None, help="stack profile id (first run), e.g. nestjs-react"
+    )
+    impl.add_argument(
+        "--option",
+        type=_option,
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="stack option, e.g. frontend=none",
+    )
+    impl.add_argument(
+        "--resume", default=None, metavar="RUN-####", help="continue an escalated run"
+    )
+    impl.add_argument(
+        "--resume-from-dr",
+        default=None,
+        metavar="DR-####",
+        help="apply a propagated Decision Record: re-run only the slices it affects",
+    )
+
+
+def run_impl_cli(
+    args: argparse.Namespace,
+    store: ProjectStore,
+    llm_factory: Callable[[str], LLM],
+    stacks_dir: Path = STACKS_DIR,
+    engine: Engine | None = None,
+    templates_root: Path | None = None,
+) -> int:
+    """`masterba run impl`: build the stack's image if needed, then run the team."""
+    choice = StackChoice(profile=args.stack, options=dict(args.option)) if args.stack else None
+    if choice is None and args.option:
+        raise ValueError("--option needs --stack")
+    profile_id = choice.profile if choice else stack_of(store)
+    profile = load_profile(stacks_dir, profile_id)
+    try:
+        docker = engine or DockerEngine()
+        docker.ping()
+        tag = ensure_image(docker, stacks_dir / profile.id)
+    except SandboxUnavailableError as error:
+        sys.stderr.write(f"masterba: error: {error}\n")
+        return 1
+    try:
+        result = run_impl(
+            store,
+            ModelPicker(llm_factory),
+            DockerSandbox(profile, tag, docker),
+            stack=choice,
+            stacks_dir=stacks_dir,
+            resume=Resume(args.resume) if args.resume else None,
+            templates_root=templates_root,
+            from_dr=args.resume_from_dr,
+        )
+    except NothingToRerunError as error:
+        _emit({"stage": "CODE", "status": "nothing_to_rerun", "reason": str(error)})
+        return 0
+    _emit(impl_summary(result))
+    return 3 if result.status is TeamRunStatus.ESCALATED else 0

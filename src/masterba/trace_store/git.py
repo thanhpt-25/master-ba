@@ -36,6 +36,12 @@ def _run(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)
 
 
+def git_text(args: list[str], cwd: Path) -> str | None:
+    """The output of a read-only git command, or None when it fails."""
+    result = _run(args, cwd)
+    return result.stdout if result.returncode == 0 else None
+
+
 # Spec 41: maintenance that a commit starts runs in the foreground, inside the commit lock.
 FOREGROUND_MAINTENANCE = ["-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false"]
 # Spec 41 section 2: waits before running a command again while another process holds a lock.
@@ -104,6 +110,23 @@ def commit_paths(cwd: Path, paths: list[Path], message: str) -> bool:
         if committed.returncode != 0:
             raise GitError(committed.stderr.strip() or committed.stdout.strip())
         return True
+
+
+def restore_paths(cwd: Path, paths: list[Path]) -> None:
+    """Put `paths` back to their last commit: edits are undone, untracked files removed.
+
+    Files that git ignores are kept. Used when a run resumes after it stopped half way.
+    """
+    rels = [str(p) for p in paths]
+    with _commit_lock(cwd):
+        tracked = _run(["ls-files", "--", *rels], cwd).stdout.strip()
+        steps = [["clean", "-fdq", "--", *rels]]
+        if tracked:
+            steps.insert(0, ["restore", "--source=HEAD", "--staged", "--worktree", "--", *rels])
+        for args in steps:
+            done = _run_waiting(args, cwd)
+            if done.returncode != 0:
+                raise GitError(done.stderr.strip())
 
 
 def ensure_ready(cwd: Path) -> None:

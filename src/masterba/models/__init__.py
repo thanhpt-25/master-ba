@@ -1,5 +1,22 @@
 """Public contract models."""
 
+from masterba.models.code import (
+    BoundedContext,
+    CaseReport,
+    CodeIndex,
+    CodeKind,
+    CodeReport,
+    CodeUnit,
+    DomainElement,
+    DomainKind,
+    DomainModel,
+    Layer,
+    RtmRow,
+    Slice,
+    SlicePlan,
+    SliceReport,
+    StackChoice,
+)
 from masterba.models.entities import (
     DecisionRecord,
     Document,
@@ -44,6 +61,21 @@ from masterba.models.payloads import (
 from masterba.models.review import Review, ReviewComment, ReviewedDocument
 
 __all__ = [
+    "BoundedContext",
+    "CaseReport",
+    "CodeReport",
+    "RtmRow",
+    "SliceReport",
+    "CodeIndex",
+    "CodeKind",
+    "CodeUnit",
+    "DomainElement",
+    "DomainKind",
+    "DomainModel",
+    "Layer",
+    "Slice",
+    "SlicePlan",
+    "StackChoice",
     "LEVEL_BY_TEST_TYPE",
     "PAYLOAD_BY_TYPE",
     "BasicDesignContent",

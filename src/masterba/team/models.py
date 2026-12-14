@@ -6,7 +6,7 @@ from typing import Any
 from pydantic import Field
 
 from masterba.models.base import FrozenModel
-from masterba.models.enums import DocType
+from masterba.models.enums import RunStage
 from masterba.models.ids import ItemRef
 
 
@@ -47,7 +47,7 @@ class RunCheckpoint(FrozenModel):
     `drafts` and `feedback` are keyed by role; `upstream` maps each input to its version.
     """
 
-    stage: DocType
+    stage: RunStage
     round: int = Field(ge=1)
     upstream: dict[str, int] = Field(default_factory=dict)
     drafts: dict[str, dict[str, Any] | None] = Field(default_factory=dict)

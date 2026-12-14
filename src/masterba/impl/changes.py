@@ -1,0 +1,205 @@
+"""What a Decision Record changed for the code: the change set and the affected slices.
+
+Spec 44 section 10.1. Compares the documents the code was built from (`code/baseline.json`)
+with their latest versions by item, then maps the changed items onto the slice plan. No model
+is asked.
+"""
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from pydantic import Field
+
+from masterba.diff import Classification, diff_documents
+from masterba.diff.changes import ChangeType
+from masterba.impl.workspace import code_dir
+from masterba.models import BasicDesignItem, DetailDesignItem, SlicePlan, TestSpecContent
+from masterba.models.base import FrozenModel
+from masterba.models.ids import RunId
+from masterba.trace_store import ProjectStore, document_versions, get_document
+
+BASELINE_FILE = "baseline.json"
+SLICE_PLAN_FILE = "slice-plan.json"
+IGNORED = frozenset({Classification.RESULT_ONLY, Classification.REWORDED_ONLY})
+NOTE_LIMIT = 400
+MAX_NOTES = 8
+
+
+class Baseline(FrozenModel):
+    """`code/baseline.json`: the run that last made the code and the documents it used."""
+
+    run_id: RunId
+    upstream: dict[str, int] = Field(default_factory=dict)
+
+
+def baseline_path(store: ProjectStore) -> Path:
+    return code_dir(store.path) / BASELINE_FILE
+
+
+def slice_plan_path(store: ProjectStore) -> Path:
+    return code_dir(store.path) / SLICE_PLAN_FILE
+
+
+def write_baseline(store: ProjectStore, run_id: str, upstream: dict[str, int]) -> Path:
+    path = baseline_path(store)
+    data = Baseline(run_id=run_id, upstream=dict(sorted(upstream.items())))
+    path.write_text(data.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def read_baseline(store: ProjectStore) -> Baseline | None:
+    path = baseline_path(store)
+    if not path.is_file():
+        return None
+    return Baseline.model_validate_json(path.read_text(encoding="utf-8"))
+
+
+def write_slice_plan(store: ProjectStore, plan: SlicePlan) -> Path:
+    path = slice_plan_path(store)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(plan.model_dump(mode="json"), sort_keys=True, indent=2, ensure_ascii=False)
+    path.write_text(text + "\n", encoding="utf-8")
+    return path
+
+
+def read_slice_plan(store: ProjectStore) -> SlicePlan | None:
+    path = slice_plan_path(store)
+    if not path.is_file():
+        return None
+    return SlicePlan.model_validate_json(path.read_text(encoding="utf-8"))
+
+
+@dataclass(frozen=True)
+class ChangeSet:
+    """The items that differ between the baseline versions and the latest ones."""
+
+    changed: frozenset[str] = frozenset()  # modified or removed item references
+    added: frozenset[str] = frozenset()
+    changed_tests: frozenset[str] = frozenset()  # test case ids among the changed
+    # added test cases: id -> the references they verify
+    added_cases: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # added detail items: reference -> the items they refine
+    added_refines: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    notes: dict[str, list[str]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ChangePlan:
+    """The slices a DR affects, the refreshed plan and what no slice can take."""
+
+    dr_id: str
+    plan: SlicePlan
+    affected: tuple[str, ...]
+    uncovered: tuple[str, ...]
+    changed_tests: frozenset[str]
+    notes: dict[str, list[str]]
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "dr_id": self.dr_id,
+            "affected": list(self.affected),
+            "uncovered": list(self.uncovered),
+            "changed_tests": sorted(self.changed_tests),
+        }
+
+
+def _short(value: object) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return text if len(text) <= NOTE_LIMIT else text[: NOTE_LIMIT - 1] + "…"
+
+
+def change_set(
+    store: ProjectStore, upstream: dict[str, int], doc_ids: tuple[str, ...]
+) -> ChangeSet:
+    """Compare each document with its version in `upstream`; result and rewording are ignored."""
+    changed: set[str] = set()
+    added: set[str] = set()
+    changed_tests: set[str] = set()
+    added_cases: dict[str, tuple[str, ...]] = {}
+    added_refines: dict[str, tuple[str, ...]] = {}
+    notes: dict[str, list[str]] = {}
+    for doc_id in doc_ids:
+        old_version = upstream.get(doc_id)
+        versions = document_versions(store, doc_id)
+        if old_version is None or not versions or versions[-1] == old_version:
+            continue
+        _, old = get_document(store, doc_id, old_version)
+        _, new = get_document(store, doc_id)
+        test_ids: dict[str, str] = {}
+        verifies: dict[str, tuple[str, ...]] = {}
+        refines: dict[str, tuple[str, ...]] = {}
+        for payload in (old, new):
+            if isinstance(payload, TestSpecContent):
+                for case in payload.items:
+                    test_ids[case.item_id] = case.test_id
+                    verifies[case.item_id] = tuple(case.verifies)
+            else:
+                for item in payload.items:
+                    if isinstance(item, BasicDesignItem | DetailDesignItem):
+                        refines[item.item_id] = tuple(getattr(item, "refines", ()))
+        for change in diff_documents(old, new):
+            if change.classification in IGNORED:
+                continue
+            ref = change.item_id
+            if change.change_type is ChangeType.ADDED:
+                added.add(ref)
+                if ref in test_ids:
+                    added_cases[test_ids[ref]] = verifies.get(ref, ())
+                else:
+                    added_refines[ref] = refines.get(ref, ())
+                continue
+            changed.add(ref)
+            if ref in test_ids:
+                changed_tests.add(test_ids[ref])
+            lines = notes.setdefault(ref, [])
+            if len(lines) < MAX_NOTES:
+                if change.change_type is ChangeType.REMOVED:
+                    lines.append("removed")
+                else:
+                    lines.append(f"{change.field}: {_short(change.old)} -> {_short(change.new)}")
+    return ChangeSet(
+        frozenset(changed),
+        frozenset(added),
+        frozenset(changed_tests),
+        added_cases,
+        added_refines,
+        notes,
+    )
+
+
+def plan_change(dr_id: str, plan: SlicePlan, changes: ChangeSet) -> ChangePlan:
+    """Map the change set onto the plan: affected slices, the refreshed plan, uncovered items."""
+    slices = [s.model_copy(deep=True) for s in plan.slices]
+    affected: set[str] = set()
+    uncovered: list[str] = []
+    tests = set(changes.changed_tests)
+    for item in slices:
+        if set(item.design_refs) & changes.changed or set(item.test_ids) & changes.changed_tests:
+            affected.add(item.id)
+    for ref, refined in sorted(changes.added_refines.items()):
+        owner = next((s for s in slices if set(s.design_refs) & set(refined)), None)
+        if owner is None:
+            uncovered.append(ref)
+            continue
+        owner.design_refs.append(ref)
+        affected.add(owner.id)
+    for test_id, verified in sorted(changes.added_cases.items()):
+        owner = next((s for s in slices if set(s.design_refs) & set(verified)), None)
+        if owner is None:
+            uncovered.append(test_id)
+            continue
+        owner.test_ids.append(test_id)
+        tests.add(test_id)
+        affected.add(owner.id)
+    refreshed = SlicePlan(slices=slices)
+    order = [s.id for s in refreshed.slices]
+    return ChangePlan(
+        dr_id,
+        refreshed,
+        tuple(i for i in order if i in affected),
+        tuple(uncovered),
+        frozenset(tests),
+        changes.notes,
+    )

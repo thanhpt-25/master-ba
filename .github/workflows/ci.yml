@@ -51,6 +51,22 @@ jobs:
       - run: git config --global user.name CI && git config --global user.email ci@localhost
       - run: uv run pytest
 
+  sandbox:
+    # Spec 44 section 6: both stack scaffolds are green in their real sandbox (unit tests, IT
+    # against PostgreSQL, ST with Playwright), and a hostile step cannot reach the network, host
+    # paths or MasterBA's environment. The stack images are large (Playwright base image).
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.9.28"
+          python-version: "3.11"
+      - run: uv sync --frozen
+      - run: uv run pytest -m sandbox --no-cov tests/impl
+
   image:
     if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest

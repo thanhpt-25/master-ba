@@ -1,0 +1,8 @@
+node_modules/
+dist/
+reports/
+coverage/
+test-results/
+.env
+.vite-cache/
+.ruff_cache/

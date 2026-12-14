@@ -13,6 +13,7 @@ from masterba.llm import (
     LLMError,
     LLMOutputError,
 )
+from masterba.llm.anthropic_client import inline_refs
 
 DRAFT = draft_for("login_system.txt")
 
@@ -72,7 +73,7 @@ def test_anthropic_request_forces_the_tool_and_sends_the_schema() -> None:
     assert kwargs["messages"] == [{"role": "user", "content": "USER"}]
     assert kwargs["tool_choice"] == {"type": "tool", "name": "submit_brd"}
     assert kwargs["tools"][0]["name"] == "submit_brd"
-    assert kwargs["tools"][0]["input_schema"] == BrdDraft.model_json_schema()
+    assert kwargs["tools"][0]["input_schema"] == inline_refs(BrdDraft.model_json_schema())
     assert result.value == DRAFT
     assert (result.input_tokens, result.output_tokens) == (11, 7)
 
@@ -141,3 +142,17 @@ def test_request_limits_come_from_the_environment(monkeypatch: pytest.MonkeyPatc
         AnthropicLLM(client=stub_client(StubMessages(tool_response({}))))
     monkeypatch.delenv("MASTERBA_MAX_TOKENS")
     assert AnthropicLLM(client=stub_client(StubMessages(tool_response({}))))._max_tokens == 32000
+
+
+def test_inline_refs_replaces_defs_and_keeps_recursive_schemas() -> None:
+    from pydantic import BaseModel
+
+    flat = inline_refs(BrdDraft.model_json_schema())
+    assert "$defs" not in flat and "$ref" not in str(flat)
+    assert "key" in flat["properties"]["sections"]["items"]["properties"]
+
+    class Node(BaseModel):
+        children: list["Node"] = []
+
+    recursive = Node.model_json_schema()
+    assert inline_refs(recursive) == recursive

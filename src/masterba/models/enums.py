@@ -14,6 +14,15 @@ class DocType(StrEnum):
     TEST_UAT = "TEST_UAT"
 
 
+class CodeStage(StrEnum):
+    """The stage of a team run that writes code, not a document (spec 44 section 4)."""
+
+    CODE = "CODE"
+
+
+RunStage = DocType | CodeStage
+
+
 class Level(StrEnum):
     UT = "UT"
     IT = "IT"
@@ -24,6 +33,17 @@ class Level(StrEnum):
 class ItemStatus(StrEnum):
     ACTIVE = "active"
     REMOVED = "removed"
+
+
+class TestResult(StrEnum):
+    """Outcome of one test case in a sandbox run (spec 44 section 2.4)."""
+
+    __test__ = False  # not a pytest class
+
+    PASSED = "passed"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+    ERROR = "error"
 
 
 class ReqCategory(StrEnum):

@@ -46,6 +46,12 @@ from masterba.cli_library import (
     dispatch_sets,
 )
 from masterba.cli_review import REVIEW_ERRORS, add_review_parsers, dispatch_review
+from masterba.cli_sandbox import (
+    add_impl_parser,
+    add_sandbox_parsers,
+    dispatch_sandbox,
+    run_impl_cli,
+)
 from masterba.doctor import init_root, run_checks
 from masterba.llm import DEFAULT_MODEL, LLM, LLMError, make_llm
 from masterba.models import ProjectConfig
@@ -69,6 +75,7 @@ from masterba.pipeline import (
 from masterba.quality.report import project_quality, to_markdown
 from masterba.questions.answer import answer_question, withdraw_question
 from masterba.rendering import RenderError, markdown_filename, render_bytes, render_markdown
+from masterba.rendering.code_report import code_report_bytes, code_report_filename
 from masterba.rendering.registers import register_bytes, register_filename
 from masterba.team import ResumeError
 from masterba.trace_store import (
@@ -191,6 +198,7 @@ def build_parser() -> argparse.ArgumentParser:
         stage_parser.add_argument(
             "--rounds", type=int, default=None, help="with --resume: rounds to add"
         )
+    add_impl_parser(stages, _project_id)
     _add_dr_parsers(commands)
     _add_question_parsers(commands)
     quality = commands.add_parser("quality", help="quality report of the latest documents")
@@ -198,10 +206,12 @@ def build_parser() -> argparse.ArgumentParser:
     quality.add_argument("--out", type=Path, default=None, help="write Markdown here")
     export = commands.add_parser(
         "export",
-        help="write the change register (変更管理台帳), the Q&A register (QA管理表) "
+        help="write the change register (変更管理台帳), the Q&A register (QA管理表), "
+        "the implementation report (製造・単体テスト結果報告書) "
         "or one document as Excel or Markdown",
     )
-    export.add_argument("register", choices=["changes", "questions", "document"])
+    export.add_argument("register", choices=["changes", "questions", "document", "code-report"])
+    export.add_argument("--run", default=None, help="with code-report: default the latest run")
     export.add_argument("--project", type=_project_id, required=True)
     export.add_argument("--doc", default=None, help="with document: the document id")
     export.add_argument("--version", type=int, default=None, help="with document: default latest")
@@ -216,6 +226,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_kb_parsers(commands, _project_id)
     add_review_parsers(commands, _project_id)
     add_guard_parsers(commands, _project_id)
+    add_sandbox_parsers(commands)
     doctor = commands.add_parser("doctor", help="check this root and print what to fix")
     doctor.add_argument("--init", action="store_true", help="prepare an empty folder first")
     serve = commands.add_parser("serve", help="run the dashboard (API and web app)")
@@ -607,6 +618,11 @@ def _export_document(args: argparse.Namespace, store: ProjectStore, root: Path) 
 def _export(args: argparse.Namespace, store: ProjectStore, root: Path) -> int:
     if args.register == "document":
         return _export_document(args, store, root)
+    if args.register == "code-report":
+        out = args.out or Path(code_report_filename(store, args.run))
+        out.write_bytes(code_report_bytes(store, args.run))
+        _emit({"register": args.register, "path": str(out)})
+        return 0
     out = args.out or Path(register_filename(store, args.register))
     out.write_bytes(register_bytes(store, args.register))
     _emit({"register": args.register, "path": str(out)})
@@ -626,6 +642,8 @@ def _quality(args: argparse.Namespace, store: ProjectStore) -> int:
 def _run_stage(
     args: argparse.Namespace, store: ProjectStore, root: Path, llm_factory: LLMFactory
 ) -> int:
+    if args.stage == "impl":
+        return run_impl_cli(args, store, llm_factory, templates_root=root / "templates")
     model = args.model or os.environ.get("MASTERBA_MODEL") or DEFAULT_MODEL
     writer = llm_factory(model)
     reviewer = llm_factory(args.qa_model) if args.qa_model else None
@@ -661,6 +679,7 @@ BEFORE_READY: dict[str, Handler] = {
     "user": lambda a, root, _: dispatch_user(a, root),
     "access": lambda a, root, _: dispatch_access(a, root),
     "audit": lambda a, root, _: dispatch_audit(a, root),
+    "sandbox": lambda a, *_: dispatch_sandbox(a),
     "doctor": lambda a, root, _: _doctor(a, root),
 }
 # Commands on the work tree as a whole.

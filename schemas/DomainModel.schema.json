@@ -1,0 +1,126 @@
+{
+  "$defs": {
+    "BoundedContext": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "elements": {
+          "items": {
+            "$ref": "#/$defs/DomainElement"
+          },
+          "title": "Elements",
+          "type": "array"
+        },
+        "id": {
+          "pattern": "^BC-\\d{2}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "BoundedContext",
+      "type": "object"
+    },
+    "DomainElement": {
+      "additionalProperties": false,
+      "properties": {
+        "aggregate": {
+          "anyOf": [
+            {
+              "pattern": "^BC-\\d{2}#(?:aggregate|entity|value_object|event|repository|service)\\.[1-9]\\d*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Aggregate"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "design_refs": {
+          "items": {
+            "pattern": "^DOC-(?:BRD|SRS|BASIC_DESIGN|DETAIL_DESIGN|TEST_IT|TEST_ST|TEST_UT|TEST_UAT)-\\d{4}#item\\.\\d+$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Design Refs",
+          "type": "array"
+        },
+        "invariants": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Invariants",
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/DomainKind"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "ref": {
+          "pattern": "^BC-\\d{2}#(?:aggregate|entity|value_object|event|repository|service)\\.[1-9]\\d*$",
+          "title": "Ref",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ref",
+        "kind",
+        "name",
+        "design_refs"
+      ],
+      "title": "DomainElement",
+      "type": "object"
+    },
+    "DomainKind": {
+      "enum": [
+        "aggregate",
+        "entity",
+        "value_object",
+        "event",
+        "repository",
+        "service"
+      ],
+      "title": "DomainKind",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "`code/domain-model.json`, written by the architect (spec 44 section 4.1).",
+  "properties": {
+    "contexts": {
+      "items": {
+        "$ref": "#/$defs/BoundedContext"
+      },
+      "minItems": 1,
+      "title": "Contexts",
+      "type": "array"
+    }
+  },
+  "required": [
+    "contexts"
+  ],
+  "title": "DomainModel",
+  "type": "object"
+}

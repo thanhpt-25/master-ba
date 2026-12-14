@@ -13,3 +13,8 @@ work
 .env
 .env.*
 !.env.example
+# Stack scaffolds: their dependencies live in the sandbox images, never in MasterBA's (spec 44).
+stacks/**/node_modules
+stacks/**/reports
+stacks/**/.vite-cache
+stacks/*/ca/*.pem

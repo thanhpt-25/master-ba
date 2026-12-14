@@ -143,7 +143,7 @@ Deterministic style findings (`quality/lint.py`):
 | STY-03 | sentence over 150 characters (Japanese) or 50 words (English) | all prose |
 | STY-04 | expected result such as 正常に動作すること, 問題がないこと, 'works correctly' | test cases |
 | STY-05 | non-functional statement with no figure | SRS non-functional statements |
-| STY-06 | です/ます in a Japanese document | all prose |
+| STY-06 | です/ます in a Japanese document, outside text quoted in 「」 (a confirmed screen message keeps its polite wording; found on PRJ-001, 2026-12-10) | all prose |
 
 A vague word or a missing figure is not reported for a draft item whose source the writer already raised an open question about (intake lines overlap, or a shared REQ id).
 

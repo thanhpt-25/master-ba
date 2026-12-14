@@ -8,6 +8,7 @@ from pathlib import Path
 
 from masterba.api.auth import UserStore
 from masterba.guard.scan import scan_project
+from masterba.impl.docker_sandbox import DockerEngine, SandboxUnavailableError
 from masterba.knowledge.paths import KNOWLEDGE_IGNORES
 from masterba.library.sets import sync_builtin
 from masterba.models.enums import DocType
@@ -162,6 +163,19 @@ def _check_guard(root: Path) -> Check:
     return Check("guard", True, "no secret in stored project files")
 
 
+def _check_sandbox() -> Check:
+    """Spec 44 section 6: the Docker Engine the Implementation phase runs generated code in."""
+    try:
+        DockerEngine().ping()
+    except SandboxUnavailableError as error:
+        fix = (
+            "start Docker, or run compose with --profile sandbox and set "
+            "DOCKER_HOST=tcp://sandbox-proxy:2375; `run impl` refuses to start without it"
+        )
+        return Check("sandbox", False, f"sandbox unavailable ({error}); {fix}", False)
+    return Check("sandbox", True, "Docker reachable for the Implementation phase", False)
+
+
 def run_checks(root: Path) -> list[Check]:
     checks = _check_git(root)
     if all(c.ok for c in checks):
@@ -171,4 +185,4 @@ def run_checks(root: Path) -> list[Check]:
             _check_ignores(root),
             _check_guard(root),
         ]
-    return [*checks, _check_model(), _check_diagrams()]
+    return [*checks, _check_model(), _check_diagrams(), _check_sandbox()]

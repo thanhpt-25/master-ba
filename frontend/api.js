@@ -25,7 +25,16 @@ export function validationText(errors) {
 // Fixed refusals the server sends as `detail`, so they read in the UI language (spec 19 section 15).
 export const SERVER_TEXT = [
   N_("the server has no model configured; ask an administrator to check its settings"),
+  N_("choose a stack first"),
   N_("days is 7, 30 or 90"),
+  N_("no checkpoint for this slice"),
+  N_("no code yet"),
+  N_("nothing to re-run"),
+  N_("no domain model yet"),
+  N_("no such file"),
+  N_("no such slice"),
+  N_("the code is larger than 100 MB"),
+  N_("the project already has code; the stack is fixed"),
   N_("no approved Decision Record to propagate"),
   N_("no such document type"),
   N_("no such document"),

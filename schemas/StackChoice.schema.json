@@ -1,0 +1,23 @@
+{
+  "additionalProperties": false,
+  "description": "`code/stack.json`: the profile the user picked and its options (spec 44 section 3).",
+  "properties": {
+    "options": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Options",
+      "type": "object"
+    },
+    "profile": {
+      "pattern": "^[a-z0-9][a-z0-9-]{1,39}$",
+      "title": "Profile",
+      "type": "string"
+    }
+  },
+  "required": [
+    "profile"
+  ],
+  "title": "StackChoice",
+  "type": "object"
+}

@@ -128,6 +128,13 @@ Thư mục mới ngoài danh sách trên phải được thêm vào spec này (h
   - Thêm scope commit `review` (mục 5): `review(PRJ-001): approve srs (DOC-SRS-0001 v1)`, `review(PRJ-001): reject basic (DOC-BASIC_DESIGN-0001 v1, DOC-TEST_IT-0001 v1, DOC-TEST_ST-0001 v1)`, `review(PRJ-001): update REV-0002`.
   - Bổ sung mục 4: field `document.status` của một version đã lưu được phép đổi (`in_review` → `approved` hoặc `superseded`) mà không tăng version, vì status là metadata về version chứ không phải nội dung. Phần `content` của version không bao giờ đổi; mọi thay đổi nội dung vẫn tạo version mới.
 
+- **2026-12-12 (spec 44, giai đoạn Implementation):**
+  - Thêm ID `CODE-####` (một file mã nguồn sinh ra), `BC-##` (bounded context), `<BC>#<kind>.<n>` (phần tử domain, vd. `BC-02#aggregate.1`) và `SL-##` (slice), duy nhất trong 1 project. Code gán số, model không bao giờ gán; ID Stability Rule áp dụng như với item (file bị xoá giữ `status: removed`, không tái sử dụng số). Bảng mục 3 giữ nguyên để lưu lịch sử.
+  - Thêm loại node `code_unit` vào trace graph, đọc từ `code/index.json`.
+  - Thêm thư mục `code/` vào `projects/<project_id>/` (mục 2): `stack.json`, `domain-model.json`, `index.json`, `workspace/` (repo sinh ra), `reports/RUN-####.json`.
+  - Thêm thư mục gốc `stacks/<profile_id>/` (hồ sơ tech stack: `profile.toml`, `scaffold/`, `Dockerfile`, `conventions.md`).
+  - Thêm scope commit `code` (mục 5): `code(PRJ-001): implement RUN-0031 (nestjs-react, 12 slices)`, `code(PRJ-001): checkpoint RUN-0031 SL-04`.
+
 ## Rủi ro & rollback
 - ID scheme (mục 3) thiếu trường hợp (vd. cần ID cho "field" chứ không chỉ "item") → sửa spec này trước, bump version (`v0.1`→`v0.2`), rà soát lại `trace_store` ở Phase 1 — không patch ngầm ở Phase 7.
 - Đổi toolchain (vd. bỏ `ruff`) → phải sửa spec này trước, không đổi lặt vặt trong CI config mà không cập nhật spec.

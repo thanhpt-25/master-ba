@@ -224,6 +224,67 @@ Rules of a resume:
 
 The loops collect what only the customer can settle and give back what the customer decided ([document 7](07-customer-questions.md)). `Team` keeps question drafts by source (the writer's open questions, QA's `customer_question` issues, the tester's unresolved questions) and QA's latest blocking issues. After `finish`, `stage_result` records them in the ledger; stopped runs also record at most 10 blocking objections. Every model call carries confirmed facts as a `<confirmed>` block. New projects default to 100,000 tokens per run; usage and budget are stored in the run summary and usage carries over on resume.
 
+## 4.8a The implementation loop (`impl`, spec 44)
+
+`pipeline/impl.py` `run_impl` opens a `Team` with stage `CODE` and its own budget
+(`impl_token_budget`) and runs `team/impl_loop.py`:
+
+1. **Architect** (strong tier) reads the approved Basic and Detail Design and the test cases and
+   returns contexts, elements and slices with keys and positions. Code assigns the ids and runs the
+   gate (`impl/architecture.py`): every module, processing step and API item in exactly one slice or
+   left out with a reason, every UT and IT case in exactly one slice, ST cases in none, a repository
+   per aggregate, only approved references. Three attempts, then escalation with nothing written.
+2. On a pass: `code/stack.json`, `domain-model.json`, `domain-model.md` and the scaffold copied
+   into `code/workspace/` with one package per context are committed (`code(P): domain model ...`).
+3. **Per slice**, in plan order: the test writer (light tier) writes test files only; code checks
+   that every case of the slice is named, then the sandbox runs `test_unit` and the red check
+   (`red_problems`) sends back a test that already passes or does not parse. The coder (standard
+   tier) writes non-test files only; `typecheck`, `lint` and `test_unit` run until every UT case of
+   this and earlier slices passes, then the **code gates** (`impl/code_gates.py`: layers,
+   dependencies, `@trace` headers, tests untouched, secrets, then the `coverage` step for the
+   touched `domain` and `application` files; size is advisory). A gate failure is one more coder
+   attempt with the problems as feedback. Up to `impl_max_attempts` each; from the third attempt
+   the role uses the strong tier. The coder may put `questions` in its answer: the test writer
+   answers through the mailbox (a note, and test files it corrects; at most 2 per slice).
+4. **Review** (strong tier, `impl/review.py`): the reviewer reads the slice without file contents,
+   the gate advisories and the slice's unified diff, against `impl-ddd.toml` and
+   `impl-security.toml`. Code normalises the issues (caps severities; a blocker needs an action and
+   a non-test file) and settles later rounds (spec 39 on files: a kept blocker, or at most 5 new
+   ones on changed files or `keeps_blocking` checks). Blockers go back to the coder, then green,
+   gates and review run again. The same blocker set twice, counts that never go down over three
+   reviews, blockers after the 3rd review, or three gate failures in a row without fewer problems
+   stop the run; so does a call whose last cost would overrun the budget. A reviewed slice is
+   committed (`code(P): checkpoint RUN-#### SL-##`) and the checkpoint records it, so `--resume`
+   continues after it.
+   A slice's brief shows its contexts' backend and frontend folders (`frontend/src/<context>/`),
+   the frontend root files and the API client, so a screen slice writes its React component and
+   its Vitest test in the same red/green loop.
+5. **System step** (`team/impl_system.py`, once per run, `system_done` in the checkpoint): the
+   end-to-end writer (light tier) writes Playwright tests in `e2e/tests/` for every ST case
+   (skipped when the stack option `frontend` is `none`); then the sandbox runs `test_it` and
+   `test_st` on an internal network with a throwaway PostgreSQL, ST against the started backend
+   and Vite server. Failing IT or ST cases go to the coder with a system brief; each fix must keep
+   the unit tests green and pass the code gates before IT and ST run again (same attempt cap and
+   upgrade rule). The coder's questions on ST tests go to the end-to-end writer. A green system
+   step commits `code(P): system tests RUN-####`.
+6. After the system step code scans the workspace (trace headers, test case ids), assigns
+   `CODE-####` ids into `code/index.json`, writes the run's report `code/reports/RUN-####.json`
+   (results per case and level, coverage per layer and context, slice stats, tokens per role and
+   model, RTM rows) from what the loop recorded, and commits `code(P): implement RUN-#### (...)`.
+   Then each test specification with recorded cases gets a new version with `last_result`,
+   `run_id` and `run_at` (a `result_only` change), rendered when the CLI runs the stage.
+
+**Applying a Decision Record** (`run_impl(from_dr=...)`, spec 44 section 10.1): `plan_dr` compares
+the documents with the versions in `code/baseline.json`, maps the changed items onto
+`code/slice-plan.json` and names the affected slices. The new run (trigger = the DR id) loads the
+domain model instead of calling the architect, treats every other slice as done, and runs the
+affected ones through the same loop with two differences: only changed UT cases must be red (no
+changed case: no test writer call), and the briefs carry a "What changed" block. The system step,
+the index, the report and the baseline then run as above.
+
+Feedback between the roles and the sandbox goes through the mailbox; every request, answer and
+runner output goes to the run's transcripts (masked, spec 30).
+
 ## 4.9 Why it is built this way
 
 | Decision | Reason |

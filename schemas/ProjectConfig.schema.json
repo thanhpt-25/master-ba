@@ -43,6 +43,26 @@
       "$ref": "#/$defs/DocLanguage",
       "default": "ja"
     },
+    "impl_max_attempts": {
+      "default": 4,
+      "maximum": 10,
+      "minimum": 1,
+      "title": "Impl Max Attempts",
+      "type": "integer"
+    },
+    "impl_token_budget": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": 3000000,
+      "title": "Impl Token Budget"
+    },
     "masking_terms": {
       "items": {
         "maxLength": 80,

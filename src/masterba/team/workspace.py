@@ -21,7 +21,7 @@ from masterba.guard import Masker, masker_for
 from masterba.llm import LLM, LLMResult
 from masterba.llm.base import T
 from masterba.models import QuestionDraft, TeamRun
-from masterba.models.enums import DocType, QuestionOrigin, TeamRunStatus
+from masterba.models.enums import QuestionOrigin, RunStage, TeamRunStatus
 from masterba.team.models import (
     MessageType,
     RunCheckpoint,
@@ -143,7 +143,7 @@ class Stall:
 class Team:
     store: ProjectStore
     run_id: str
-    stage: DocType
+    stage: RunStage
     max_rounds: int
     token_budget: int | None
     rounds: int = 0
@@ -193,7 +193,7 @@ class Team:
     def open(
         cls,
         store: ProjectStore,
-        stage: DocType,
+        stage: RunStage,
         max_rounds: int,
         token_budget: int | None,
         trigger: str = "initial",
@@ -211,7 +211,7 @@ class Team:
     def reopen(
         cls,
         store: ProjectStore,
-        stage: DocType,
+        stage: RunStage,
         run_id: str,
         more_rounds: int,
         token_budget: int | None,
@@ -246,7 +246,8 @@ class Team:
             summary.rounds + more_rounds,
             token_budget,
             rounds=summary.rounds,
-            tokens_used=checkpoint.tokens_used,
+            # tokens spent after the last checkpoint (a stopped slice) still count
+            tokens_used=max(checkpoint.tokens_used, summary.tokens_used or 0),
             issues_raised=checkpoint.issues_raised,
             issues_resolved=checkpoint.issues_resolved,
             customer_questions=list(checkpoint.customer_questions),
@@ -257,7 +258,8 @@ class Team:
             resumed=summary.resumed + 1,
             carried_tasks=len(tasks),
             budget_warning_emitted=(
-                token_budget is not None and checkpoint.tokens_used >= token_budget * 0.8
+                token_budget is not None
+                and max(checkpoint.tokens_used, summary.tokens_used or 0) >= token_budget * 0.8
             ),
             blocking_seen={a: set(pairs) for a, pairs in checkpoint.blocking_seen.items()},
             kb_seen_refs={r: set(refs) for r, refs in checkpoint.kb_seen_refs.items()},

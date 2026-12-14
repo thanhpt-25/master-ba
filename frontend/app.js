@@ -63,6 +63,7 @@ const VIEWS = {
   drs: () => import("./views/drs.js"),
   questions: () => import("./views/questions.js"),
   knowledge: () => import("./views/knowledge.js"),
+  code: () => import("./views/code.js"),
   templates: () => import("./views/templates.js"),
   usage: () => import("./views/usage.js"),
   users: () => import("./views/users.js"),
@@ -78,6 +79,7 @@ const TABS = [
   ["questions", N_("Questions")],
   ["drs", N_("Decision Records")],
   ["trace", N_("Traceability")],
+  ["code", N_("Implementation")],
   ["activity", N_("Activity")],
   ["knowledge", N_("Knowledge")],
   ["members", N_("Members")],
@@ -91,6 +93,7 @@ const PAGE_META = {
   trace: [N_("Traceability"), N_("Explore requirement, design, and test trace links.")],
   activity: [N_("Activity"), N_("Review project tasks, team activity, and audit history.")],
   questions: [N_("Customer questions"), N_("Track open questions and confirmed customer answers.")],
+  code: [N_("Implementation"), N_("Pick a stack, run the agent team in the sandbox and read the code and its test results.")],
   knowledge: [N_("Knowledge base"), N_("Manage reference sources used by MasterBA writers.")],
   drs: [N_("Decision records"), N_("Review project decisions, impacts, and change propagation.")],
   templates: [N_("Templates"), N_("Pick, share and calibrate document template sets.")],
@@ -131,7 +134,7 @@ function parse() {
   return parseHash(location.hash);
 }
 
-const TAB_ICONS = { overview: "overview", documents: "documents", questions: "questions", drs: "drs", trace: "trace", activity: "activity", knowledge: "knowledge", members: "users" };
+const TAB_ICONS = { overview: "overview", documents: "documents", questions: "questions", drs: "drs", trace: "trace", code: "code", activity: "activity", knowledge: "knowledge", members: "users" };
 
 function navLink(href, iconName, label, current) {
   return h("a", { href, "aria-current": current ? "page" : null }, icon(iconName), h("span", {}, label));

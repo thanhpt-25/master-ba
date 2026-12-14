@@ -33,9 +33,15 @@ RUN_ID_PATTERN = r"^RUN-\d{4}$"
 TEAM_TRIGGER_PATTERN = r"^(?:initial|DR-\d{4})$"
 SOURCE_ID_PATTERN = r"^KB-\d{4}$"
 CHUNK_REF_PATTERN = r"^KB-\d{4}#chunk\.[1-9]\d*$"
+# Implementation phase (spec 44 section 2.2).
+CODE_ID_PATTERN = r"^CODE-\d{4}$"
+BC_ID_PATTERN = r"^BC-\d{2}$"
+DOMAIN_KINDS = ("aggregate", "entity", "value_object", "event", "repository", "service")
+DOMAIN_REF_PATTERN = rf"^BC-\d{{2}}#(?:{'|'.join(DOMAIN_KINDS)})\.[1-9]\d*$"
+SLICE_ID_PATTERN = r"^SL-\d{2}$"
 NODE_ID_PATTERN = (
     rf"^(?:REQ-\d{{4}}|DOC-(?:{_TYPE_ALT})-\d{{4}}(?:#item\.\d+)?"
-    rf"|TC-(?:{_LEVEL_ALT})-\d{{4}}|KB-\d{{4}})$"
+    rf"|TC-(?:{_LEVEL_ALT})-\d{{4}}|KB-\d{{4}}|CODE-\d{{4}})$"
 )
 REQ_OR_ITEM_PATTERN = rf"^(?:REQ-\d{{4}}|DOC-(?:{_TYPE_ALT})-\d{{4}}#item\.\d+)$"
 
@@ -51,6 +57,10 @@ RunId = Annotated[str, StringConstraints(pattern=RUN_ID_PATTERN)]
 TeamTrigger = Annotated[str, StringConstraints(pattern=TEAM_TRIGGER_PATTERN)]
 SourceId = Annotated[str, StringConstraints(pattern=SOURCE_ID_PATTERN)]
 ChunkRef = Annotated[str, StringConstraints(pattern=CHUNK_REF_PATTERN)]
+CodeId = Annotated[str, StringConstraints(pattern=CODE_ID_PATTERN)]
+BcId = Annotated[str, StringConstraints(pattern=BC_ID_PATTERN)]
+DomainRef = Annotated[str, StringConstraints(pattern=DOMAIN_REF_PATTERN)]
+SliceId = Annotated[str, StringConstraints(pattern=SLICE_ID_PATTERN)]
 NodeId = Annotated[str, StringConstraints(pattern=NODE_ID_PATTERN)]
 ReqOrItemRef = Annotated[str, StringConstraints(pattern=REQ_OR_ITEM_PATTERN)]
 

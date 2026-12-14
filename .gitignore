@@ -28,3 +28,8 @@ templates/companies/*/*.preview.xlsx
 .idea
 .kiro
 graphify-out
+
+# Stack scaffolds (spec 44): dependencies and reports are produced by the sandbox
+stacks/**/reports/
+stacks/**/.vite-cache/
+stacks/*/ca/*.pem

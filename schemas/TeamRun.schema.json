@@ -1,5 +1,13 @@
 {
   "$defs": {
+    "CodeStage": {
+      "description": "The stage of a team run that writes code, not a document (spec 44 section 4).",
+      "enum": [
+        "CODE"
+      ],
+      "title": "CodeStage",
+      "type": "string"
+    },
     "DocType": {
       "enum": [
         "BRD",
@@ -68,7 +76,15 @@
       "type": "string"
     },
     "stage": {
-      "$ref": "#/$defs/DocType"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DocType"
+        },
+        {
+          "$ref": "#/$defs/CodeStage"
+        }
+      ],
+      "title": "Stage"
     },
     "status": {
       "$ref": "#/$defs/TeamRunStatus"

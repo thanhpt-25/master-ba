@@ -32,7 +32,7 @@ def dr_diff(store: ProjectStore, dr_id: str, structural_only: bool = False) -> l
         diff = diff_versions(store, doc_id, version - 1, version)
         if structural_only:
             kept = tuple(
-                c for c in diff.changes if c.classification is not Classification.REWORDED_ONLY
+                c for c in diff.changes if c.classification is Classification.STRUCTURAL_CHANGE
             )
             diff = DocumentDiff(diff.doc_id, diff.old_version, diff.new_version, kept)
         diffs.append(diff)

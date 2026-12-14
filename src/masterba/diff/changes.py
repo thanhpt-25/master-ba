@@ -25,6 +25,11 @@ class ChangeType(StrEnum):
 class Classification(StrEnum):
     REWORDED_ONLY = "reworded_only"
     STRUCTURAL_CHANGE = "structural_change"
+    # Only the outcome of an implementation run changed (spec 44 section 2.4): never propagated.
+    RESULT_ONLY = "result_only"
+
+
+RESULT_FIELDS = frozenset({"last_result", "run_id", "run_at"})
 
 
 class ItemChange(FrozenModel):
@@ -92,7 +97,11 @@ def diff_documents(old: Payload, new: Payload) -> list[ItemChange]:
                     old=before,
                     new=after,
                     change_type=ChangeType.FIELD_CHANGED,
-                    classification=classify_change(before, after),
+                    classification=(
+                        Classification.RESULT_ONLY
+                        if field in RESULT_FIELDS
+                        else classify_change(before, after)
+                    ),
                 )
             )
     return changes

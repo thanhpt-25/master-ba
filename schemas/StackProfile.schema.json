@@ -1,0 +1,303 @@
+{
+  "$defs": {
+    "Layer": {
+      "description": "The DDD layers of spec 44 (`domain` depends on nothing else).",
+      "enum": [
+        "domain",
+        "application",
+        "infrastructure",
+        "interface",
+        "frontend",
+        "test",
+        "other"
+      ],
+      "title": "Layer",
+      "type": "string"
+    },
+    "LayerRule": {
+      "additionalProperties": false,
+      "properties": {
+        "may_import": {
+          "items": {
+            "$ref": "#/$defs/Layer"
+          },
+          "title": "May Import",
+          "type": "array"
+        },
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Paths",
+          "type": "array"
+        }
+      },
+      "required": [
+        "paths"
+      ],
+      "title": "LayerRule",
+      "type": "object"
+    },
+    "StackOption": {
+      "additionalProperties": false,
+      "description": "A choice the UI shows (frontend `react | none`); the first value is the default.",
+      "properties": {
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "values": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Values",
+          "type": "array"
+        }
+      },
+      "required": [
+        "label",
+        "values"
+      ],
+      "title": "StackOption",
+      "type": "object"
+    },
+    "SystemRules": {
+      "additionalProperties": false,
+      "description": "How the IT and ST steps start the whole system in the sandbox (spec 44 section 6.2).",
+      "properties": {
+        "api_url": {
+          "default": "http://127.0.0.1:3000",
+          "title": "Api Url",
+          "type": "string"
+        },
+        "app_url": {
+          "default": "http://127.0.0.1:5173",
+          "title": "App Url",
+          "type": "string"
+        },
+        "database_image": {
+          "default": "postgres:17-alpine",
+          "title": "Database Image",
+          "type": "string"
+        },
+        "database_url": {
+          "default": "postgres://app:{password}@db:5432/app",
+          "title": "Database Url",
+          "type": "string"
+        },
+        "ready": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Ready",
+          "type": "array"
+        },
+        "start": {
+          "default": "",
+          "title": "Start",
+          "type": "string"
+        }
+      },
+      "title": "SystemRules",
+      "type": "object"
+    },
+    "WorkspaceRules": {
+      "additionalProperties": false,
+      "description": "Where the team puts a bounded context's code and tests (spec 44 section 4.2).",
+      "properties": {
+        "context_case": {
+          "default": "kebab",
+          "enum": [
+            "kebab",
+            "snake"
+          ],
+          "title": "Context Case",
+          "type": "string"
+        },
+        "context_root": {
+          "default": "backend/src/{context}",
+          "title": "Context Root",
+          "type": "string"
+        },
+        "domain_packages": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Domain Packages",
+          "type": "array"
+        },
+        "e2e_root": {
+          "default": "e2e/tests",
+          "title": "E2E Root",
+          "type": "string"
+        },
+        "frontend_root": {
+          "default": "frontend/src",
+          "title": "Frontend Root",
+          "type": "string"
+        },
+        "frontend_shared": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Frontend Shared",
+          "type": "array"
+        },
+        "import_names": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": "Import Names",
+          "type": "object"
+        },
+        "import_roots": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Import Roots",
+          "type": "object"
+        },
+        "it_test_root": {
+          "default": "backend/test/it",
+          "title": "It Test Root",
+          "type": "string"
+        },
+        "package_marker": {
+          "default": "",
+          "title": "Package Marker",
+          "type": "string"
+        },
+        "protected": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Protected",
+          "type": "array"
+        },
+        "red_syntax": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Red Syntax",
+          "type": "array"
+        },
+        "reserved_contexts": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reserved Contexts",
+          "type": "array"
+        },
+        "unit_test_root": {
+          "default": "backend/test/unit/{context}",
+          "title": "Unit Test Root",
+          "type": "string"
+        }
+      },
+      "title": "WorkspaceRules",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "allowed_dependencies": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Allowed Dependencies",
+      "type": "object"
+    },
+    "commands": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Commands",
+      "type": "object"
+    },
+    "coverage_layers": {
+      "items": {
+        "$ref": "#/$defs/Layer"
+      },
+      "title": "Coverage Layers",
+      "type": "array"
+    },
+    "coverage_min": {
+      "default": 80,
+      "maximum": 100,
+      "minimum": 0,
+      "title": "Coverage Min",
+      "type": "integer"
+    },
+    "description": {
+      "default": "",
+      "title": "Description",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^[a-z0-9][a-z0-9-]{1,39}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "languages": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Languages",
+      "type": "array"
+    },
+    "layers": {
+      "additionalProperties": {
+        "$ref": "#/$defs/LayerRule"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/Layer"
+      },
+      "title": "Layers",
+      "type": "object"
+    },
+    "options": {
+      "additionalProperties": {
+        "$ref": "#/$defs/StackOption"
+      },
+      "title": "Options",
+      "type": "object"
+    },
+    "results": {
+      "additionalProperties": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "title": "Results",
+      "type": "object"
+    },
+    "system": {
+      "$ref": "#/$defs/SystemRules"
+    },
+    "title": {
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "workspace": {
+      "$ref": "#/$defs/WorkspaceRules"
+    }
+  },
+  "required": [
+    "id",
+    "title",
+    "languages",
+    "commands",
+    "layers"
+  ],
+  "title": "StackProfile",
+  "type": "object"
+}

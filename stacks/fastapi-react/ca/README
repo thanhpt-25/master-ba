@@ -1,0 +1,1 @@
+Extra CA certificates (*.pem) for the image build only; MasterBA writes them here from MASTERBA_SANDBOX_CA_FILE. Never commit a .pem file.

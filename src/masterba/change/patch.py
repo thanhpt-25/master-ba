@@ -9,22 +9,24 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, field_validator
 
 from masterba.models import (
     PAYLOAD_BY_TYPE,
     BasicDesignItem,
     BrdItem,
     DetailDesignItem,
+    DocumentSection,
     Payload,
     PayloadItem,
     RequirementItem,
     SrsItem,
     TestCaseItem,
     payload_items,
+    payload_sections,
 )
 from masterba.models.base import FrozenModel
-from masterba.models.enums import DocType, ItemStatus, ReqCategory
+from masterba.models.enums import DocType, ItemStatus, ReqCategory, SectionKey
 from masterba.models.ids import ItemRef
 from masterba.models.payloads import LEVEL_BY_TEST_TYPE
 from masterba.rendering.bindings import item_class
@@ -38,13 +40,21 @@ _ITEM_NUMBER = re.compile(r"#item\.(\d+)$")
 
 
 class PatchOp(FrozenModel):
-    op: Literal["update", "add", "remove"]
+    op: Literal["update", "add", "remove", "section"]
     item_id: ItemRef | None = None
+    # The section a "section" operation rewrites (spec 07 section 4.3).
+    section: SectionKey | None = None
     fields: dict[str, Any] = Field(default_factory=dict)
     reason: str = Field(min_length=1)
     # Deletions on purpose: the sentences an update drops, or the item id a remove drops
     # (spec 07 section 4.2). Anything dropped and not named here is refused by the gate.
     drops: list[str] = Field(default_factory=list)
+
+    @field_validator("item_id", "section", mode="before")
+    @classmethod
+    def _blank_is_none(cls, value: Any) -> Any:
+        # Models fill an unused id with "" (seen live with a section operation, 2026-12-10).
+        return None if value == "" else value
 
 
 class RevisionPatch(FrozenModel):
@@ -74,8 +84,8 @@ class ChangedItem:
     item_id: str
     op: str
     reason: str
-    before: PayloadItem | None
-    after: PayloadItem | None
+    before: PayloadItem | DocumentSection | None
+    after: PayloadItem | DocumentSection | None
 
 
 @dataclass(frozen=True)
@@ -84,6 +94,11 @@ class PatchResult:
     changes: tuple[ChangedItem, ...]
     new_requirements: tuple[RequirementItem, ...]
     updated_requirements: tuple[RequirementItem, ...]
+
+
+def section_name(doc_id: str, key: SectionKey) -> str:
+    """How a section change is named in gate errors and the QA view."""
+    return f"{doc_id}#{key.value}"
 
 
 def item_number(item_id: str) -> int:
@@ -136,6 +151,7 @@ class _Applier:
         self.new_reqs: list[RequirementItem] = []
         self.updated_reqs: dict[str, RequirementItem] = {}
         self.touched: set[str] = set()
+        self.sections: list[DocumentSection] = list(payload_sections(content))
         self.next_number = max_item_number(content) + 1
         self.next_req = ctx.next_req_number
 
@@ -231,12 +247,35 @@ class _Applier:
         elif after.description != before.description:
             self.updated_reqs[req.id] = req.model_copy(update={"text": after.description})
 
+    def section(self, label: str, op: PatchOp) -> None:
+        keys = [s.key for s in self.sections]
+        if op.section is None or op.section not in keys:
+            self.errors.append(
+                f"{label}: {op.section} is not a section of {self.ctx.doc_id}; "
+                f"sections: {[k.value for k in keys]}"
+            )
+            return
+        name = section_name(self.ctx.doc_id, op.section)
+        if name in self.touched:
+            self.errors.append(f"{label}: {name} is changed twice in one patch")
+            return
+        body = op.fields.get("body")
+        if set(op.fields) != {"body"} or not isinstance(body, str) or not body.strip():
+            self.errors.append(f"{label}: a section operation gives only a non-empty body")
+            return
+        n = keys.index(op.section)
+        before = self.sections[n]
+        after = before.model_copy(update={"body": body})
+        self.sections[n] = after
+        self.touched.add(name)
+        self.changes.append(ChangedItem(name, op.op, op.reason, before, after))
+
     def check_references(self) -> None:
         """Every active changed item may refer only to active nodes or items of this patch."""
         own = {c.item_id for c in self.changes if c.after is not None}
         for change in self.changes:
             final = change.after
-            if final is None or final.status is not ItemStatus.ACTIVE:
+            if not isinstance(final, PayloadItem) or final.status is not ItemStatus.ACTIVE:
                 continue
             for ref in refs_of(final):
                 if ref not in self.ctx.active_nodes and ref not in own:
@@ -255,12 +294,17 @@ def apply_patch(
         label = f"operation {n} ({op.op})"
         if op.op == "add":
             run.add(label, op)
+        elif op.op == "section":
+            run.section(label, op)
         else:
             run.change(label, op)
     run.check_references()
     if run.errors:
         raise PatchError(run.errors)
-    new_content = content.model_copy(update={"items": run.items})
+    update: dict[str, Any] = {"items": run.items}
+    if run.sections:
+        update["sections"] = run.sections
+    new_content = content.model_copy(update=update)
     assert isinstance(new_content, PAYLOAD_BY_TYPE[ctx.doc_type])
     return PatchResult(
         new_content, tuple(run.changes), tuple(run.new_reqs), tuple(run.updated_reqs.values())
