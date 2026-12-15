@@ -433,6 +433,14 @@ The system step of the third live attempt ran 49 ST cases against a frontend of 
 - **The brief says what to build.** A slice whose design items include a screen gets a line in its brief: build the screen as a React component in the context's frontend folder, register it in `App`, add its API client method, and write the unit test of the screen in red like any other (Vitest, section 4.6). The screen's labels are the Japanese texts of the design item.
 - **Existing runs.** A project that already has code is not re-planned (section 10.1): a screen added to the gate afterwards is uncovered there and needs a new project run. The change affects new runs only.
 
+### 10.10 The brief shows the files the slice must change, and a missing test goes to the test writer (PR 44.18)
+
+The fourth live attempt (a new copy of PRJ-001, with screens in the plan) stopped at SL-09, the first slice that adds a screen to a frontend of several contexts. The coder could not see `App.tsx` and `api/client.ts` because `files_view` fills its 120,000 characters in path order and the backend files of the context came first (the answer said "not shown, over the size limit"); it patched the client through the prototype and the reviewer rightly refused. A second loop came from two rules pulling in opposite directions: the reviewer asked for the view scope in the domain layer, the coverage gate then found it uncovered (the tests used a fake), and the coder, who may not edit tests, moved the class back to infrastructure.
+
+- **Order of the file contents.** The brief lists, first, the files named by the caller (the slice's own test files), then the frontend files at the root of `frontend_root` and the shared folders (`App`, the API client, `main`), then the production files of the slice's contexts and of the slices it builds on, and the test files of the contexts last. The size limit therefore drops old test files before it drops the files the coder must edit.
+- **Coverage goes to the test writer.** When the only problems of the code gates are line coverage under the minimum, the test writer is asked (a counted-free question, bounded by `MAX_TEST_FIXES`) to add unit tests for the uncovered paths; the coder then gets the gate text and the answer. The coder still may not edit tests (section 4.4).
+- **Existing runs.** A resume uses the new briefs and the new routing at once; nothing in the stored plan changes.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
