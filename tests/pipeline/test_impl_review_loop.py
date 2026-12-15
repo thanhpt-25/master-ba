@@ -112,12 +112,16 @@ def test_a_gate_failure_goes_back_to_the_coder(chain: ProjectStore) -> None:
     assert f"{SERVICE}: no @trace header in the first 5 lines" in feedback
 
 
-def test_coverage_under_the_minimum_goes_back_to_the_coder(chain: ProjectStore) -> None:
+def test_coverage_under_the_minimum_goes_to_the_test_writer_then_the_coder(
+    chain: ProjectStore,
+) -> None:
     code, tests = rest()
+    note = "Added unit tests for the uncovered branches."
+    added = slice_tests(1).model_copy(update={"note": note})
     models = Models(
         strong=[demo_architecture(), OK, OK, OK],
         std=[code_for(1), code_for(1), *code],
-        light=[slice_tests(1), *tests],
+        light=[slice_tests(1), added, *tests],
     )
     low = SandboxResult(step=SandboxStep.COVERAGE, exit_code=0, coverage={SERVICE: 50.0})
     sandbox = FakeSandbox()
@@ -126,6 +130,9 @@ def test_coverage_under_the_minimum_goes_back_to_the_coder(chain: ProjectStore) 
     result = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert result.status is TeamRunStatus.DONE, result.escalations
     assert f"{SERVICE}: line coverage 50% is under 80%" in models.fakes["std"].calls[1].user
+    asked = models.fakes["light"].calls[1].user
+    assert "The coverage gate fails" in asked and "line coverage 50%" in asked
+    assert "Added unit tests for the uncovered branches." in models.fakes["std"].calls[1].user
 
 
 def test_three_gate_failures_without_progress_stop_the_run(chain: ProjectStore) -> None:
@@ -420,3 +427,15 @@ def test_the_brief_of_a_slice_with_a_screen_says_to_build_it(chain: ProjectStore
     assert result.status is TeamRunStatus.DONE, result.escalations
     first, second = (c.user for c in models.fakes["std"].calls[:2])
     assert "## Screens to build" in first and "## Screens to build" not in second
+
+
+def test_the_app_and_the_api_client_come_before_the_files_of_the_contexts(
+    chain: ProjectStore,
+) -> None:
+    models, sandbox = happy_models_and_sandbox()
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    app, service = '<file path="frontend/src/App.tsx">', '<file path="backend/src/access/'
+    both = [c.user for c in models.fakes["std"].calls if app in c.user and service in c.user]
+    assert both, "no brief shows both the app and a service"
+    assert all(c.index(app) < c.index(service) for c in both)

@@ -268,6 +268,21 @@ def _context_files(ctx: ImplContext, names: Sequence[str], *, tests: bool) -> li
     ]
 
 
+def _show_rank(ctx: ImplContext, path: str, extra_files: Sequence[str]) -> int:
+    """Spec 44 10.10: what the size limit of the brief drops last comes first."""
+    if path in extra_files:
+        return 0
+    rules = ctx.profile.workspace
+    if ctx.frontend:
+        root = rules.frontend_root + "/"
+        shared = [f"{root}{folder}/" for folder in rules.frontend_shared]
+        if (path.startswith(root) and "/" not in path[len(root) :]) or path.startswith(
+            tuple(shared)
+        ):
+            return 1
+    return 3 if layer_of(ctx.profile, path) is Layer.TEST else 2
+
+
 def _dependency_files(ctx: ImplContext, item: Slice) -> list[str]:
     """Production files of the slices `item` builds on, transitively (spec 44 10.5)."""
     slices = {s.id: s for s in ctx.architecture.plan.slices}
@@ -321,6 +336,7 @@ def slice_brief(ctx: ImplContext, item: Slice, extra_files: Sequence[str] = ()) 
     lines += ["## Workspace files", "", *workspace_files(ctx.workspace), ""]
     shown = list(dict.fromkeys([*extra_files, *_relevant_files(ctx, item)]))
     shown += [f for f in _dependency_files(ctx, item) if f not in shown]
+    shown.sort(key=lambda f: _show_rank(ctx, f, extra_files))
     if item.depends_on:
         lines += [
             "## File contents",
@@ -637,6 +653,10 @@ def _failing_files(ctx: ImplContext, output: str) -> set[str]:
     return found
 
 
+def _only_coverage(problems: Sequence[str]) -> bool:
+    return bool(problems) and all(": line coverage " in p for p in problems)
+
+
 def _only_in_tests(ctx: ImplContext, result: SandboxResult) -> bool:
     """True when a failed type check or lint names test files and nothing else (spec 10.4)."""
     if result.step not in (SandboxStep.TYPECHECK, SandboxStep.LINT) or result.passed:
@@ -723,6 +743,21 @@ def _green(
                 stats.gate_failures += 1
                 team.log("code-gates", "\n".join(gates.problems))
                 feedback = ["The tests pass, but the code gates failed:", *gates.problems]
+                if _only_coverage(gates.problems) and state.test_fixes < MAX_TEST_FIXES:
+                    # spec 44 section 10.10: a test is missing, and only the test writer adds one
+                    state.test_fixes += 1
+                    asked = CoderQuestion(
+                        test_id=item.test_ids[0],
+                        question=(
+                            "The coverage gate fails: "
+                            + "; ".join(gates.problems)
+                            + ". Add unit tests for the uncovered paths of the code as it is "
+                            "(keep the existing test cases)."
+                        ),
+                    )
+                    note = _answer(ctx, item, stats, state, [asked], counted=False)
+                    if note:
+                        feedback.append(note)
                 state.gate_counts.append(len(gates.problems))
                 recent = state.gate_counts[-GATE_STALL:]
                 if len(recent) == GATE_STALL and recent[-1] >= recent[0]:
