@@ -16,12 +16,13 @@ from implhelpers import (
     ut,
 )
 from masterba.impl.agents import CodeChanges, CoderQuestion, FileChanges, FileWrite
-from masterba.impl.sandbox import FakeSandbox, SandboxStep
+from masterba.impl.sandbox import FakeSandbox, SandboxResult, SandboxStep
 from masterba.llm import FakeLLM
 from masterba.models import StackChoice
 from masterba.models.enums import TeamRunStatus
 from masterba.pipeline import Resume, run_impl
 from masterba.trace_store import ProjectStore, get_config, set_config
+from masterba.trace_store.git import commit_paths
 from pipeline.test_impl_pipeline import NEST, Models
 
 UNIT, IT, ST = SandboxStep.TEST_UNIT, SandboxStep.TEST_IT, SandboxStep.TEST_ST
@@ -238,3 +239,70 @@ def test_the_unit_cases_not_passing_in_the_latest_results_are_named_first() -> N
     )
     ids = ["TC-UT-0001", "TC-UT-0002", "TC-UT-0003"]
     assert _unit_red(cast(Any, ctx), ids) == ["TC-UT-0002", "TC-UT-0003"]
+
+
+def test_an_st_suite_with_a_masked_secret_is_written_again(chain: ProjectStore) -> None:
+    set_config(chain, get_config(chain).model_copy(update={"impl_max_attempts": 1}))
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[*SLICE_CODE, fix()],
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    failing = run(IT, passed=IT_IDS[1:], failed=IT_IDS[:1])
+    sandbox.add(failing, run(ST, passed=ST_IDS), *green(1, 2, 3), failing, run(ST, passed=ST_IDS))
+    first = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert first.status is TeamRunStatus.ESCALATED
+    support = chain.path / "code" / "workspace" / "e2e" / "tests" / "support.ts"
+    support.write_text("export const PASSWORD = '⟦SECRET-1⟧';\n", encoding="utf-8")
+    commit_paths(chain.root, [support], "code(PRJ-001): a placeholder in a helper")
+    models.fakes["light"] = FakeLLM([e2e_tests()])
+    again = FakeSandbox()
+    again.add(*system_green())
+    second = run_impl(chain, models.picker(), again, resume=Resume(first.run_id))
+    assert second.status is TeamRunStatus.DONE, second.escalations
+    assert len(models.fakes["light"].calls) == 1
+
+
+def test_the_next_fix_attempt_takes_the_next_group_of_slices(chain: ProjectStore) -> None:
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[*SLICE_CODE, fix(), fix("export class Second {}\n")],
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    red = run(IT, failed=IT_IDS)
+    sandbox.add(red, run(ST, passed=ST_IDS), *green(1, 2, 3), red, run(ST, passed=ST_IDS))
+    sandbox.add(*green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    first, second = (c.user for c in models.fakes["std"].calls[3:5])
+    group = second.split("<test_cases>")[1].split("</test_cases>")[0]
+    assert "TC-IT-0005" in group and "TC-IT-0001" in group and "TC-IT-0003" not in group
+    assert "TC-IT-0005" not in first.split("<test_cases>")[1].split("</test_cases>")[0]
+
+
+def test_a_type_error_inside_a_test_file_goes_back_to_the_test_writer(
+    chain: ProjectStore,
+) -> None:
+    base = slice_tests(1)
+    changed = [f.model_copy(update={"content": f.content + "\n// typed"}) for f in base.files]
+    corrected = base.model_copy(update={"files": changed, "note": "Fixed the type of the helper."})
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[*SLICE_CODE, fix()],
+        light=[*SLICE_TESTS, e2e_tests(), corrected],
+    )
+    sandbox = slices_green()
+    failing = run(IT, passed=IT_IDS[1:], failed=IT_IDS[:1])
+    typed = SandboxResult(
+        step=SandboxStep.TYPECHECK,
+        exit_code=1,
+        stdout="backend/test/it/slice1.it-spec.ts(3,1): error TS2339: no property 'body'",
+    )
+    sandbox.add(failing, run(ST, passed=ST_IDS), typed, *green(1, 2, 3)[:1])
+    sandbox.add(*green(1, 2, 3)[1:], *system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert len(models.fakes["light"].calls) == 5
+    assert "fails inside the test files" in models.fakes["light"].calls[4].user

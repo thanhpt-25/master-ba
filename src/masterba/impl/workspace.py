@@ -139,6 +139,10 @@ TEST_WRITER = Role("test-writer", tests_only=True)
 CODER = Role("coder", tests_only=False)
 
 
+# The placeholder of a secret hidden from the model (spec 30 and spec 44 10.14).
+SECRET_TOKEN = re.compile(r"⟦SECRET-\d+⟧")
+
+
 def change_problems(profile: StackProfile, role: Role, changes: FileChanges) -> list[str]:
     problems: list[str] = []
     paths = [f.path for f in changes.files] + list(changes.delete)
@@ -160,6 +164,12 @@ def change_problems(profile: StackProfile, role: Role, changes: FileChanges) -> 
         f"{f.path} is longer than {MAX_FILE_CHARS} characters"
         for f in changes.files
         if len(f.content) > MAX_FILE_CHARS
+    ]
+    problems += [
+        f"{f.path} contains {match.group()}: that placeholder stands for a secret you cannot see; "
+        "do not write it. Use a value of your own, or process.env.<NAME> for a real secret"
+        for f in changes.files
+        if (match := SECRET_TOKEN.search(f.content))
     ]
     return problems
 

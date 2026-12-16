@@ -21,9 +21,15 @@ from masterba.impl.agents import (
 from masterba.impl.code_gates import hashes, snapshot
 from masterba.impl.docker_sandbox import SandboxUnavailableError
 from masterba.impl.paths import layer_of
-from masterba.impl.sandbox import SandboxStep, cut, tc_ids_in
+from masterba.impl.sandbox import SandboxResult, SandboxStep, cut, tc_ids_in
 from masterba.impl.tiers import UPGRADE_AFTER, Role
-from masterba.impl.workspace import CODER, change_problems, files_view, workspace_files
+from masterba.impl.workspace import (
+    CODER,
+    SECRET_TOKEN,
+    change_problems,
+    files_view,
+    workspace_files,
+)
 from masterba.impl.workspace import Role as WriteRole
 from masterba.models import Layer
 from masterba.models.enums import Level, TestResult
@@ -31,6 +37,7 @@ from masterba.team.impl_loop import (
     GREEN_STEPS,
     MAX_ADVISORIES,
     MAX_QUESTIONS,
+    MAX_TEST_FIXES,
     ImplContext,
     SliceStats,
     _apply,
@@ -38,7 +45,9 @@ from masterba.team.impl_loop import (
     _case_line,
     _context_files,
     _contexts_of,
+    _failing_files,
     _gates,
+    _only_in_tests,
     _SliceState,
     _Stop,
     _test_layer,
@@ -131,10 +140,14 @@ def e2e_brief(ctx: ImplContext) -> str:
     return "\n".join(lines)
 
 
-def system_brief(ctx: ImplContext, failing: Sequence[str]) -> str:
+def system_brief(
+    ctx: ImplContext, failing: Sequence[str], attempt: int = 1, unit_output: str = ""
+) -> str:
     """What the coder sees to fix failing IT or ST cases: their slices, tests and screens."""
     owners = [s for s in ctx.architecture.plan.slices if set(s.test_ids) & set(failing)]
-    focus = owners[:SYSTEM_FOCUS]  # spec 44 10.13: a small group per attempt
+    # spec 44 10.13 and 10.15: a small group per attempt, the next group on the next attempt
+    start = ((attempt - 1) * SYSTEM_FOCUS) % len(owners) if owners else 0
+    focus = [owners[(start + i) % len(owners)] for i in range(min(SYSTEM_FOCUS, len(owners)))]
     owned = {tc for s in owners for tc in s.test_ids}
     named = [tc for tc in failing if tc not in owned or any(tc in s.test_ids for s in focus)]
     design = [ctx.design_lines.get(ref, ref) for s in focus for ref in s.design_refs]
@@ -145,6 +158,8 @@ def system_brief(ctx: ImplContext, failing: Sequence[str]) -> str:
         "cases fail against the running system. Change the production code until they pass; "
         "the unit tests must stay green."
     )
+    if unit_output:
+        title += f"\n\nUnit cases that already fail, with the runner output:\n{unit_output}"
     lines = _view(ctx, title, named, list(dict.fromkeys(design)))
     tests = [
         p
@@ -166,6 +181,14 @@ def _e2e_problems(ctx: ImplContext, changes: FileChanges) -> list[str]:
         if not _under(root, path) or not path.endswith(".ts"):
             problems.append(f"{path}: write only {root}/*.ts files")
     return problems
+
+
+def _holds_secret_token(ctx: ImplContext, paths: Sequence[str]) -> bool:
+    """True when a file holds a masked-secret placeholder (10.14): the suite is rewritten."""
+    return any(
+        SECRET_TOKEN.search((ctx.workspace / p).read_text(encoding="utf-8", errors="replace"))
+        for p in paths
+    )
 
 
 def _unnamed(ctx: ImplContext, wanted: Sequence[str]) -> list[str]:
@@ -353,7 +376,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
         if e2e_task is not None:
             team.set_status(e2e_task, TaskStatus.IN_PROGRESS)
             kept = _e2e_files(ctx)
-            if kept and not _unnamed(ctx, st_ids):
+            if kept and not _unnamed(ctx, st_ids) and not _holds_secret_token(ctx, kept):
                 state.test_files = kept  # spec 44 10.13: a valid suite is not rewritten
             else:
                 state.test_files = _write_e2e(ctx, stats, st_ids)
@@ -389,6 +412,33 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     return []
 
 
+def _fix_test_types(
+    ctx: ImplContext, stats: SystemStats, state: _SliceState, result: SandboxResult
+) -> bool:
+    """Ask the test writer to correct the test files a type check or lint names (10.15)."""
+    named = _failing_files(ctx, f"{result.stdout}\n{result.stderr}")
+    for item in ctx.architecture.plan.slices:
+        for path in sorted(named):
+            text = (ctx.workspace / path).read_text(encoding="utf-8", errors="replace")
+            ids = [tc for tc in item.test_ids if tc in set(tc_ids_in(text))]
+            if not ids:
+                continue
+            asked = CoderQuestion(
+                test_id=ids[0],
+                question=(
+                    f"The {result.step.value} step fails inside the test files, not in the "
+                    "code. Correct them so they compile and lint against the code as it is "
+                    f"(do not change what they check):\n{cut(failure_text(result), 3000)}"
+                ),
+            )
+            before = dict(state.test_hashes)
+            owner = _SliceState(before=state.before, test_files=list(before))
+            _slice_answer(ctx, item, SliceStats(), owner, [asked], counted=False)
+            state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
+            return state.test_hashes != before
+    return False
+
+
 def _fix(
     ctx: ImplContext,
     stats: SystemStats,
@@ -406,7 +456,10 @@ def _fix(
         stats.upgraded.append("coder")
         team.emit(f"{team.run_id} system: coder moved to the strong tier")
     red_before = set(_unit_red(ctx, ut_ids))
-    brief = system_brief(ctx, failing)
+    unit_output = (
+        cut(failure_text(run_step(ctx, SandboxStep.TEST_UNIT)), 3000) if red_before else ""
+    )
+    brief = system_brief(ctx, failing, stats.fix_attempts, unit_output)
     changes = _call(
         ctx, Role.CODER, upgraded, partial(write_code, brief=brief, feedback=tuple(feedback))
     )
@@ -425,6 +478,15 @@ def _fix(
     red_now: list[str] = []
     for step in GREEN_STEPS:
         result = run_step(ctx, step)
+        if (
+            not result.passed
+            and step in (SandboxStep.TYPECHECK, SandboxStep.LINT)
+            and state.test_fixes < MAX_TEST_FIXES
+            and _only_in_tests(ctx, result)
+        ):
+            state.test_fixes += 1  # spec 44 10.15: the test writer corrects its own files
+            if _fix_test_types(ctx, stats, state, result):
+                result = run_step(ctx, step)
         if step is SandboxStep.TEST_UNIT:
             by_tc = result.results_by_tc()
             red_now = [tc for tc in ut_ids if by_tc.get(tc) is not TestResult.PASSED]

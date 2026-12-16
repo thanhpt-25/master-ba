@@ -7,7 +7,7 @@ from typing import Any
 from masterba.guard.detect import Finding, find
 from masterba.llm.base import LLM, LLMResult, T
 
-_TOKEN = re.compile(r"⟦([A-Z_]+)-(\d+)⟧")
+_TOKEN = re.compile(r"⟦([A-Z0-9_]+)-(\d+)⟧")
 _LABELS = {"secret": "SECRET", "term": "TERM"}
 
 

@@ -75,3 +75,10 @@ def test_masker_for_reads_the_project_settings() -> None:
     masker = masker_for(Config())
     assert (masker.pii, masker.terms) == (False, ("ACME",))
     assert masker_for(object()).pii is True
+
+
+def test_a_placeholder_with_a_digit_in_its_label_is_restored() -> None:
+    masker = Masker()
+    masked = masker.mask("curl http://127.0.0.1:3000/health")
+    assert "⟦IPV4-1⟧" in masked
+    assert masker.unmask(masked) == "curl http://127.0.0.1:3000/health"
