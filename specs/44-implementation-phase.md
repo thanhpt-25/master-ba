@@ -468,6 +468,13 @@ After the fixes of 10.11 and 10.12 the system step ran (IT 20 of 30, ST 12 of 49
 - **The ST tests are kept on a resume.** The end-to-end writer runs again only when an ST case has no test named after it or there are no end-to-end files; a resume no longer rewrites a suite that is still valid (the number of passing cases no longer changes because the tests changed).
 - **Not covered.** Cases that need what the Basic Design does not give (an API to create accounts, a key the environment does not set) stay failing: they are a DR or a seed on the project.
 
+### 10.14 A masked secret is never written into the code (PR 44.21)
+
+Spec 30 hides secrets from the model: a password in a file the brief shows becomes `⟦SECRET-1⟧`, and the answer is not unmasked for secrets (only personal data and terms come back). An agent that returns a whole file therefore wrote the placeholder to disk: in the fifth live attempt `e2e/tests/support.ts` held `USER_PASSWORD = '⟦SECRET-1⟧'` after a rewrite, the account API answered 400 and the ST cases that need an account kept failing.
+
+- **The change is refused.** `change_problems` (all write roles) refuses a file whose content contains a masking token of the form `⟦SECRET-n⟧`, with a message that says the placeholder stands for a secret the agent cannot see, that it must not write it, and that a test uses a value of its own or `process.env.<NAME>`. The agent gets this as feedback like any other refused change, so the file is not written.
+- **Not covered.** Tokens for personal data and terms (`⟦PII-n⟧`, `⟦TERM-n⟧`) come back through the unmask step as before.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
