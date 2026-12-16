@@ -483,6 +483,7 @@ Findings of the sixth live attempt:
 - **A placeholder with a digit in its label was never restored.** `Masker.unmask` matched `⟦LABEL-n⟧` with `[A-Z_]+`, but the labels of `ipv4` and `ipv6` contain a digit, so `http://127.0.0.1` came back as `http://⟦IPV4-5⟧` in a test file and three IT cases failed on a host name. The pattern accepts digits in the label (`[A-Z0-9_]+`). Spec 30 section 2 is unchanged: only secrets stay as placeholders.
 - **The fix attempts rotate over the slices.** The group of at most `SYSTEM_FOCUS` slices of 10.13 starts at the first slice with a failing case, and each later attempt of the same resume takes the next group, wrapping at the end, so the slices of the last contexts (organisation, migration) are reached before the attempts run out.
 - **A red unit case comes with its output.** When unit cases are not passing at the start of a fix attempt, the unit step is run once and its failure text (cut) goes into the brief with the cases, so the coder sees what is wrong, not only the case names.
+- **Type errors inside the test files go back to the test writer.** In a fix attempt of the system step, when the type check or the lint fails and names only test files (as in 10.4), the test writer of the slice that owns the case is asked to correct the file, outside the question quota (`MAX_TEST_FIXES` per run of the step), and the step is run again once. A test file with a wrong type no longer blocks every later attempt of the coder, who may not edit tests.
 
 ## 11. Delivery plan (phased PRs)
 
