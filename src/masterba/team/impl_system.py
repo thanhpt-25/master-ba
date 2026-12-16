@@ -137,10 +137,14 @@ def e2e_brief(ctx: ImplContext) -> str:
     return "\n".join(lines)
 
 
-def system_brief(ctx: ImplContext, failing: Sequence[str]) -> str:
+def system_brief(
+    ctx: ImplContext, failing: Sequence[str], attempt: int = 1, unit_output: str = ""
+) -> str:
     """What the coder sees to fix failing IT or ST cases: their slices, tests and screens."""
     owners = [s for s in ctx.architecture.plan.slices if set(s.test_ids) & set(failing)]
-    focus = owners[:SYSTEM_FOCUS]  # spec 44 10.13: a small group per attempt
+    # spec 44 10.13 and 10.15: a small group per attempt, the next group on the next attempt
+    start = ((attempt - 1) * SYSTEM_FOCUS) % len(owners) if owners else 0
+    focus = [owners[(start + i) % len(owners)] for i in range(min(SYSTEM_FOCUS, len(owners)))]
     owned = {tc for s in owners for tc in s.test_ids}
     named = [tc for tc in failing if tc not in owned or any(tc in s.test_ids for s in focus)]
     design = [ctx.design_lines.get(ref, ref) for s in focus for ref in s.design_refs]
@@ -151,6 +155,8 @@ def system_brief(ctx: ImplContext, failing: Sequence[str]) -> str:
         "cases fail against the running system. Change the production code until they pass; "
         "the unit tests must stay green."
     )
+    if unit_output:
+        title += f"\n\nUnit cases that already fail, with the runner output:\n{unit_output}"
     lines = _view(ctx, title, named, list(dict.fromkeys(design)))
     tests = [
         p
@@ -420,7 +426,10 @@ def _fix(
         stats.upgraded.append("coder")
         team.emit(f"{team.run_id} system: coder moved to the strong tier")
     red_before = set(_unit_red(ctx, ut_ids))
-    brief = system_brief(ctx, failing)
+    unit_output = (
+        cut(failure_text(run_step(ctx, SandboxStep.TEST_UNIT)), 3000) if red_before else ""
+    )
+    brief = system_brief(ctx, failing, stats.fix_attempts, unit_output)
     changes = _call(
         ctx, Role.CODER, upgraded, partial(write_code, brief=brief, feedback=tuple(feedback))
     )

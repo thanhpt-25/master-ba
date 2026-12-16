@@ -262,3 +262,21 @@ def test_an_st_suite_with_a_masked_secret_is_written_again(chain: ProjectStore) 
     second = run_impl(chain, models.picker(), again, resume=Resume(first.run_id))
     assert second.status is TeamRunStatus.DONE, second.escalations
     assert len(models.fakes["light"].calls) == 1
+
+
+def test_the_next_fix_attempt_takes_the_next_group_of_slices(chain: ProjectStore) -> None:
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[*SLICE_CODE, fix(), fix("export class Second {}\n")],
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    red = run(IT, failed=IT_IDS)
+    sandbox.add(red, run(ST, passed=ST_IDS), *green(1, 2, 3), red, run(ST, passed=ST_IDS))
+    sandbox.add(*green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    first, second = (c.user for c in models.fakes["std"].calls[3:5])
+    group = second.split("<test_cases>")[1].split("</test_cases>")[0]
+    assert "TC-IT-0005" in group and "TC-IT-0001" in group and "TC-IT-0003" not in group
+    assert "TC-IT-0005" not in first.split("<test_cases>")[1].split("</test_cases>")[0]
