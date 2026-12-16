@@ -473,6 +473,7 @@ After the fixes of 10.11 and 10.12 the system step ran (IT 20 of 30, ST 12 of 49
 Spec 30 hides secrets from the model: a password in a file the brief shows becomes `⟦SECRET-1⟧`, and the answer is not unmasked for secrets (only personal data and terms come back). An agent that returns a whole file therefore wrote the placeholder to disk: in the fifth live attempt `e2e/tests/support.ts` held `USER_PASSWORD = '⟦SECRET-1⟧'` after a rewrite, the account API answered 400 and the ST cases that need an account kept failing.
 
 - **The change is refused.** `change_problems` (all write roles) refuses a file whose content contains a masking token of the form `⟦SECRET-n⟧`, with a message that says the placeholder stands for a secret the agent cannot see, that it must not write it, and that a test uses a value of its own or `process.env.<NAME>`. The agent gets this as feedback like any other refused change, so the file is not written.
+- **A suite that holds a token is rewritten.** The system step keeps a valid ST suite on a resume (10.13), but not one with a placeholder in it: the end-to-end writer runs again.
 - **Not covered.** Tokens for personal data and terms (`⟦PII-n⟧`, `⟦TERM-n⟧`) come back through the unmask step as before.
 
 ## 11. Delivery plan (phased PRs)

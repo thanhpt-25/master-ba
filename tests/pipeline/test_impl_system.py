@@ -22,6 +22,7 @@ from masterba.models import StackChoice
 from masterba.models.enums import TeamRunStatus
 from masterba.pipeline import Resume, run_impl
 from masterba.trace_store import ProjectStore, get_config, set_config
+from masterba.trace_store.git import commit_paths
 from pipeline.test_impl_pipeline import NEST, Models
 
 UNIT, IT, ST = SandboxStep.TEST_UNIT, SandboxStep.TEST_IT, SandboxStep.TEST_ST
@@ -238,3 +239,26 @@ def test_the_unit_cases_not_passing_in_the_latest_results_are_named_first() -> N
     )
     ids = ["TC-UT-0001", "TC-UT-0002", "TC-UT-0003"]
     assert _unit_red(cast(Any, ctx), ids) == ["TC-UT-0002", "TC-UT-0003"]
+
+
+def test_an_st_suite_with_a_masked_secret_is_written_again(chain: ProjectStore) -> None:
+    set_config(chain, get_config(chain).model_copy(update={"impl_max_attempts": 1}))
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[*SLICE_CODE, fix()],
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    failing = run(IT, passed=IT_IDS[1:], failed=IT_IDS[:1])
+    sandbox.add(failing, run(ST, passed=ST_IDS), *green(1, 2, 3), failing, run(ST, passed=ST_IDS))
+    first = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert first.status is TeamRunStatus.ESCALATED
+    support = chain.path / "code" / "workspace" / "e2e" / "tests" / "support.ts"
+    support.write_text("export const PASSWORD = '⟦SECRET-1⟧';\n", encoding="utf-8")
+    commit_paths(chain.root, [support], "code(PRJ-001): a placeholder in a helper")
+    models.fakes["light"] = FakeLLM([e2e_tests()])
+    again = FakeSandbox()
+    again.add(*system_green())
+    second = run_impl(chain, models.picker(), again, resume=Resume(first.run_id))
+    assert second.status is TeamRunStatus.DONE, second.escalations
+    assert len(models.fakes["light"].calls) == 1

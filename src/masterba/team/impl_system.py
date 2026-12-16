@@ -23,7 +23,13 @@ from masterba.impl.docker_sandbox import SandboxUnavailableError
 from masterba.impl.paths import layer_of
 from masterba.impl.sandbox import SandboxStep, cut, tc_ids_in
 from masterba.impl.tiers import UPGRADE_AFTER, Role
-from masterba.impl.workspace import CODER, change_problems, files_view, workspace_files
+from masterba.impl.workspace import (
+    CODER,
+    SECRET_TOKEN,
+    change_problems,
+    files_view,
+    workspace_files,
+)
 from masterba.impl.workspace import Role as WriteRole
 from masterba.models import Layer
 from masterba.models.enums import Level, TestResult
@@ -166,6 +172,14 @@ def _e2e_problems(ctx: ImplContext, changes: FileChanges) -> list[str]:
         if not _under(root, path) or not path.endswith(".ts"):
             problems.append(f"{path}: write only {root}/*.ts files")
     return problems
+
+
+def _holds_secret_token(ctx: ImplContext, paths: Sequence[str]) -> bool:
+    """True when a file holds a masked-secret placeholder (10.14): the suite is rewritten."""
+    return any(
+        SECRET_TOKEN.search((ctx.workspace / p).read_text(encoding="utf-8", errors="replace"))
+        for p in paths
+    )
 
 
 def _unnamed(ctx: ImplContext, wanted: Sequence[str]) -> list[str]:
@@ -353,7 +367,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
         if e2e_task is not None:
             team.set_status(e2e_task, TaskStatus.IN_PROGRESS)
             kept = _e2e_files(ctx)
-            if kept and not _unnamed(ctx, st_ids):
+            if kept and not _unnamed(ctx, st_ids) and not _holds_secret_token(ctx, kept):
                 state.test_files = kept  # spec 44 10.13: a valid suite is not rewritten
             else:
                 state.test_files = _write_e2e(ctx, stats, st_ids)

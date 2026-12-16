@@ -186,3 +186,11 @@ def test_scaffold_test_files_are_refreshed_and_protected(tmp_path: Path) -> None
     changed = refresh_scaffold_files(STACKS_DIR / "nestjs-react", workspace, paths)
     assert sorted(changed) == ["backend/jest.config.js", "backend/test/support/reset-database.ts"]
     assert "protected" in change_problems(NEST, CODER, _changes(paths[1]))[0]
+
+
+def test_a_masked_secret_token_is_never_written_into_a_file() -> None:
+    bad = FileChanges(files=[FileWrite(path="backend/src/x.ts", content="const p = '⟦SECRET-1⟧';")])
+    problems = change_problems(NEST, CODER, bad)
+    assert len(problems) == 1 and "⟦SECRET-1⟧" in problems[0] and "process.env" in problems[0]
+    ok = FileChanges(files=[FileWrite(path="backend/src/x.ts", content="const n = '⟦PII-1⟧';")])
+    assert change_problems(NEST, CODER, ok) == []
