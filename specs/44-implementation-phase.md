@@ -441,6 +441,14 @@ The fourth live attempt (a new copy of PRJ-001, with screens in the plan) stoppe
 - **Coverage goes to the test writer.** When the only problems of the code gates are line coverage under the minimum, the test writer is asked (a counted-free question, bounded by `MAX_TEST_FIXES`) to add unit tests for the uncovered paths; the coder then gets the gate text and the answer. The coder still may not edit tests (section 4.4).
 - **Existing runs.** A resume uses the new briefs and the new routing at once; nothing in the stored plan changes.
 
+### 10.11 Shared helpers in the end-to-end tests, and the Playwright output comes last (PR 44.19)
+
+The system step of the fourth live attempt (15 of 15 slices built) ran no ST case at all. The end-to-end writer put the code several tests share in `e2e/tests/support.e2e.ts` because it was only allowed to write `*.e2e.ts` files; Playwright's `testMatch` is `**/*.e2e.ts`, so it treated the helper as a test file and refused every test that imports it ("should not import test file", 0 tests). The agents could not see why: the step prints the Playwright output first and then the tail of the server logs, and the cut of section 6 keeps the end of the output.
+
+- **Helpers are allowed.** The end-to-end writer may write any `.ts` file under the end-to-end folder. A file whose name ends in `.e2e.ts` is a test (the scaffold's `testMatch`); any other name, such as `support.ts`, is a helper that tests import. The rule is in its prompt and in the conventions of both stacks.
+- **The runner output comes last.** In the IT and ST steps the command's own output is written to a file and printed after the server logs, so the cut keeps the runner's message (a missing test, a refused import) and drops the old server log lines.
+- **Not covered.** Data the tests need that no screen or API can create (an employee or a department head account, when the Basic Design has no screen for it) is a design gap, not a harness one; it is a DR or a seed on the project, and the writer's `fixme` reasons name it.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
