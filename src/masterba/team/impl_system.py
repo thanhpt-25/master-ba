@@ -21,7 +21,7 @@ from masterba.impl.agents import (
 from masterba.impl.code_gates import hashes, snapshot
 from masterba.impl.docker_sandbox import SandboxUnavailableError
 from masterba.impl.paths import layer_of
-from masterba.impl.sandbox import SandboxStep, cut, tc_ids_in
+from masterba.impl.sandbox import SandboxResult, SandboxStep, cut, tc_ids_in
 from masterba.impl.tiers import UPGRADE_AFTER, Role
 from masterba.impl.workspace import (
     CODER,
@@ -37,6 +37,7 @@ from masterba.team.impl_loop import (
     GREEN_STEPS,
     MAX_ADVISORIES,
     MAX_QUESTIONS,
+    MAX_TEST_FIXES,
     ImplContext,
     SliceStats,
     _apply,
@@ -44,7 +45,9 @@ from masterba.team.impl_loop import (
     _case_line,
     _context_files,
     _contexts_of,
+    _failing_files,
     _gates,
+    _only_in_tests,
     _SliceState,
     _Stop,
     _test_layer,
@@ -409,6 +412,33 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     return []
 
 
+def _fix_test_types(
+    ctx: ImplContext, stats: SystemStats, state: _SliceState, result: SandboxResult
+) -> bool:
+    """Ask the test writer to correct the test files a type check or lint names (10.15)."""
+    named = _failing_files(ctx, f"{result.stdout}\n{result.stderr}")
+    for item in ctx.architecture.plan.slices:
+        for path in sorted(named):
+            text = (ctx.workspace / path).read_text(encoding="utf-8", errors="replace")
+            ids = [tc for tc in item.test_ids if tc in set(tc_ids_in(text))]
+            if not ids:
+                continue
+            asked = CoderQuestion(
+                test_id=ids[0],
+                question=(
+                    f"The {result.step.value} step fails inside the test files, not in the "
+                    "code. Correct them so they compile and lint against the code as it is "
+                    f"(do not change what they check):\n{cut(failure_text(result), 3000)}"
+                ),
+            )
+            before = dict(state.test_hashes)
+            owner = _SliceState(before=state.before, test_files=list(before))
+            _slice_answer(ctx, item, SliceStats(), owner, [asked], counted=False)
+            state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
+            return state.test_hashes != before
+    return False
+
+
 def _fix(
     ctx: ImplContext,
     stats: SystemStats,
@@ -448,6 +478,15 @@ def _fix(
     red_now: list[str] = []
     for step in GREEN_STEPS:
         result = run_step(ctx, step)
+        if (
+            not result.passed
+            and step in (SandboxStep.TYPECHECK, SandboxStep.LINT)
+            and state.test_fixes < MAX_TEST_FIXES
+            and _only_in_tests(ctx, result)
+        ):
+            state.test_fixes += 1  # spec 44 10.15: the test writer corrects its own files
+            if _fix_test_types(ctx, stats, state, result):
+                result = run_step(ctx, step)
         if step is SandboxStep.TEST_UNIT:
             by_tc = result.results_by_tc()
             red_now = [tc for tc in ut_ids if by_tc.get(tc) is not TestResult.PASSED]

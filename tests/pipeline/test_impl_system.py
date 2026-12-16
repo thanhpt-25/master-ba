@@ -16,7 +16,7 @@ from implhelpers import (
     ut,
 )
 from masterba.impl.agents import CodeChanges, CoderQuestion, FileChanges, FileWrite
-from masterba.impl.sandbox import FakeSandbox, SandboxStep
+from masterba.impl.sandbox import FakeSandbox, SandboxResult, SandboxStep
 from masterba.llm import FakeLLM
 from masterba.models import StackChoice
 from masterba.models.enums import TeamRunStatus
@@ -280,3 +280,29 @@ def test_the_next_fix_attempt_takes_the_next_group_of_slices(chain: ProjectStore
     group = second.split("<test_cases>")[1].split("</test_cases>")[0]
     assert "TC-IT-0005" in group and "TC-IT-0001" in group and "TC-IT-0003" not in group
     assert "TC-IT-0005" not in first.split("<test_cases>")[1].split("</test_cases>")[0]
+
+
+def test_a_type_error_inside_a_test_file_goes_back_to_the_test_writer(
+    chain: ProjectStore,
+) -> None:
+    base = slice_tests(1)
+    changed = [f.model_copy(update={"content": f.content + "\n// typed"}) for f in base.files]
+    corrected = base.model_copy(update={"files": changed, "note": "Fixed the type of the helper."})
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[*SLICE_CODE, fix()],
+        light=[*SLICE_TESTS, e2e_tests(), corrected],
+    )
+    sandbox = slices_green()
+    failing = run(IT, passed=IT_IDS[1:], failed=IT_IDS[:1])
+    typed = SandboxResult(
+        step=SandboxStep.TYPECHECK,
+        exit_code=1,
+        stdout="backend/test/it/slice1.it-spec.ts(3,1): error TS2339: no property 'body'",
+    )
+    sandbox.add(failing, run(ST, passed=ST_IDS), typed, *green(1, 2, 3)[:1])
+    sandbox.add(*green(1, 2, 3)[1:], *system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert len(models.fakes["light"].calls) == 5
+    assert "fails inside the test files" in models.fakes["light"].calls[4].user
