@@ -168,6 +168,7 @@ def test_a_system_step_that_stays_red_escalates_and_resumes_without_the_slices(
     second = run_impl(chain, models.picker(), again, resume=Resume(first.run_id))
     assert second.status is TeamRunStatus.DONE, second.escalations
     assert [step for _, step, _ in again.calls] == [IT, ST]
+    assert models.fakes["light"].calls == []  # the valid ST suite is not rewritten (10.13)
     summary = json.loads((chain.path / "runs" / first.run_id / "team-summary.json").read_text())
     assert summary["status"] == "done"
 
@@ -224,3 +225,16 @@ def test_the_fix_brief_shows_the_production_code_first_and_a_small_group(
     assert brief.index('file path="backend/src/') < brief.index('file path="backend/test/it/')
     cases = brief.split("<test_cases>")[1].split("</test_cases>")[0]
     assert "TC-IT-0001" in cases and "TC-IT-0003" in cases and "TC-IT-0005" not in cases
+
+
+def test_the_unit_cases_not_passing_in_the_latest_results_are_named_first() -> None:
+    from types import SimpleNamespace
+    from typing import Any, cast
+
+    from masterba.team.impl_system import _unit_red
+
+    ctx = SimpleNamespace(
+        results={"TC-UT-0001": {"result": "passed"}, "TC-UT-0002": {"result": "failed"}}
+    )
+    ids = ["TC-UT-0001", "TC-UT-0002", "TC-UT-0003"]
+    assert _unit_red(cast(Any, ctx), ids) == ["TC-UT-0002", "TC-UT-0003"]
