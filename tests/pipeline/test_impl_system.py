@@ -1,7 +1,6 @@
 """The system step after the last slice: e2e writer, IT and ST, fixes by the coder (spec 44 4.6)."""
 
 import json
-from pathlib import Path
 
 from implhelpers import (
     IT_IDS,
