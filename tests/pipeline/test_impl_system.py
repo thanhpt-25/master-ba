@@ -95,7 +95,7 @@ def test_the_e2e_writer_must_cover_every_st_case_in_its_folder(chain: ProjectSto
     assert result.system["upgraded"] == ["e2e-writer"]
     assert "TC-ST-0003 has no test named after it" in models.fakes["light"].calls[4].user
     third = models.fakes["strong"].calls[4].user
-    assert "e2e/system.e2e.ts: write only e2e/tests/*.e2e.ts files" in third
+    assert "e2e/system.e2e.ts: write only e2e/tests/*.ts files" in third
 
 
 def test_coder_questions_on_st_tests_go_to_the_e2e_writer(chain: ProjectStore) -> None:
@@ -170,3 +170,39 @@ def test_a_system_step_that_stays_red_escalates_and_resumes_without_the_slices(
     assert [step for _, step, _ in again.calls] == [IT, ST]
     summary = json.loads((chain.path / "runs" / first.run_id / "team-summary.json").read_text())
     assert summary["status"] == "done"
+
+
+def test_the_e2e_writer_may_write_a_shared_helper_that_is_not_a_test_file(
+    chain: ProjectStore,
+) -> None:
+    tests = e2e_tests()
+    helper = FileWrite(path="e2e/tests/support.ts", content="export const login = () => 1;\n")
+    with_helper = tests.model_copy(update={"files": [*tests.files, helper]})
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=SLICE_CODE,
+        light=[*SLICE_TESTS, with_helper],
+    )
+    sandbox = slices_green()
+    sandbox.add(*system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.system["e2e_attempts"] == 1
+    assert (chain.path / "code" / "workspace" / "e2e" / "tests" / "support.ts").is_file()
+
+
+def test_a_fix_that_breaks_a_unit_test_is_undone(chain: ProjectStore) -> None:
+    set_config(chain, get_config(chain).model_copy(update={"impl_max_attempts": 1}))
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[*SLICE_CODE, fix("export class Broken {}\n")],
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    failing = run(IT, passed=IT_IDS[1:], failed=IT_IDS[:1])
+    broken = run(UNIT, passed=ut(1, 2), failed=ut(3))
+    sandbox.add(failing, run(ST, passed=ST_IDS), run(SandboxStep.TYPECHECK), run(SandboxStep.LINT))
+    sandbox.add(broken)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.ESCALATED
+    assert not (chain.path / "code" / "workspace" / FIX).exists()

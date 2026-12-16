@@ -240,10 +240,11 @@ def test_it_and_st_run_on_an_internal_network_with_a_throwaway_database(
     st = DockerSandbox(profile, "img", engine).system_command(SandboxStep.TEST_ST)
     assert "npm run --silent build" in st
     assert "masterba-wait 180 127.0.0.1:3000 127.0.0.1:5173" in st
-    assert st.splitlines()[-4:] == [
-        "cd e2e && npm run --silent test:st",
+    assert st.splitlines()[-5:] == [
+        "( cd e2e && npm run --silent test:st ) > /tmp/step.out 2>&1",
         "s=$?",
         '[ "$s" -eq 0 ] || tail -n 60 /tmp/*.log 2>/dev/null',
+        "cat /tmp/step.out",
         'exit "$s"',
     ]
     plain = FakeEngine()

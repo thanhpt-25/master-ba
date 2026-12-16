@@ -171,3 +171,18 @@ def test_lint_configs_are_made_the_scaffolds(tmp_path: Path) -> None:
     assert not (workspace / "backend/eslint.config.js").exists()
     scaffold = STACKS_DIR / "nestjs-react/scaffold/backend/eslint.config.mjs"
     assert (workspace / "backend/eslint.config.mjs").read_text() == scaffold.read_text()
+
+
+def test_scaffold_test_files_are_refreshed_and_protected(tmp_path: Path) -> None:
+    from masterba.impl.workspace import refresh_scaffold_files
+
+    workspace = tmp_path / "workspace"
+    copy_scaffold(STACKS_DIR / "nestjs-react", workspace)
+    paths = NEST.workspace.refresh
+    assert "backend/test/support/reset-database.ts" in paths
+    assert refresh_scaffold_files(STACKS_DIR / "nestjs-react", workspace, paths) == []
+    (workspace / "backend/jest.config.js").write_text("old\n", encoding="utf-8")
+    (workspace / "backend/test/support/reset-database.ts").unlink()
+    changed = refresh_scaffold_files(STACKS_DIR / "nestjs-react", workspace, paths)
+    assert sorted(changed) == ["backend/jest.config.js", "backend/test/support/reset-database.ts"]
+    assert "protected" in change_problems(NEST, CODER, _changes(paths[1]))[0]

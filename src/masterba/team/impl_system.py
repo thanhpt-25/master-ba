@@ -155,8 +155,8 @@ def _e2e_problems(ctx: ImplContext, changes: FileChanges) -> list[str]:
     root = ctx.profile.workspace.e2e_root
     problems = change_problems(ctx.profile, E2E_WRITER, changes)
     for path in [f.path for f in changes.files] + list(changes.delete):
-        if not _under(root, path) or not path.endswith(E2E_SUFFIX):
-            problems.append(f"{path}: write only {root}/*{E2E_SUFFIX} files")
+        if not _under(root, path) or not path.endswith(".ts"):
+            problems.append(f"{path}: write only {root}/*.ts files")
     return problems
 
 
@@ -325,6 +325,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     st_ids = level_ids(ctx, Level.ST) if ctx.frontend else []
     if not it_ids and not st_ids:
         return []
+    stats.questions = 0  # spec 44 10.12: the quota is per resume, not for the whole run
     ut_ids = sorted(
         tc
         for s in ctx.architecture.plan.slices
@@ -393,6 +394,7 @@ def _fix(
     if changes is None:
         return failing, ["your answer could not be read; call the tool with files and paths"]
     team.log("coder-files", changes.model_dump_json(indent=2))
+    before = snapshot(ctx.workspace, workspace_files(ctx.workspace))
     _, problems = _apply(ctx, CODER, changes)
     answer = (
         _answer(ctx, stats, state, changes.questions, st_ids, it_ids) if changes.questions else ""
@@ -405,13 +407,26 @@ def _fix(
         result = run_step(ctx, step)
         if not result.passed:
             team.log("green-run", failure_text(result))
+            if step is SandboxStep.TEST_UNIT:
+                # spec 44 10.12: a fix that breaks a unit test is not kept
+                _undo(ctx, before)
+                return failing, [
+                    failure_text(result),
+                    "Your change was undone because it broke unit tests; make it again "
+                    "without breaking them.",
+                    *extra,
+                ]
             return failing, [failure_text(result), *extra]
         if step is SandboxStep.TEST_UNIT:
             by_tc = result.results_by_tc()
             missing = [tc for tc in ut_ids if by_tc.get(tc) is not TestResult.PASSED]
             if missing:
+                # spec 44 10.12: a fix that breaks a unit test is not kept
+                _undo(ctx, before)
                 return failing, [
                     *(f"{tc} did not pass ({by_tc.get(tc) or 'not run'})" for tc in missing),
+                    "Your change was undone because it broke these unit tests; make it again "
+                    "without breaking them.",
                     *extra,
                 ]
     gates = _gates(ctx, state)
@@ -424,6 +439,24 @@ def _fix(
     if still:
         team.post("sandbox", "coder", MessageType.FEEDBACK, None, f"system: {cut(texts[0], 500)}")
     return still, [*texts, *extra]
+
+
+def _undo(ctx: ImplContext, before: dict[str, str]) -> None:
+    """Put the production files back as they were before the coder's change (spec 44 10.12).
+
+    Test files stay as they are: the test writer's answer of the same attempt is kept.
+    """
+    now = workspace_files(ctx.workspace)
+    for rel in now:
+        if rel not in before and layer_of(ctx.profile, rel) is not Layer.TEST:
+            (ctx.workspace / rel).unlink()
+    for rel, text in before.items():
+        if layer_of(ctx.profile, rel) is Layer.TEST:
+            continue
+        path = ctx.workspace / rel
+        if not path.is_file() or path.read_text(encoding="utf-8", errors="replace") != text:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
 
 
 def system_stats_from(data: dict[str, Any] | None) -> SystemStats:
