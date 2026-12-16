@@ -457,6 +457,17 @@ After the helper fix of section 10.11 the same run showed three more causes for 
 - **The question quota is per resume.** `MAX_QUESTIONS` of the system step is counted from the start of every `run_system`, not carried across resumes: a stopped run asks the test writer again when it is resumed.
 - **A fix that breaks a unit test is undone.** In the system step, when the coder's change leaves a unit test of a finished slice not passing, the files it changed are restored before the next attempt (the coder gets the failing cases and a note that the change was undone). A stopped run therefore never keeps a fix that is worse for the unit tests than the one before.
 
+### 10.13 The coder of the system step sees the code to change (PR 44.20)
+
+After the fixes of 10.11 and 10.12 the system step ran (IT 20 of 30, ST 12 of 49) but the coder left no change in four attempts. Its brief listed the test files of every failing case first and `files_view` stopped at 120,000 characters, so only 23 backend source files were shown and 93, among them the controllers and modules to change, were dropped; the coder refused to change code it could not see. The ST files also ran in parallel against one database, which made departments with the same code collide.
+
+- **Production code first.** The brief of a fix attempt lists the production files of the slices that own the failing cases (backend and frontend) before the test files of the failing cases; the size limit drops test files first.
+- **A small group per attempt.** A fix attempt names the failing cases of at most `SYSTEM_FOCUS` (2) slices, in plan order, plus the failing cases no slice owns; the others come in later attempts. The attempt counter and the end condition are unchanged.
+- **One worker for ST.** The scaffold's Playwright configuration sets `workers: 1` and `fullyParallel: false` (the tests share one database), and the profiles' `[workspace] refresh` copies it onto an existing workspace on resume.
+- **Unit tests that already fail.** The undo rule of 10.12 compares with the unit tests that passed before the attempt, not with all of them: a run that was stopped with unit tests red (a coder fix of an earlier resume was kept) would otherwise undo every later fix, because the unit step could never pass. At the start of a fix attempt the unit cases that do not pass in the latest results are named to the coder first (their slices' files come first in the brief) and stay in the list of failing cases, so the step ends only when they pass too. A change is undone only when it makes a unit case fail that passed before (or the step fails with no case result, such as a compile error), and the coder is told "your change was undone" only when files were restored.
+- **The ST tests are kept on a resume.** The end-to-end writer runs again only when an ST case has no test named after it or there are no end-to-end files; a resume no longer rewrites a suite that is still valid (the number of passing cases no longer changes because the tests changed).
+- **Not covered.** Cases that need what the Basic Design does not give (an API to create accounts, a key the environment does not set) stay failing: they are a DR or a seed on the project.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.

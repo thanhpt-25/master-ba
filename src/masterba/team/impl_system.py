@@ -36,8 +36,9 @@ from masterba.team.impl_loop import (
     _apply,
     _call,
     _case_line,
+    _context_files,
+    _contexts_of,
     _gates,
-    _relevant_files,
     _SliceState,
     _Stop,
     _test_layer,
@@ -52,6 +53,8 @@ from masterba.team.models import MessageType, TaskStatus
 E2E_WRITER = WriteRole("e2e-writer", tests_only=True)
 BASIC_PREFIX = "DOC-BASIC_DESIGN-"
 E2E_SUFFIX = ".e2e.ts"
+# Slices whose failing cases one fix attempt names (spec 44 10.13).
+SYSTEM_FOCUS = 2
 
 
 @dataclass
@@ -131,22 +134,27 @@ def e2e_brief(ctx: ImplContext) -> str:
 def system_brief(ctx: ImplContext, failing: Sequence[str]) -> str:
     """What the coder sees to fix failing IT or ST cases: their slices, tests and screens."""
     owners = [s for s in ctx.architecture.plan.slices if set(s.test_ids) & set(failing)]
-    design = [ctx.design_lines.get(ref, ref) for s in owners for ref in s.design_refs]
-    if any(tc.startswith("TC-ST-") for tc in failing):
+    focus = owners[:SYSTEM_FOCUS]  # spec 44 10.13: a small group per attempt
+    owned = {tc for s in owners for tc in s.test_ids}
+    named = [tc for tc in failing if tc not in owned or any(tc in s.test_ids for s in focus)]
+    design = [ctx.design_lines.get(ref, ref) for s in focus for ref in s.design_refs]
+    if any(tc.startswith("TC-ST-") for tc in named):
         design += _screens(ctx)
     title = (
         "## System step\n\nEvery slice is green, but these integration (IT) or system (ST) "
         "cases fail against the running system. Change the production code until they pass; "
         "the unit tests must stay green."
     )
-    lines = _view(ctx, title, failing, list(dict.fromkeys(design)))
+    lines = _view(ctx, title, named, list(dict.fromkeys(design)))
     tests = [
         p
         for p in _test_layer(ctx)
         if set(tc_ids_in((ctx.workspace / p).read_text(encoding="utf-8", errors="replace")))
-        & set(failing)
+        & set(named)
     ]
-    shown = [*tests, *(f for s in owners for f in _relevant_files(ctx, s)), *_frontend_files(ctx)]
+    names = list(dict.fromkeys(n for s in focus for n in _contexts_of(ctx.architecture.model, s)))
+    production = _context_files(ctx, names, tests=False) if names else []
+    shown = [*production, *_frontend_files(ctx), *tests]
     lines += ["## File contents", "", files_view(ctx.workspace, list(dict.fromkeys(shown)))]
     return "\n".join(lines)
 
@@ -318,6 +326,11 @@ def _run(
     return failing, texts
 
 
+def _unit_red(ctx: ImplContext, ut_ids: Sequence[str]) -> list[str]:
+    """The unit cases that do not pass in the latest results (spec 44 10.13)."""
+    return [tc for tc in ut_ids if ctx.results.get(tc, {}).get("result") != "passed"]
+
+
 def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     """Write the ST tests, run IT and ST, and let the coder fix failures; escalations or []."""
     team = ctx.team
@@ -339,11 +352,16 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     try:
         if e2e_task is not None:
             team.set_status(e2e_task, TaskStatus.IN_PROGRESS)
-            state.test_files = _write_e2e(ctx, stats, st_ids)
+            kept = _e2e_files(ctx)
+            if kept and not _unnamed(ctx, st_ids):
+                state.test_files = kept  # spec 44 10.13: a valid suite is not rewritten
+            else:
+                state.test_files = _write_e2e(ctx, stats, st_ids)
             team.set_status(e2e_task, TaskStatus.DONE)
         state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
         team.set_status(run_task, TaskStatus.IN_PROGRESS)
         failing, feedback = _run(ctx, stats, it_ids, st_ids)
+        failing = [*_unit_red(ctx, ut_ids), *failing]
         attempt = 0
         while failing:
             if attempt == ctx.max_attempts:
@@ -387,6 +405,7 @@ def _fix(
     if upgraded and "coder" not in stats.upgraded:
         stats.upgraded.append("coder")
         team.emit(f"{team.run_id} system: coder moved to the strong tier")
+    red_before = set(_unit_red(ctx, ut_ids))
     brief = system_brief(ctx, failing)
     changes = _call(
         ctx, Role.CODER, upgraded, partial(write_code, brief=brief, feedback=tuple(feedback))
@@ -403,53 +422,56 @@ def _fix(
     if problems:
         team.post("sandbox", "coder", MessageType.FEEDBACK, None, "system: " + "; ".join(problems))
         return failing, [*problems, *extra]
+    red_now: list[str] = []
     for step in GREEN_STEPS:
         result = run_step(ctx, step)
-        if not result.passed:
-            team.log("green-run", failure_text(result))
-            if step is SandboxStep.TEST_UNIT:
-                # spec 44 10.12: a fix that breaks a unit test is not kept
-                _undo(ctx, before)
-                return failing, [
-                    failure_text(result),
-                    "Your change was undone because it broke unit tests; make it again "
-                    "without breaking them.",
-                    *extra,
-                ]
-            return failing, [failure_text(result), *extra]
         if step is SandboxStep.TEST_UNIT:
             by_tc = result.results_by_tc()
-            missing = [tc for tc in ut_ids if by_tc.get(tc) is not TestResult.PASSED]
-            if missing:
-                # spec 44 10.12: a fix that breaks a unit test is not kept
-                _undo(ctx, before)
-                return failing, [
-                    *(f"{tc} did not pass ({by_tc.get(tc) or 'not run'})" for tc in missing),
-                    "Your change was undone because it broke these unit tests; make it again "
-                    "without breaking them.",
-                    *extra,
-                ]
-    gates = _gates(ctx, state)
-    if not gates.passed:
-        stats.gate_failures += 1
-        team.log("code-gates", "\n".join(gates.problems))
-        return failing, ["The unit tests pass, but the code gates failed:", *gates.problems, *extra]
-    stats.advise(gates.advisories)
+            red_now = [tc for tc in ut_ids if by_tc.get(tc) is not TestResult.PASSED]
+            worse = [tc for tc in red_now if tc not in red_before]
+            if (not result.passed and not red_now) or worse:
+                # spec 44 10.12: a fix that breaks a unit test that passed is not kept
+                team.log("green-run", failure_text(result))
+                notes = [failure_text(result)] if not worse else []
+                notes += [f"{tc} did not pass ({by_tc.get(tc) or 'not run'})" for tc in worse]
+                if _undo(ctx, before):
+                    notes.append(
+                        "Your change was undone because it broke unit tests; make it again "
+                        "without breaking them."
+                    )
+                return failing, [*notes, *extra]
+            continue
+        if not result.passed:
+            team.log("green-run", failure_text(result))
+            return failing, [failure_text(result), *extra]
+    if not red_now:  # the coverage gate needs a passing unit run (10.13)
+        gates = _gates(ctx, state)
+        if not gates.passed:
+            stats.gate_failures += 1
+            team.log("code-gates", "\n".join(gates.problems))
+            return failing, [
+                "The unit tests pass, but the code gates failed:",
+                *gates.problems,
+                *extra,
+            ]
+        stats.advise(gates.advisories)
     still, texts = _run(ctx, stats, it_ids, st_ids)
+    still = [*red_now, *still]
     if still:
         team.post("sandbox", "coder", MessageType.FEEDBACK, None, f"system: {cut(texts[0], 500)}")
     return still, [*texts, *extra]
 
 
-def _undo(ctx: ImplContext, before: dict[str, str]) -> None:
+def _undo(ctx: ImplContext, before: dict[str, str]) -> bool:
     """Put the production files back as they were before the coder's change (spec 44 10.12).
 
     Test files stay as they are: the test writer's answer of the same attempt is kept.
     """
-    now = workspace_files(ctx.workspace)
-    for rel in now:
+    restored = False
+    for rel in workspace_files(ctx.workspace):
         if rel not in before and layer_of(ctx.profile, rel) is not Layer.TEST:
             (ctx.workspace / rel).unlink()
+            restored = True
     for rel, text in before.items():
         if layer_of(ctx.profile, rel) is Layer.TEST:
             continue
@@ -457,6 +479,8 @@ def _undo(ctx: ImplContext, before: dict[str, str]) -> None:
         if not path.is_file() or path.read_text(encoding="utf-8", errors="replace") != text:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
+            restored = True
+    return restored
 
 
 def system_stats_from(data: dict[str, Any] | None) -> SystemStats:
