@@ -476,6 +476,14 @@ Spec 30 hides secrets from the model: a password in a file the brief shows becom
 - **A suite that holds a token is rewritten.** The system step keeps a valid ST suite on a resume (10.13), but not one with a placeholder in it: the end-to-end writer runs again.
 - **Not covered.** Tokens for personal data and terms (`⟦PII-n⟧`, `⟦TERM-n⟧`) come back through the unmask step as before.
 
+### 10.15 Placeholders come back, the fix attempts rotate, and a red unit case comes with its output (PR 44.21)
+
+Findings of the sixth live attempt:
+
+- **A placeholder with a digit in its label was never restored.** `Masker.unmask` matched `⟦LABEL-n⟧` with `[A-Z_]+`, but the labels of `ipv4` and `ipv6` contain a digit, so `http://127.0.0.1` came back as `http://⟦IPV4-5⟧` in a test file and three IT cases failed on a host name. The pattern accepts digits in the label (`[A-Z0-9_]+`). Spec 30 section 2 is unchanged: only secrets stay as placeholders.
+- **The fix attempts rotate over the slices.** The group of at most `SYSTEM_FOCUS` slices of 10.13 starts at the first slice with a failing case, and each later attempt of the same resume takes the next group, wrapping at the end, so the slices of the last contexts (organisation, migration) are reached before the attempts run out.
+- **A red unit case comes with its output.** When unit cases are not passing at the start of a fix attempt, the unit step is run once and its failure text (cut) goes into the brief with the cases, so the coder sees what is wrong, not only the case names.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
