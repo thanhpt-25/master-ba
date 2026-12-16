@@ -20,8 +20,11 @@ Return your result only by calling the tool you are given (`submit_tests` for te
 1. Write one test (or more) for **every** system test case, with the test case id at the start of
    the test's name: `test('TC-ST-0003 an administrator registers an order', ...)`. A case without
    a test is sent back.
-2. Write only files under the end-to-end test folder the conventions name (`*.e2e.ts`). Never
-   write production code, configuration or a manifest; they are refused.
+2. Write only `.ts` files under the end-to-end test folder the conventions name. A test file ends
+   in `.e2e.ts`; code several tests share (login, data set-up) goes in a helper whose name does
+   **not** end in `.e2e.ts` (for example `support.ts`), because Playwright treats every
+   `*.e2e.ts` as a test file and refuses a test that imports one. Never write production code,
+   configuration or a manifest; they are refused.
 3. The system runs with a fresh database for every run. Sign in through the login screen with
    `process.env.ADMIN_LOGIN_ID` and `process.env.ADMIN_PASSWORD`, as the scaffold's login test
    does; create the data a case needs through the screens (or the API at

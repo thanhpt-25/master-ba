@@ -39,6 +39,8 @@ The dependencies are fixed by the sandbox image; never change `requirements*.txt
 
 - After the last slice the end-to-end writer adds Playwright tests in `e2e/tests/*.e2e.ts`, one or more per `TC-ST-`
   case, named after it: `test('TC-ST-0003 an administrator registers an order', ...)`.
+  Code the tests share lives in a helper such as `e2e/tests/support.ts`, never in a `*.e2e.ts` file
+  (Playwright refuses a test that imports a test file).
 - They run against the whole system: the backend on port 3000 with a fresh PostgreSQL, the frontend on port 5173.
   Sign in through the login screen with `ADMIN_LOGIN_ID` and `ADMIN_PASSWORD` from the environment.
 

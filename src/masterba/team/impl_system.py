@@ -155,8 +155,8 @@ def _e2e_problems(ctx: ImplContext, changes: FileChanges) -> list[str]:
     root = ctx.profile.workspace.e2e_root
     problems = change_problems(ctx.profile, E2E_WRITER, changes)
     for path in [f.path for f in changes.files] + list(changes.delete):
-        if not _under(root, path) or not path.endswith(E2E_SUFFIX):
-            problems.append(f"{path}: write only {root}/*{E2E_SUFFIX} files")
+        if not _under(root, path) or not path.endswith(".ts"):
+            problems.append(f"{path}: write only {root}/*.ts files")
     return problems
 
 

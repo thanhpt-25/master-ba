@@ -460,10 +460,12 @@ class DockerSandbox:
                 f"( {system.start} ) || {{ tail -n 60 /tmp/*.log 2>/dev/null; exit 1; }}",
                 f"masterba-wait {APP_WAIT_SECONDS} {ready} || {{ tail -n 60 /tmp/*.log; exit 1; }}",
             ]
+        # Spec 44 10.11: the runner's own output is printed last, where the cut keeps it.
         lines += [
-            command,
+            f"( {command} ) > /tmp/step.out 2>&1",
             "s=$?",
             '[ "$s" -eq 0 ] || tail -n 60 /tmp/*.log 2>/dev/null',
+            "cat /tmp/step.out",
             'exit "$s"',
         ]
         return "\n".join(lines)
