@@ -97,7 +97,7 @@ unit_test_root = "backend/test/unit/{context}"
 it_test_root = "backend/test/it"
 protected = ["*/package.json", "*/package-lock.json", "*/tsconfig*.json", "*/eslint.config.*", "*/jest.config.js", "*/vite.config.ts", "*/playwright.config.ts", "*/test/support/*", "compose.yaml"]
 red_syntax = ["error TS1\\d{3}", "SyntaxError"]
-refresh = ["backend/jest.config.js", "backend/test/support/reset-database.ts"]
+refresh = ["backend/jest.config.js", "backend/test/support/reset-database.ts", "e2e/playwright.config.ts"]
 
 [system]
 database_image = "postgres:17-alpine"

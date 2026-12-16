@@ -206,3 +206,21 @@ def test_a_fix_that_breaks_a_unit_test_is_undone(chain: ProjectStore) -> None:
     result = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert result.status is TeamRunStatus.ESCALATED
     assert not (chain.path / "code" / "workspace" / FIX).exists()
+
+
+def test_the_fix_brief_shows_the_production_code_first_and_a_small_group(
+    chain: ProjectStore,
+) -> None:
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[*SLICE_CODE, fix()],
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    sandbox.add(run(IT, failed=IT_IDS), run(ST, passed=ST_IDS), *green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    brief = models.fakes["std"].calls[3].user
+    assert brief.index('file path="backend/src/') < brief.index('file path="backend/test/it/')
+    cases = brief.split("<test_cases>")[1].split("</test_cases>")[0]
+    assert "TC-IT-0001" in cases and "TC-IT-0003" in cases and "TC-IT-0005" not in cases

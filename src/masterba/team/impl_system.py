@@ -36,8 +36,9 @@ from masterba.team.impl_loop import (
     _apply,
     _call,
     _case_line,
+    _context_files,
+    _contexts_of,
     _gates,
-    _relevant_files,
     _SliceState,
     _Stop,
     _test_layer,
@@ -52,6 +53,8 @@ from masterba.team.models import MessageType, TaskStatus
 E2E_WRITER = WriteRole("e2e-writer", tests_only=True)
 BASIC_PREFIX = "DOC-BASIC_DESIGN-"
 E2E_SUFFIX = ".e2e.ts"
+# Slices whose failing cases one fix attempt names (spec 44 10.13).
+SYSTEM_FOCUS = 2
 
 
 @dataclass
@@ -131,22 +134,27 @@ def e2e_brief(ctx: ImplContext) -> str:
 def system_brief(ctx: ImplContext, failing: Sequence[str]) -> str:
     """What the coder sees to fix failing IT or ST cases: their slices, tests and screens."""
     owners = [s for s in ctx.architecture.plan.slices if set(s.test_ids) & set(failing)]
-    design = [ctx.design_lines.get(ref, ref) for s in owners for ref in s.design_refs]
-    if any(tc.startswith("TC-ST-") for tc in failing):
+    focus = owners[:SYSTEM_FOCUS]  # spec 44 10.13: a small group per attempt
+    owned = {tc for s in owners for tc in s.test_ids}
+    named = [tc for tc in failing if tc not in owned or any(tc in s.test_ids for s in focus)]
+    design = [ctx.design_lines.get(ref, ref) for s in focus for ref in s.design_refs]
+    if any(tc.startswith("TC-ST-") for tc in named):
         design += _screens(ctx)
     title = (
         "## System step\n\nEvery slice is green, but these integration (IT) or system (ST) "
         "cases fail against the running system. Change the production code until they pass; "
         "the unit tests must stay green."
     )
-    lines = _view(ctx, title, failing, list(dict.fromkeys(design)))
+    lines = _view(ctx, title, named, list(dict.fromkeys(design)))
     tests = [
         p
         for p in _test_layer(ctx)
         if set(tc_ids_in((ctx.workspace / p).read_text(encoding="utf-8", errors="replace")))
-        & set(failing)
+        & set(named)
     ]
-    shown = [*tests, *(f for s in owners for f in _relevant_files(ctx, s)), *_frontend_files(ctx)]
+    names = list(dict.fromkeys(n for s in focus for n in _contexts_of(ctx.architecture.model, s)))
+    production = _context_files(ctx, names, tests=False) if names else []
+    shown = [*production, *_frontend_files(ctx), *tests]
     lines += ["## File contents", "", files_view(ctx.workspace, list(dict.fromkeys(shown)))]
     return "\n".join(lines)
 
