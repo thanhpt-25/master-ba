@@ -1,6 +1,7 @@
 """The system step after the last slice: e2e writer, IT and ST, fixes by the coder (spec 44 4.6)."""
 
 import json
+from pathlib import Path
 
 from implhelpers import (
     IT_IDS,
@@ -189,3 +190,20 @@ def test_the_e2e_writer_may_write_a_shared_helper_that_is_not_a_test_file(
     assert result.status is TeamRunStatus.DONE, result.escalations
     assert result.system["e2e_attempts"] == 1
     assert (chain.path / "code" / "workspace" / "e2e" / "tests" / "support.ts").is_file()
+
+
+def test_a_fix_that_breaks_a_unit_test_is_undone(chain: ProjectStore) -> None:
+    set_config(chain, get_config(chain).model_copy(update={"impl_max_attempts": 1}))
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[*SLICE_CODE, fix("export class Broken {}\n")],
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    failing = run(IT, passed=IT_IDS[1:], failed=IT_IDS[:1])
+    broken = run(UNIT, passed=ut(1, 2), failed=ut(3))
+    sandbox.add(failing, run(ST, passed=ST_IDS), run(SandboxStep.TYPECHECK), run(SandboxStep.LINT))
+    sandbox.add(broken)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.ESCALATED
+    assert not (chain.path / "code" / "workspace" / FIX).exists()

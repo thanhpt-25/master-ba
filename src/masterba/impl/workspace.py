@@ -89,6 +89,23 @@ def refresh_lint_configs(stack_dir: Path, workspace: Path) -> list[str]:
     return changed
 
 
+def refresh_scaffold_files(stack_dir: Path, workspace: Path, paths: Iterable[str]) -> list[str]:
+    """Copy the scaffold's version of the listed files into the workspace (spec 44 10.12).
+
+    Returns the paths whose content changed or that were added.
+    """
+    changed: list[str] = []
+    scaffold = stack_dir / "scaffold"
+    for rel in paths:
+        source = scaffold / rel
+        target = workspace / rel
+        if source.is_file() and (not target.exists() or target.read_bytes() != source.read_bytes()):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+            changed.append(rel)
+    return changed
+
+
 def add_context_folders(workspace: Path, profile: StackProfile, model: DomainModel) -> list[str]:
     """One package per context and layer, and its unit test folder; returns the files made."""
     rules = profile.workspace

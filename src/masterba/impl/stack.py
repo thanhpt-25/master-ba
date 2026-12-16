@@ -61,6 +61,8 @@ class WorkspaceRules(FrozenModel):
     frontend_shared: list[str] = Field(default_factory=lambda: ["api"])
     # Where the end-to-end writer puts the Playwright tests of the ST cases.
     e2e_root: str = "e2e/tests"
+    # Scaffold files a resume copies over the workspace's (test configuration, spec 44 10.12).
+    refresh: list[str] = Field(default_factory=list)
 
     def folder(self, name: str) -> str:
         """The folder name of a context (`order_history` -> `order-history` in kebab case)."""
