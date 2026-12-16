@@ -449,6 +449,14 @@ The system step of the fourth live attempt (15 of 15 slices built) ran no ST cas
 - **The runner output comes last.** In the IT and ST steps the command's own output is written to a file and printed after the server logs, so the cut keeps the runner's message (a missing test, a refused import) and drops the old server log lines.
 - **Not covered.** Data the tests need that no screen or API can create (an employee or a department head account, when the Basic Design has no screen for it) is a design gap, not a harness one; it is a DR or a seed on the project, and the writer's `fixme` reasons name it.
 
+### 10.12 Integration tests that do not share a database, a question quota per resume, and fixes that break unit tests are undone (PR 44.19)
+
+After the helper fix of section 10.11 the same run showed three more causes for the integration tests that stayed red (15 of 30):
+
+- **Each IT file starts on an empty database.** The IT files run in one process against one throw-away PostgreSQL; a file that fills a table to its limit (500 departments, for a limit test) made every later file fail with a 409. The scaffold of `nestjs-react` gains a Jest `setupFilesAfterEnv` file for the `it` project (`backend/test/support/reset-database.ts`) that drops and re-creates the `public` schema before each test file; the app's own `synchronize` creates the tables again when the file starts the application, and each file seeds what it needs (the scaffold's login test does). `[workspace] refresh` in the profile lists scaffold files that a resume copies over the workspace's (the Jest config and this file), so a project that already has code gets them too. The `fastapi-react` stack is not changed in this PR.
+- **The question quota is per resume.** `MAX_QUESTIONS` of the system step is counted from the start of every `run_system`, not carried across resumes: a stopped run asks the test writer again when it is resumed.
+- **A fix that breaks a unit test is undone.** In the system step, when the coder's change leaves a unit test of a finished slice not passing, the files it changed are restored before the next attempt (the coder gets the failing cases and a note that the change was undone). A stopped run therefore never keeps a fix that is worse for the unit tests than the one before.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
