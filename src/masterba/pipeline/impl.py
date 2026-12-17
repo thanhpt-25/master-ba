@@ -86,7 +86,7 @@ from masterba.trace_store import (
 from masterba.trace_store.git import commit_paths, restore_paths
 
 ARCHITECT_ATTEMPTS = 3
-DECISION_LINE = 400  # characters of one decision in a brief (spec 44 10.16)
+DECISION_LINE = 240  # characters of one decision in a brief (spec 44 10.16)
 REQUIRED_DOCS = (DESIGN_DOC_ID, DETAIL_DOC_ID, UT_DOC_ID)
 OPTIONAL_DOCS = (IT_DOC_ID, ST_DOC_ID)
 TEST_DOCS = (UT_DOC_ID, IT_DOC_ID, ST_DOC_ID)
@@ -160,7 +160,7 @@ def design_lines(inputs: Inputs) -> dict[str, str]:
 def decision_texts(store: ProjectStore) -> tuple[str, ...]:
     """One line per approved or propagated Decision Record (spec 44 10.16), each cut."""
     lines: list[str] = []
-    for dr in list_decision_records(store):
+    for dr in reversed(list_decision_records(store)):  # newest first: the latest wins
         if dr.status in (DrStatus.APPROVED, DrStatus.PROPAGATED) and dr.decision:
             text = " ".join(dr.decision.split())
             lines.append(f"{dr.id}: {text[:DECISION_LINE]}")

@@ -78,7 +78,7 @@ GREEN_STEPS = (SandboxStep.TYPECHECK, SandboxStep.LINT, SandboxStep.TEST_UNIT)
 DEFAULT_MAX_ATTEMPTS = 4
 MAX_QUESTIONS = 2
 # Spec 44 10.16: the decisions block of a brief is cut here (characters).
-DECISION_LIMIT = 8_000  # questions of the coder to the test writer per slice
+DECISION_LIMIT = 30_000  # questions of the coder to the test writer per slice
 MAX_TEST_FIXES = 3  # test-only type or lint failures sent to the test writer per slice
 MAX_ADVISORIES = 20  # advisories kept per slice in the checkpoint
 _T = TypeVar("_T", bound=BaseModel)
