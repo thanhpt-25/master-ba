@@ -501,6 +501,14 @@ Findings of the eighth live attempt (RUN-0025 after PR 44.22: IT went back to 28
 - **The order of the brief follows where system failures live.** Production files of the focus contexts (interface, then infrastructure, then application, then domain; `.gitkeep` and other junk left out), then the failing tests, then the production files of the other contexts, and the whole frontend last. The size limit now drops the least useful files first.
 - **The decisions block keeps the latest decisions.** The block lists the newest decision first, each cut to 240 characters, up to 30,000 characters, so DR-0129 is not left out by an older one.
 
+### 10.18 The owners of a case follow the trace links (PR 44.24)
+
+Findings of the dry run of the PR 44.23 brief on the copy (no model call):
+
+- **An ST case verifies a requirement, not a design item.** `TC-ST-0016` verifies an SRS item, while slices point to Basic Design and Detail Design items, so the match of 10.17 found nothing and a run with only ST cases red got an empty focus again. The owners of a case are found through the trace links the documents carry: a Basic Design item `realizes` requirements, a Detail Design item `refines` Basic Design items. A slice owns a case when one of its design items is reached from what the case verifies, up to three links away. `ImplContext.links` holds those links (item to the references it realizes or refines).
+- **Placeholder files do not take room.** Any file named `.gitkeep` or another dot file is left out of the system brief.
+- **The shares of the contexts differ.** A focus context takes 40,000 characters of the brief and every other context 15,000, so the file that holds the CSV headings of a context is not cut by an earlier large file.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.

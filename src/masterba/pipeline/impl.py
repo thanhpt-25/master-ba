@@ -157,6 +157,18 @@ def design_lines(inputs: Inputs) -> dict[str, str]:
     return lines
 
 
+def design_links(inputs: Inputs) -> dict[str, tuple[str, ...]]:
+    """Each active design item to the references it realizes (Basic) or refines (Detail)."""
+    links: dict[str, tuple[str, ...]] = {}
+    for b in inputs.basic.items:
+        if b.status is ItemStatus.ACTIVE:
+            links[b.item_id] = tuple(b.realizes)
+    for d in inputs.detail.items:
+        if d.status is ItemStatus.ACTIVE:
+            links[d.item_id] = tuple(d.refines)
+    return links
+
+
 def decision_texts(store: ProjectStore) -> tuple[str, ...]:
     """One line per approved or propagated Decision Record (spec 44 10.16), each cut."""
     lines: list[str] = []
@@ -576,6 +588,7 @@ def run_impl(
         tokens_by_role=tokens_by_role,
         change=brief,
         decisions=decision_texts(store),
+        links=design_links(inputs),
     )
     save(progress_of(done, stats, system.as_dict(), system_done, context))
     escalations = run_slices(context, done)

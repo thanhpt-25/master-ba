@@ -171,6 +171,8 @@ class ImplContext:
     change: ChangeBrief | None = None
     # Approved decisions, one line each (spec 44 10.16): they win over the Basic Design.
     decisions: tuple[str, ...] = ()
+    # Trace links of the design items: item to what it realizes or refines (spec 44 10.18).
+    links: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 def decision_lines(ctx: ImplContext) -> list[str]:
