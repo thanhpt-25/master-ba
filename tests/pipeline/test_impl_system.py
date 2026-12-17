@@ -269,6 +269,23 @@ def test_the_decisions_in_force_reach_the_fix_brief_and_every_context_is_shown(
     assert "DR-0055: A department name is unique" in models.fakes["std"].calls[0].user
 
 
+def test_a_failing_st_case_without_an_owner_slice_takes_the_slices_of_its_design_items() -> None:
+    from types import SimpleNamespace
+    from typing import Any, cast
+
+    from masterba.team.impl_system import _owners
+
+    mine = SimpleNamespace(test_ids=["TC-IT-0001"], design_refs=["DOC-DETAIL-1.1"])
+    other = SimpleNamespace(test_ids=[], design_refs=["DOC-DETAIL-2.1"])
+    ctx = SimpleNamespace(
+        architecture=SimpleNamespace(plan=SimpleNamespace(slices=[mine, other])),
+        cases={"TC-ST-0001": SimpleNamespace(verifies=["DOC-BASIC-9"])},
+        design_lines={"DOC-DETAIL-2.1": "DOC-DETAIL-2.1 [rule] X (refines DOC-BASIC-9)"},
+    )
+    assert _owners(cast(Any, ctx), ["TC-ST-0001"]) == [other]
+    assert _owners(cast(Any, ctx), ["TC-IT-0001"]) == [mine]
+
+
 def test_the_unit_cases_not_passing_in_the_latest_results_are_named_first() -> None:
     from types import SimpleNamespace
     from typing import Any, cast

@@ -20,7 +20,7 @@ from masterba.impl.agents import (
 )
 from masterba.impl.code_gates import hashes, snapshot
 from masterba.impl.docker_sandbox import SandboxUnavailableError
-from masterba.impl.paths import layer_of
+from masterba.impl.paths import is_junk, layer_of
 from masterba.impl.sandbox import SandboxResult, SandboxStep, cut, tc_ids_in
 from masterba.impl.tiers import UPGRADE_AFTER, Role
 from masterba.impl.workspace import (
@@ -31,7 +31,7 @@ from masterba.impl.workspace import (
     workspace_files,
 )
 from masterba.impl.workspace import Role as WriteRole
-from masterba.models import Layer
+from masterba.models import Layer, Slice
 from masterba.models.enums import Level, TestResult
 from masterba.team.impl_loop import (
     GREEN_STEPS,
@@ -144,11 +144,25 @@ def e2e_brief(ctx: ImplContext) -> str:
     return "\n".join(lines)
 
 
+def _owners(ctx: ImplContext, failing: Sequence[str]) -> list[Slice]:
+    """The slices of the failing cases: by test id, else by the design items a case verifies."""
+    out: list[Slice] = []
+    for s in ctx.architecture.plan.slices:
+        if set(s.test_ids) & set(failing):
+            out.append(s)
+            continue
+        verifies = {v for tc in failing if tc in ctx.cases for v in ctx.cases[tc].verifies}
+        texts = [ctx.design_lines.get(ref, "") for ref in s.design_refs]
+        if verifies & set(s.design_refs) or any(v in t for v in verifies for t in texts):
+            out.append(s)
+    return out
+
+
 def system_brief(
     ctx: ImplContext, failing: Sequence[str], attempt: int = 1, unit_output: str = ""
 ) -> str:
     """What the coder sees to fix failing IT or ST cases: their slices, tests and screens."""
-    owners = [s for s in ctx.architecture.plan.slices if set(s.test_ids) & set(failing)]
+    owners = _owners(ctx, failing)
     # spec 44 10.13 and 10.15: a small group per attempt, the next group on the next attempt
     start = ((attempt - 1) * SYSTEM_FOCUS) % len(owners) if owners else 0
     focus = [owners[(start + i) % len(owners)] for i in range(min(SYSTEM_FOCUS, len(owners)))]
@@ -180,9 +194,18 @@ def system_brief(
         if n not in names
     ]
     rest = _budgeted(ctx, list(dict.fromkeys(others)))
-    shown = [*production, *_frontend_files(ctx), *tests, *rest]
+    shown = [*production, *tests, *rest, *_frontend_files(ctx)]
     lines += ["## File contents", "", files_view(ctx.workspace, list(dict.fromkeys(shown)))]
     return "\n".join(lines)
+
+
+_LAYER_ORDER = (Layer.INTERFACE, Layer.INFRASTRUCTURE, Layer.APPLICATION, Layer.DOMAIN)
+
+
+def _layer_rank(ctx: ImplContext, path: str) -> int:
+    """Spec 44 10.17: interface and infrastructure first, where system failures live."""
+    layer = layer_of(ctx.profile, path)
+    return _LAYER_ORDER.index(layer) if layer in _LAYER_ORDER else len(_LAYER_ORDER)
 
 
 def _budgeted(ctx: ImplContext, names: Sequence[str]) -> list[str]:
@@ -190,8 +213,9 @@ def _budgeted(ctx: ImplContext, names: Sequence[str]) -> list[str]:
     taken: dict[str, None] = {}
     for name in names:
         used = 0
-        for path in _context_files(ctx, [name], tests=False):
-            if path in taken:
+        files = sorted(_context_files(ctx, [name], tests=False), key=lambda p: _layer_rank(ctx, p))
+        for path in files:
+            if path in taken or is_junk(path):
                 continue
             size = len((ctx.workspace / path).read_text(encoding="utf-8", errors="replace"))
             if used + size > CONTEXT_BUDGET:
