@@ -76,7 +76,9 @@ CASE_OUTPUT_CHARS = 4_000  # runner output per failing test shown to the coder
 RUN_OUTPUT_CHARS = 8_000  # tail of a step's stdout and stderr
 GREEN_STEPS = (SandboxStep.TYPECHECK, SandboxStep.LINT, SandboxStep.TEST_UNIT)
 DEFAULT_MAX_ATTEMPTS = 4
-MAX_QUESTIONS = 2  # questions of the coder to the test writer per slice
+MAX_QUESTIONS = 2
+# Spec 44 10.16: the decisions block of a brief is cut here (characters).
+DECISION_LIMIT = 8_000  # questions of the coder to the test writer per slice
 MAX_TEST_FIXES = 3  # test-only type or lint failures sent to the test writer per slice
 MAX_ADVISORIES = 20  # advisories kept per slice in the checkpoint
 _T = TypeVar("_T", bound=BaseModel)
@@ -167,6 +169,27 @@ class ImplContext:
     tokens_by_role: dict[str, int] = field(default_factory=dict)
     # Set when the run applies a DR: only changed test cases are red, the brief shows the change.
     change: ChangeBrief | None = None
+    # Approved decisions, one line each (spec 44 10.16): they win over the Basic Design.
+    decisions: tuple[str, ...] = ()
+
+
+def decision_lines(ctx: ImplContext) -> list[str]:
+    """The block of decisions in force for a brief (spec 44 10.16); empty without any."""
+    if not ctx.decisions:
+        return []
+    out = [
+        "## Decisions in force",
+        "",
+        "A decision wins over the Basic Design when the two differ. Keep what it says.",
+        "",
+    ]
+    used = 0
+    for line in ctx.decisions:
+        if used + len(line) > DECISION_LIMIT:
+            break
+        used += len(line)
+        out.append(f"- {line}")
+    return [*out, ""]
 
 
 @dataclass
@@ -332,6 +355,7 @@ def slice_brief(ctx: ImplContext, item: Slice, extra_files: Sequence[str] = ()) 
     lines += [_case_line(ctx.cases[tc]) for tc in item.test_ids if tc in ctx.cases]
     lines += ["</test_cases>", ""]
     lines += _change_lines(ctx, item)
+    lines += decision_lines(ctx)
     lines += ["## Stack conventions", "", ctx.conventions, ""]
     lines += ["## Workspace files", "", *workspace_files(ctx.workspace), ""]
     shown = list(dict.fromkeys([*extra_files, *_relevant_files(ctx, item)]))

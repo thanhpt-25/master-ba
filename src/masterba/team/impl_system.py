@@ -51,6 +51,7 @@ from masterba.team.impl_loop import (
     _SliceState,
     _Stop,
     _test_layer,
+    decision_lines,
     failure_text,
     run_step,
 )
@@ -64,6 +65,8 @@ BASIC_PREFIX = "DOC-BASIC_DESIGN-"
 E2E_SUFFIX = ".e2e.ts"
 # Slices whose failing cases one fix attempt names (spec 44 10.13).
 SYSTEM_FOCUS = 2
+# Production characters one context may take of the system brief (spec 44 10.16).
+CONTEXT_BUDGET = 25_000
 
 
 @dataclass
@@ -124,6 +127,7 @@ def _view(ctx: ImplContext, title: str, cases: Sequence[str], design: Sequence[s
     lines = [title, "", "<test_cases>"]
     lines += [_case_line(ctx.cases[tc]) for tc in cases if tc in ctx.cases]
     lines += ["</test_cases>", "", "<design>", *design, "</design>", ""]
+    lines += decision_lines(ctx)
     lines += ["## Stack conventions", "", ctx.conventions, ""]
     lines += ["## Workspace files", "", *workspace_files(ctx.workspace), ""]
     return lines
@@ -168,10 +172,33 @@ def system_brief(
         & set(named)
     ]
     names = list(dict.fromkeys(n for s in focus for n in _contexts_of(ctx.architecture.model, s)))
-    production = _context_files(ctx, names, tests=False) if names else []
-    shown = [*production, *_frontend_files(ctx), *tests]
+    production = _budgeted(ctx, names)
+    others = [
+        n
+        for s in ctx.architecture.plan.slices
+        for n in _contexts_of(ctx.architecture.model, s)
+        if n not in names
+    ]
+    rest = _budgeted(ctx, list(dict.fromkeys(others)))
+    shown = [*production, *_frontend_files(ctx), *tests, *rest]
     lines += ["## File contents", "", files_view(ctx.workspace, list(dict.fromkeys(shown)))]
     return "\n".join(lines)
+
+
+def _budgeted(ctx: ImplContext, names: Sequence[str]) -> list[str]:
+    """Production files of each context in turn, each within CONTEXT_BUDGET (spec 44 10.16)."""
+    taken: dict[str, None] = {}
+    for name in names:
+        used = 0
+        for path in _context_files(ctx, [name], tests=False):
+            if path in taken:
+                continue
+            size = len((ctx.workspace / path).read_text(encoding="utf-8", errors="replace"))
+            if used + size > CONTEXT_BUDGET:
+                continue
+            used += size
+            taken[path] = None
+    return list(taken)
 
 
 def _e2e_problems(ctx: ImplContext, changes: FileChanges) -> list[str]:

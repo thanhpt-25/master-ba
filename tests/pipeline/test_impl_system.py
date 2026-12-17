@@ -228,6 +228,47 @@ def test_the_fix_brief_shows_the_production_code_first_and_a_small_group(
     assert "TC-IT-0001" in cases and "TC-IT-0003" in cases and "TC-IT-0005" not in cases
 
 
+def test_the_decisions_in_force_reach_the_fix_brief_and_every_context_is_shown(
+    chain: ProjectStore,
+) -> None:
+    import datetime as dt
+
+    from masterba.models import DecisionRecord
+    from masterba.models.enums import DrStatus, DrTrigger
+    from masterba.trace_store import add_decision_record
+
+    add_decision_record(
+        chain,
+        DecisionRecord(
+            id="DR-0055",
+            date=dt.date(2026, 12, 12),
+            trigger=DrTrigger.DESIGN_CHANGE,
+            description="Names must be unique.",
+            decision="A department name is unique; reject a duplicate.",
+            impacted_items=[],
+            affected_documents=[],
+            status=DrStatus.PROPAGATED,
+            approver="Neo",
+        ),
+    )
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[*SLICE_CODE, fix()],
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    sandbox.add(run(IT, failed=IT_IDS[:1], passed=IT_IDS[1:]), run(ST, passed=ST_IDS))
+    sandbox.add(*green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    brief = models.fakes["std"].calls[3].user
+    assert "## Decisions in force" in brief
+    assert "DR-0055: A department name is unique" in brief
+    # a context that owns no failing case is still shown (spec 44 10.16)
+    assert 'file path="backend/src/order-history/' in brief
+    assert "DR-0055: A department name is unique" in models.fakes["std"].calls[0].user
+
+
 def test_the_unit_cases_not_passing_in_the_latest_results_are_named_first() -> None:
     from types import SimpleNamespace
     from typing import Any, cast
