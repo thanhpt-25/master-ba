@@ -493,6 +493,14 @@ Findings of the seventh live attempt (RUN-0025 after PR 44.21: UT green, IT 30/3
 - **The decisions in force reach every agent.** The coder and the e2e writer wanted to drop the duplicate-name check of DR-0055 because the brief carried no text of it. The briefs of the slice, the system step and the e2e writer gain a block "Decisions in force": every approved or propagated Decision Record with its decision text (each cut to 400 characters, at most 8,000 in all), under the line that a decision wins over the Basic Design when the two differ.
 - **A scope lookup that finds no account data returns nothing.** The coder made TC-IT-0018 pass by falling back to the login name and to any six-digit value of the account row as the employee number, so a department head without an employee id saw other people's records. SEC-06 (blocking) in `impl-security.toml` and the conventions of both stacks say that an authorisation or scope lookup uses only the identity the design names, returns an empty result when it is missing, never widens access to make a test pass, and never swallows an error with an empty `catch`.
 
+### 10.17 The coder is shown the code of the failing cases (PR 44.23)
+
+Findings of the eighth live attempt (RUN-0025 after PR 44.22: IT went back to 28/30, ST stayed 26/49):
+
+- **An ST case had no owner slice, so no production file was shown.** Only unit and integration cases are listed in the `test_ids` of a slice, so a failing ST case gave an empty focus and the brief opened with the frontend. A failing case without an owner takes the slices whose design items it verifies (a design reference of the slice, or an item the slice's detail items refine).
+- **The order of the brief follows where system failures live.** Production files of the focus contexts (interface, then infrastructure, then application, then domain; `.gitkeep` and other junk left out), then the failing tests, then the production files of the other contexts, and the whole frontend last. The size limit now drops the least useful files first.
+- **The decisions block keeps the latest decisions.** The block lists the newest decision first, each cut to 240 characters, up to 30,000 characters, so DR-0129 is not left out by an older one.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
