@@ -76,6 +76,8 @@ OTHER_BUDGET = 15_000
 class SystemStats:
     e2e_attempts: int = 0
     fix_attempts: int = 0
+    # Fix attempts of the whole step, across resumes: the group of 10.19 (spec 44).
+    rotation: int = 0
     upgraded: list[str] = field(default_factory=list)
     questions: int = 0
     gate_failures: int = 0
@@ -87,6 +89,7 @@ class SystemStats:
         return {
             "e2e_attempts": self.e2e_attempts,
             "fix_attempts": self.fix_attempts,
+            "rotation": self.rotation,
             "upgraded": list(self.upgraded),
             "questions": self.questions,
             "gate_failures": self.gate_failures,
@@ -136,13 +139,13 @@ def _view(ctx: ImplContext, title: str, cases: Sequence[str], design: Sequence[s
     return lines
 
 
-def e2e_brief(ctx: ImplContext) -> str:
+def e2e_brief(ctx: ImplContext, extra: Sequence[str] = ()) -> str:
     """What the end-to-end writer sees: the ST cases, the screens and the frontend."""
     lines = _view(ctx, "## System test cases (ST)", level_ids(ctx, Level.ST), _screens(ctx))
     config = [
         p for p in workspace_files(ctx.workspace) if p.startswith("e2e/") and "/" not in p[4:]
     ]
-    shown = [*_e2e_files(ctx), *config, *_frontend_files(ctx)]
+    shown = [*_e2e_files(ctx), *config, *extra, *_frontend_files(ctx)]
     lines += ["## File contents", "", files_view(ctx.workspace, shown)]
     return "\n".join(lines)
 
@@ -173,16 +176,38 @@ def _owners(ctx: ImplContext, failing: Sequence[str]) -> list[Slice]:
     return out
 
 
+def _groups(ctx: ImplContext, failing: Sequence[str]) -> list[list[str]]:
+    """The failing cases grouped by the test file that holds them; the rest form the last group."""
+    groups: list[list[str]] = []
+    placed: set[str] = set()
+    for path in sorted(_test_layer(ctx)):
+        text = (ctx.workspace / path).read_text(encoding="utf-8", errors="replace")
+        ids = set(tc_ids_in(text)) & set(failing)
+        if ids:
+            groups.append([tc for tc in failing if tc in ids])
+            placed |= ids
+    rest = [tc for tc in failing if tc not in placed]
+    return [*groups, rest] if rest else groups
+
+
+def _ranked_owners(ctx: ImplContext, cases: Sequence[str]) -> list[Slice]:
+    """The slices that own most of the cases first; a tie keeps the plan order."""
+    plan = ctx.architecture.plan.slices
+    score = {s.id: 0 for s in plan}
+    for tc in cases:
+        for s in _owners(ctx, [tc]):
+            score[s.id] += 1
+    return sorted((s for s in plan if score[s.id]), key=lambda s: -score[s.id])
+
+
 def system_brief(
-    ctx: ImplContext, failing: Sequence[str], attempt: int = 1, unit_output: str = ""
+    ctx: ImplContext, failing: Sequence[str], attempt: int = 0, unit_output: str = ""
 ) -> str:
     """What the coder sees to fix failing IT or ST cases: their slices, tests and screens."""
-    owners = _owners(ctx, failing)
-    # spec 44 10.13 and 10.15: a small group per attempt, the next group on the next attempt
-    start = ((attempt - 1) * SYSTEM_FOCUS) % len(owners) if owners else 0
-    focus = [owners[(start + i) % len(owners)] for i in range(min(SYSTEM_FOCUS, len(owners)))]
-    owned = {tc for s in owners for tc in s.test_ids}
-    named = [tc for tc in failing if tc not in owned or any(tc in s.test_ids for s in focus)]
+    # spec 44 10.19: one group of failing cases (one test file) per attempt, then the next
+    groups = _groups(ctx, failing)
+    named = groups[attempt % len(groups)] if groups else list(failing)
+    focus = _ranked_owners(ctx, named)[:SYSTEM_FOCUS]
     design = [ctx.design_lines.get(ref, ref) for s in focus for ref in s.design_refs]
     if any(tc.startswith("TC-ST-") for tc in named):
         design += _screens(ctx)
@@ -333,6 +358,7 @@ def _answer(
     questions: Sequence[CoderQuestion],
     st_ids: Sequence[str],
     it_ids: Sequence[str] = (),
+    extra: Sequence[str] = (),
 ) -> str:
     """ST questions go to the e2e writer, IT questions to the test writer (10.8); UT are fixed."""
     team = ctx.team
@@ -358,7 +384,7 @@ def _answer(
         False,
         partial(
             answer_questions,
-            brief=e2e_brief(ctx),
+            brief=e2e_brief(ctx, extra),
             questions=tuple(asked),
             prompt="impl-e2e-writer.md",
         ),
@@ -387,6 +413,38 @@ def _answer(
     state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
     team.post("e2e-writer", "coder", MessageType.ANSWER, None, cut(note, 1000))
     return " ".join([*notes, f"Answer of the e2e writer: {note}"])
+
+
+def _review_e2e(
+    ctx: ImplContext,
+    stats: SystemStats,
+    state: _SliceState,
+    failing: Sequence[str],
+    st_ids: Sequence[str],
+    feedback: Sequence[str],
+) -> None:
+    """Spec 44 10.19: the e2e writer sees the app's code for a failing ST group, first."""
+    groups = _groups(ctx, failing)
+    group = groups[stats.rotation % len(groups)] if groups else []
+    cases = [tc for tc in group if tc in st_ids]
+    if not cases:
+        return
+    focus = _ranked_owners(ctx, cases)[:SYSTEM_FOCUS]
+    names = list(dict.fromkeys(n for s in focus for n in _contexts_of(ctx.architecture.model, s)))
+    seen = cut("\n".join(feedback), 1500)
+    text = (
+        "This system test fails against the running app. When the test and the app disagree "
+        "on a title, a format or a value the design does not fix, the app is right: correct "
+        "the test to match the app (its code is in the file contents). Keep what the case "
+        f"checks.\n{seen}"
+    )
+    asked = [CoderQuestion(test_id=tc, question=text) for tc in cases[:5]]
+    saved = stats.questions
+    stats.questions = 0  # not counted in the quota of the coder's questions
+    try:
+        _answer(ctx, stats, state, asked, st_ids, extra=_budgeted(ctx, names))
+    finally:
+        stats.questions = saved
 
 
 def _run(
@@ -525,7 +583,10 @@ def _fix(
     unit_output = (
         cut(failure_text(run_step(ctx, SandboxStep.TEST_UNIT)), 3000) if red_before else ""
     )
-    brief = system_brief(ctx, failing, stats.fix_attempts, unit_output)
+    if ctx.frontend:
+        _review_e2e(ctx, stats, state, failing, st_ids, feedback)
+    brief = system_brief(ctx, failing, stats.rotation, unit_output)
+    stats.rotation += 1
     changes = _call(
         ctx, Role.CODER, upgraded, partial(write_code, brief=brief, feedback=tuple(feedback))
     )

@@ -113,7 +113,7 @@ def test_coder_questions_on_st_tests_go_to_the_e2e_writer(chain: ProjectStore) -
     models = Models(
         strong=[demo_architecture(), OK, OK, OK],
         std=[*SLICE_CODE, asking],
-        light=[*SLICE_TESTS, e2e_tests(), keep, corrected],
+        light=[*SLICE_TESTS, e2e_tests(), keep, keep, corrected],
     )
     sandbox = slices_green()
     sandbox.add(run(IT, passed=IT_IDS), run(ST, passed=ST_IDS[:1], failed=ST_IDS[1:2]))
@@ -121,12 +121,15 @@ def test_coder_questions_on_st_tests_go_to_the_e2e_writer(chain: ProjectStore) -
     result = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert result.status is TeamRunStatus.DONE, result.escalations
     assert result.system["questions"] == 2
+    # the e2e writer saw the app's code before the coder (spec 44 10.19)
+    review = models.fakes["light"].calls[4]
+    assert "the app is right" in review.user and 'file path="backend/src/' in review.user
     calls = models.fakes["light"].calls
     # an IT question goes to the test writer with the brief of the slice that owns it (10.8)
-    it_answer = calls[4]
+    it_answer = calls[5]
     assert it_answer.tool_name == "submit_answer" and "TC-IT-0001: Wrong status?" in it_answer.user
     assert "## Slice SL-01" in it_answer.user
-    answer = calls[5]
+    answer = calls[6]
     assert answer.tool_name == "submit_answer" and "TC-ST-0002: The screen says" in answer.user
     assert "TC-IT-0001" not in answer.user.split("## Questions of the coder")[1]
 
@@ -136,7 +139,12 @@ def test_the_coder_may_not_change_an_e2e_test(chain: ProjectStore) -> None:
     models = Models(
         strong=[demo_architecture(), OK, OK, OK],
         std=[*SLICE_CODE, sneaky, fix()],
-        light=[*SLICE_TESTS, e2e_tests()],
+        light=[
+            *SLICE_TESTS,
+            e2e_tests(),
+            FileChanges(note="KEEP: right"),
+            FileChanges(note="KEEP"),
+        ],
     )
     sandbox = slices_green()
     sandbox.add(run(IT, passed=IT_IDS), run(ST, passed=ST_IDS[1:], failed=ST_IDS[:1]))
@@ -225,7 +233,9 @@ def test_the_fix_brief_shows_the_production_code_first_and_a_small_group(
     brief = models.fakes["std"].calls[3].user
     assert brief.index('file path="backend/src/') < brief.index('file path="backend/test/it/')
     cases = brief.split("<test_cases>")[1].split("</test_cases>")[0]
-    assert "TC-IT-0001" in cases and "TC-IT-0003" in cases and "TC-IT-0005" not in cases
+    # one test file's cases per attempt (spec 44 10.19), not every failing case
+    named = {tc for tc in IT_IDS if tc in cases}
+    assert named and named != set(IT_IDS)
 
 
 def test_the_decisions_in_force_reach_the_fix_brief_and_every_context_is_shown(
@@ -288,6 +298,14 @@ def test_a_failing_st_case_takes_the_slices_reached_through_the_trace_links() ->
     assert _owners(cast(Any, ctx), ["TC-IT-0001"]) == [mine]
 
 
+def test_the_rotation_position_survives_a_resume() -> None:
+    from masterba.team.impl_system import SystemStats, system_stats_from
+
+    stats = SystemStats(rotation=7)
+    assert system_stats_from(stats.as_dict()).rotation == 7
+    assert system_stats_from({"fix_attempts": 2}).rotation == 0
+
+
 def test_the_unit_cases_not_passing_in_the_latest_results_are_named_first() -> None:
     from types import SimpleNamespace
     from typing import Any, cast
@@ -324,7 +342,7 @@ def test_an_st_suite_with_a_masked_secret_is_written_again(chain: ProjectStore) 
     assert len(models.fakes["light"].calls) == 1
 
 
-def test_the_next_fix_attempt_takes_the_next_group_of_slices(chain: ProjectStore) -> None:
+def test_the_next_fix_attempt_takes_the_next_group_of_failing_cases(chain: ProjectStore) -> None:
     models = Models(
         strong=[demo_architecture(), OK, OK, OK],
         std=[*SLICE_CODE, fix(), fix("export class Second {}\n")],
@@ -338,8 +356,10 @@ def test_the_next_fix_attempt_takes_the_next_group_of_slices(chain: ProjectStore
     assert result.status is TeamRunStatus.DONE, result.escalations
     first, second = (c.user for c in models.fakes["std"].calls[3:5])
     group = second.split("<test_cases>")[1].split("</test_cases>")[0]
-    assert "TC-IT-0005" in group and "TC-IT-0001" in group and "TC-IT-0003" not in group
-    assert "TC-IT-0005" not in first.split("<test_cases>")[1].split("</test_cases>")[0]
+    before = first.split("<test_cases>")[1].split("</test_cases>")[0]
+    one = {tc for tc in IT_IDS if tc in before}
+    two = {tc for tc in IT_IDS if tc in group}
+    assert one and two and not one & two
 
 
 def test_a_type_error_inside_a_test_file_goes_back_to_the_test_writer(
