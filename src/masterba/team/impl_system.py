@@ -9,6 +9,7 @@ and pass the code gates before IT and ST run again.
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import PurePosixPath
 from typing import Any
 
 from masterba.impl.agents import (
@@ -66,7 +67,9 @@ E2E_SUFFIX = ".e2e.ts"
 # Slices whose failing cases one fix attempt names (spec 44 10.13).
 SYSTEM_FOCUS = 2
 # Production characters one context may take of the system brief (spec 44 10.16).
-CONTEXT_BUDGET = 25_000
+CONTEXT_BUDGET = 40_000
+# Production characters one of the other contexts may take (spec 44 10.18).
+OTHER_BUDGET = 15_000
 
 
 @dataclass
@@ -144,16 +147,28 @@ def e2e_brief(ctx: ImplContext) -> str:
     return "\n".join(lines)
 
 
+def _reached(ctx: ImplContext, verified: set[str]) -> set[str]:
+    """The design items that realize or refine what a case verifies, up to three links away."""
+    found = set(verified)
+    for _ in range(3):
+        more = {item for item, refs in ctx.links.items() if set(refs) & found} - found
+        if not more:
+            break
+        found |= more
+    return found
+
+
 def _owners(ctx: ImplContext, failing: Sequence[str]) -> list[Slice]:
-    """The slices of the failing cases: by test id, else by the design items a case verifies."""
+    """The slices of the failing cases: by test id, else through the trace links (10.18)."""
+    verified = {v for tc in failing if tc in ctx.cases for v in ctx.cases[tc].verifies}
+    reached = _reached(ctx, verified)
     out: list[Slice] = []
     for s in ctx.architecture.plan.slices:
-        if set(s.test_ids) & set(failing):
+        if set(s.test_ids) & set(failing) or reached & set(s.design_refs):
             out.append(s)
             continue
-        verifies = {v for tc in failing if tc in ctx.cases for v in ctx.cases[tc].verifies}
         texts = [ctx.design_lines.get(ref, "") for ref in s.design_refs]
-        if verifies & set(s.design_refs) or any(v in t for v in verifies for t in texts):
+        if any(v in t for v in verified for t in texts):
             out.append(s)
     return out
 
@@ -193,7 +208,7 @@ def system_brief(
         for n in _contexts_of(ctx.architecture.model, s)
         if n not in names
     ]
-    rest = _budgeted(ctx, list(dict.fromkeys(others)))
+    rest = _budgeted(ctx, list(dict.fromkeys(others)), OTHER_BUDGET)
     shown = [*production, *tests, *rest, *_frontend_files(ctx)]
     lines += ["## File contents", "", files_view(ctx.workspace, list(dict.fromkeys(shown)))]
     return "\n".join(lines)
@@ -208,17 +223,17 @@ def _layer_rank(ctx: ImplContext, path: str) -> int:
     return _LAYER_ORDER.index(layer) if layer in _LAYER_ORDER else len(_LAYER_ORDER)
 
 
-def _budgeted(ctx: ImplContext, names: Sequence[str]) -> list[str]:
+def _budgeted(ctx: ImplContext, names: Sequence[str], budget: int = CONTEXT_BUDGET) -> list[str]:
     """Production files of each context in turn, each within CONTEXT_BUDGET (spec 44 10.16)."""
     taken: dict[str, None] = {}
     for name in names:
         used = 0
         files = sorted(_context_files(ctx, [name], tests=False), key=lambda p: _layer_rank(ctx, p))
         for path in files:
-            if path in taken or is_junk(path):
+            if path in taken or is_junk(path) or PurePosixPath(path).name.startswith("."):
                 continue
             size = len((ctx.workspace / path).read_text(encoding="utf-8", errors="replace"))
-            if used + size > CONTEXT_BUDGET:
+            if used + size > budget:
                 continue
             used += size
             taken[path] = None
