@@ -509,6 +509,14 @@ Findings of the dry run of the PR 44.23 brief on the copy (no model call):
 - **Placeholder files do not take room.** Any file named `.gitkeep` or another dot file is left out of the system brief.
 - **The shares of the contexts differ.** A focus context takes 40,000 characters of the brief and every other context 15,000, so the file that holds the CSV headings of a context is not cut by an earlier large file.
 
+### 10.19 One group of failing cases per attempt, kept across resumes (PR 44.25)
+
+Findings of the second dry run (the PR 44.24 brief, 26 cases not passing):
+
+- **The rotation walked the slices of all failing cases at once.** Each case now reached its slice, but together they reached all 15 slices, and two slices per attempt took four attempts to get to the eighth. The slices of the last contexts (self-service, migration) were never shown, and the counter started again at 1 on every resume.
+- **The rotation follows the failing cases, grouped by the test file that holds them.** An attempt takes one group of failing cases (all the cases of one test file; cases in no file form the last group), names them, and shows the slices that own most of them (at most `SYSTEM_FOCUS`, found through the trace links of 10.18; a tie keeps the plan order). The next attempt takes the next group, wrapping at the end.
+- **The position is part of the saved progress.** `SystemStats.rotation` counts the fix attempts of the whole system step, is written with the checkpoint and read on a resume, so a new resume goes on with the next group instead of the first.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
