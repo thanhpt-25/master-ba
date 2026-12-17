@@ -485,6 +485,14 @@ Findings of the sixth live attempt:
 - **A red unit case comes with its output.** When unit cases are not passing at the start of a fix attempt, the unit step is run once and its failure text (cut) goes into the brief with the cases, so the coder sees what is wrong, not only the case names.
 - **Type errors inside the test files go back to the test writer.** In a fix attempt of the system step, when the type check or the lint fails and names only test files (as in 10.4), the test writer of the slice that owns the case is asked to correct the file, outside the question quota (`MAX_TEST_FIXES` per run of the step), and the step is run again once. A test file with a wrong type no longer blocks every later attempt of the coder, who may not edit tests.
 
+### 10.16 The system step sees every context and the decisions in force (PR 44.22)
+
+Findings of the seventh live attempt (RUN-0025 after PR 44.21: UT green, IT 30/30, ST 26/49):
+
+- **The rotation of 10.15 had nothing to rotate over.** `owners` holds only the slices that own a failing case; when the last red IT case belongs to one slice, every attempt shows that slice, and its context (60 files) fills the 120,000 characters of the brief. The coder reported "the files I need are not shown" in three attempts of four, and the causes in `organization/`, `migration/`, `self-service/` and `access-control/` stayed out of sight. The system brief now gives each context a share of the size limit (`CONTEXT_BUDGET`, 25,000 characters of production files; the largest files of a context that do not fit are left out first and named) and, after the focus contexts, the frontend and the tests, adds the production files of every other context of the plan within the same shares.
+- **The decisions in force reach every agent.** The coder and the e2e writer wanted to drop the duplicate-name check of DR-0055 because the brief carried no text of it. The briefs of the slice, the system step and the e2e writer gain a block "Decisions in force": every approved or propagated Decision Record with its decision text (each cut to 400 characters, at most 8,000 in all), under the line that a decision wins over the Basic Design when the two differ.
+- **A scope lookup that finds no account data returns nothing.** The coder made TC-IT-0018 pass by falling back to the login name and to any six-digit value of the account row as the employee number, so a department head without an employee id saw other people's records. SEC-06 (blocking) in `impl-security.toml` and the conventions of both stacks say that an authorisation or scope lookup uses only the identity the design names, returns an empty result when it is missing, never widens access to make a test pass, and never swallows an error with an empty `catch`.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.

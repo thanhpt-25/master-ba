@@ -47,3 +47,7 @@ The dependencies are fixed by the sandbox image; never change `requirements*.txt
 ## Trace header
 
 Every production file starts with `# @trace DOC-DETAIL_DESIGN-0001#item.3, DOC-BASIC_DESIGN-0001#item.2`.
+
+## Authorisation
+
+- A scope or role lookup uses only the identity the design names (the account row or the token claim it lists). When that identity is missing the result is empty: no fallback to the login name or to a guessed column, and no empty `catch` that lets the request through.

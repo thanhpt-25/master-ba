@@ -80,11 +80,13 @@ from masterba.trace_store import (
     get_config,
     get_decision_record,
     get_document,
+    list_decision_records,
     write_code_index,
 )
 from masterba.trace_store.git import commit_paths, restore_paths
 
 ARCHITECT_ATTEMPTS = 3
+DECISION_LINE = 400  # characters of one decision in a brief (spec 44 10.16)
 REQUIRED_DOCS = (DESIGN_DOC_ID, DETAIL_DOC_ID, UT_DOC_ID)
 OPTIONAL_DOCS = (IT_DOC_ID, ST_DOC_ID)
 TEST_DOCS = (UT_DOC_ID, IT_DOC_ID, ST_DOC_ID)
@@ -153,6 +155,16 @@ def design_lines(inputs: Inputs) -> dict[str, str]:
                 head += f" (refines {', '.join(d.refines)})"
             lines[d.item_id] = "\n".join([head, *depth_view(d)])
     return lines
+
+
+def decision_texts(store: ProjectStore) -> tuple[str, ...]:
+    """One line per approved or propagated Decision Record (spec 44 10.16), each cut."""
+    lines: list[str] = []
+    for dr in list_decision_records(store):
+        if dr.status in (DrStatus.APPROVED, DrStatus.PROPAGATED) and dr.decision:
+            text = " ".join(dr.decision.split())
+            lines.append(f"{dr.id}: {text[:DECISION_LINE]}")
+    return tuple(lines)
 
 
 def documents_view(inputs: Inputs, lines: dict[str, str]) -> str:
@@ -563,6 +575,7 @@ def run_impl(
         coverage=dict(saved_progress.coverage),
         tokens_by_role=tokens_by_role,
         change=brief,
+        decisions=decision_texts(store),
     )
     save(progress_of(done, stats, system.as_dict(), system_done, context))
     escalations = run_slices(context, done)

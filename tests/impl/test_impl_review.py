@@ -41,7 +41,7 @@ def test_the_checklists_and_the_system_prompt() -> None:
     assert "submit_code_review" in system and "- SEC-03 (blocking)" in system
     assert system.endswith("Write `message` and `action_required` in Japanese (日本語).")
     keeps = {c.id for cl in CHECKLISTS for c in cl.checks if c.keeps_blocking}
-    assert keeps == {"DDD-01", "DDD-04", "SEC-01", "SEC-02", "SEC-03"}
+    assert keeps == {"DDD-01", "DDD-04", "SEC-01", "SEC-02", "SEC-03", "SEC-06"}
 
 
 def test_normalise_keeps_only_actionable_blockers_on_code() -> None:
