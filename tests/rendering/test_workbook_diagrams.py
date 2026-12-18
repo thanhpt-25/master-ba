@@ -255,6 +255,34 @@ def test_the_renderer_reads_the_picture_from_the_page(
     assert ChromiumRenderer(tmp_path / "missing").render("x") is None
 
 
+def test_a_browser_that_times_out_is_run_once_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    calls: list[int] = []
+
+    def fake_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(1)
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired("browser", 1)
+        return subprocess.CompletedProcess(["browser"], 0, stdout="<body></body>", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(diagram_images_module, "_needs_no_sandbox", lambda: False)
+    assert ChromiumRenderer(Path("/bin/true")).render("x") is None  # no picture, but it ran twice
+    assert len(calls) == 2
+    calls.clear()
+
+    def always_times_out(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(1)
+        raise subprocess.TimeoutExpired("browser", 1)
+
+    monkeypatch.setattr(subprocess, "run", always_times_out)
+    assert ChromiumRenderer(Path("/bin/true")).render("x") is None
+    assert len(calls) == 2
+
+
 @pytest.mark.slow
 def test_a_real_browser_draws_japanese_labels(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(BROWSER_ENV)
