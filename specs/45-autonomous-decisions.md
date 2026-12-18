@@ -1,0 +1,74 @@
+# Spec 45 — Autonomous decisions: MasterBA decides what it produces
+
+Status: v0.1 (2026-12-18), from the owner's direction of 2026-12-18. Sources: [44-implementation-phase.md](44-implementation-phase.md), [07-change-management.md](07-change-management.md), [13-customer-questions.md](13-customer-questions.md), [15-phase-review-gates.md](15-phase-review-gates.md), [30-sensitive-data-guardrails.md](30-sensitive-data-guardrails.md).
+
+## Goal
+
+MasterBA is autonomous by nature. The owner's rule, binding for every stage:
+
+> Decisions about **building MasterBA** (specs, harness design, merges) are the owner's. Decisions about **what MasterBA produces in a run** (the APIs of the generated app, CSV headings, authorisation fixes, Decision Records) are MasterBA's. They are never brought to the owner.
+
+Until now a run stopped for a human whenever it met a gap: a design that did not say enough, a coder question, a gate that kept failing. Spec 44's live runs (RUN-0025) showed the cost: each stop was a message to the owner about something the team could decide from the documents. This spec makes the team decide, record why, and go on.
+
+## Non-goals
+
+- No change to who approves a **customer requirement**: BRD and SRS content comes from the customer; the team never rewrites a requirement.
+- No change to the phase review gates of spec 15: a human may still review a stage **after** its run.
+- No unattended deploy, no push to an outside host, no use of credentials the project does not hold.
+
+## 1. Who decides what
+
+| Kind of decision | Owner | Examples |
+|---|---|---|
+| How MasterBA is built or released | The owner | a spec, a harness design, merging a PR, the budget ceiling, model keys |
+| What a run produces and how it resolves its own problems | MasterBA | an API the design lacks, a CSV heading, a login or scope rule, an ambiguous screen, a failing gate, a slice plan that needs changing |
+| What the customer wants | The customer (through the question ledger of spec 13) | a requirement, a business rule that is not in the documents and has no safe default |
+
+When a gap falls in the third row and a safe default exists, the team takes the default, records it as an assumption (spec 13 section 6.1) and goes on; the question stays in the ledger for the customer.
+
+## 2. Autonomous Decision Records
+
+A gap in the design is settled by a Decision Record, like any change (spec 07), with these differences:
+
+- The **decision agent** (a strong-tier role) proposes the DR from the gap, the documents and the earlier DRs, and states the rationale in one paragraph. It is approved by `masterba:decision-agent`, recorded as the approver, and propagated by the normal propagation path (single or batch).
+- The DR carries `trigger = design_gap` and a `source` that names the run and the case or gate that exposed the gap.
+- **Fail closed.** A decision that touches access, money, personal data or the working-hours rules (for example DR-0014) may only make the system stricter or equal. It may never loosen a rule to make a test pass. A decision that would do so is refused and the case is reported as a known gap.
+- **Bounded.** At most `autonomous_dr_limit` DRs per run (default 10) and never one that removes a requirement, a screen or a test case. A run that reaches the limit finishes the stage with the remaining gaps listed.
+- Every autonomous DR is shown in the run report and in the dashboard under "decisions made by MasterBA", with its rationale, so the human reviews them after the run, not during it.
+
+## 3. What the team resolves by itself
+
+1. **A design gap** (the coder or a test needs an API, a field or a rule the design lacks): the decision agent writes the DR of section 2; the affected slices re-run (spec 44 section 9).
+2. **A question of the coder to the test writer or e2e writer** that they cannot settle: the decision agent answers with the document that decides it, or with the safe default recorded as an assumption.
+3. **A test that disagrees with the app** on a title, a format or a value the design does not fix: the app is right and the test is corrected (spec 44 10.19). If the design does fix it, the design is right and the code is corrected.
+4. **A code or test that goes beyond the design** (an API or a loosened rule nobody asked for): the gate of section 5 refuses it, or the decision agent records it as a DR when it is a real need.
+5. **A gate that keeps failing or a slice plan that no longer fits**: retry with the next group of failing cases, upgrade the model tier, then re-plan the slices of the affected contexts once, before the run stops.
+
+## 4. When a run still stops
+
+A run escalates only for: the token budget; a sandbox or model that cannot be reached; a step that needs a credential or an outward action the project has not been given; a safety limit of section 2; or no progress in two rounds in a row. The escalation message says which of these it is and what a human can do, and never asks about the content of the product.
+
+## 5. A gate against code beyond the design
+
+After each slice and after the system step, a deterministic gate lists the routes, exported types and rules the diff adds that no design item, test case or DR names (a new route not in the Detail Design, a regex or length limit wider than the item's field rule, a new role). Each finding is either covered by an autonomous DR (section 2) or the change is undone and the coder is told why. This turns "the coder added two APIs the design lacks" from a question for the owner into a gate result.
+
+## 6. A run environment that does not give false failures
+
+ST and IT run with a fixed clock inside the working hours of the project's calendar (a weekday morning in the project's time zone), so a login rule such as "staff may sign in 8:00 to 21:00 on weekdays" cannot fail a test because of when the run happens. The clock is an input of the sandbox step (`Settings`), recorded in the run report, and used only by the sandbox, never by the app's own configuration. Cases that need a service the project holds no key for (for example an external lookup API) are reported as `skipped: missing key`, not given to the coder.
+
+## 7. Delivery plan
+
+| PR | Content | Done when |
+|---|---|---|
+| 45.1 | `masterba:decision-agent`, `design_gap` DR trigger, `autonomous_dr_limit`, fail-closed check, propagation into the slices that re-run | A fake-model run settles a gap with a DR and re-runs only the affected slices |
+| 45.2 | Re-plan once and the escalation reasons of section 4 | A fake-model run re-plans after a stall and stops with a reason from the list |
+| 45.3 | The gate of section 5 | A diff with a route outside the design is undone or covered by a DR |
+| 45.4 | Fixed sandbox clock and `skipped: missing key` | An ST suite passes outside the working hours of the host |
+| 45.5 | Report and dashboard: "decisions made by MasterBA" | The run report and the tab 実装 list every autonomous DR with its rationale |
+
+## 8. Acceptance criteria
+
+1. A run that meets a design gap, a coder question or a failing gate finishes without a message to the owner, unless a reason of section 4 applies.
+2. Every decision the team made is a DR with an approver, a rationale and a source, and is listed in the run report.
+3. No autonomous DR loosens a rule of access, money, personal data or working hours.
+4. `uv run pytest`, `ruff`, `mypy` and `node --test` in `frontend/` pass.

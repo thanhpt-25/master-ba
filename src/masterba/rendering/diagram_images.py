@@ -198,13 +198,18 @@ class ChromiumRenderer:
             *args,
             (folder / "page.html").as_uri(),
         ]
-        try:
-            return subprocess.run(
-                command, capture_output=True, text=True, timeout=self.timeout, check=False
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            logger.warning("diagram not drawn: %s", exc)
-            return None
+        for attempt in (1, 2):
+            try:
+                return subprocess.run(
+                    command, capture_output=True, text=True, timeout=self.timeout, check=False
+                )
+            except subprocess.TimeoutExpired as exc:
+                # spec 34 section 1: a loaded machine may need a second run
+                logger.warning("diagram browser timed out (try %s): %s", attempt, exc)
+            except OSError as exc:
+                logger.warning("diagram not drawn: %s", exc)
+                return None
+        return None
 
     def render(self, source: str) -> bytes | None:
         with tempfile.TemporaryDirectory(prefix="masterba-diagram-") as tmp:
