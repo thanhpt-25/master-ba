@@ -29,6 +29,7 @@ from masterba.impl.changes import (
     write_baseline,
     write_slice_plan,
 )
+from masterba.impl.design_scope import design_scope
 from masterba.impl.index import assign_code_units
 from masterba.impl.report import build_report, record_results, write_report
 from masterba.impl.sandbox import Limits, Sandbox
@@ -178,6 +179,17 @@ def decision_texts(store: ProjectStore) -> tuple[str, ...]:
             text = " ".join(dr.decision.split())
             lines.append(f"{dr.id}: {text[:DECISION_LINE]}")
     return tuple(lines)
+
+
+def scope_texts(store: ProjectStore, inputs: Inputs, lines: dict[str, str]) -> list[str]:
+    """Every text that may name a route or a role (spec 45 section 5): design, cases, DRs."""
+    texts = list(lines.values())
+    for c in inputs.cases:
+        texts += [c.precondition, c.input, *c.steps, c.expected]
+    for dr in list_decision_records(store):
+        if dr.status in (DrStatus.APPROVED, DrStatus.PROPAGATED):
+            texts += [dr.description, dr.decision or ""]
+    return texts
 
 
 def documents_view(inputs: Inputs, lines: dict[str, str]) -> str:
@@ -592,6 +604,7 @@ def run_impl(
         tokens_by_role=tokens_by_role,
         change=brief,
         decisions=decision_texts(store),
+        scope=design_scope(scope_texts(store, inputs, lines)),
         links=design_links(inputs),
     )
     save(progress_of(done, stats, system.as_dict(), system_done, context))
