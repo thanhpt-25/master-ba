@@ -129,6 +129,11 @@
       "title": "Revision Mode",
       "type": "string"
     },
+    "sandbox_clock": {
+      "default": "auto",
+      "title": "Sandbox Clock",
+      "type": "string"
+    },
     "team_max_rounds": {
       "default": 3,
       "minimum": 1,
@@ -158,6 +163,11 @@
       ],
       "default": 100000,
       "title": "Team Token Budget"
+    },
+    "time_zone": {
+      "default": "Asia/Tokyo",
+      "title": "Time Zone",
+      "type": "string"
     }
   },
   "required": [

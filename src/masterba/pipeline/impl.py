@@ -8,7 +8,7 @@ and the system step with IT and ST (44.5). Reports follow.
 import datetime as dt
 import json
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +56,7 @@ from masterba.models import (
     TestSpecContent,
 )
 from masterba.models.enums import CodeStage, DrStatus, ItemStatus, ReviewStage, TeamRunStatus
+from masterba.models.sandbox_clock import SandboxClock
 from masterba.pipeline.basic import DESIGN_DOC_ID, IT_DOC_ID, ST_DOC_ID
 from masterba.pipeline.detail import DETAIL_DOC_ID, UT_DOC_ID
 from masterba.pipeline.stage import Resume, document_exists
@@ -578,7 +579,10 @@ def run_impl(
         conventions=stack_conventions,
         checkpoint=checkpoint,
         max_attempts=config.impl_max_attempts,
-        limits=limits or Limits(),
+        limits=replace(
+            limits or Limits(),
+            clock=SandboxClock(config.sandbox_clock, config.time_zone),
+        ),
         stats=stats,
         tokens_by_model=tokens_by_model,
         language=config.document_language,

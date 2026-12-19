@@ -4,6 +4,13 @@
 # Playwright image (Node.js and the browsers of the ST step, from mcr.microsoft.com).
 FROM mcr.microsoft.com/playwright:v1.66.0-noble
 ENV CI=true NPM_CONFIG_UPDATE_NOTIFIER=false NPM_CONFIG_FUND=false NPM_CONFIG_AUDIT=false
+# libfaketime: IT and ST may run the system under test with its clock moved into the project's
+# working hours (spec 45 section 6); the library sits at one path whatever the architecture.
+RUN apt-get update && apt-get install -y --no-install-recommends libfaketime \
+    && rm -rf /var/lib/apt/lists/* && mkdir -p /usr/local/lib/faketime \
+    && ln -s "$(dpkg -L libfaketime | grep '/libfaketime.so.1$' | head -n 1)" \
+       /usr/local/lib/faketime/libfaketime.so.1 \
+    && test -e /usr/local/lib/faketime/libfaketime.so.1
 WORKDIR /opt/deps
 COPY scaffold/backend/package.json scaffold/backend/package-lock.json backend/
 COPY scaffold/frontend/package.json scaffold/frontend/package-lock.json frontend/
