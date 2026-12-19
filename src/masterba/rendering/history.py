@@ -31,6 +31,7 @@ TRIGGER_LABELS: dict[DrTrigger, str] = {
     DrTrigger.CLARIFICATION: "顧客回答反映",
     DrTrigger.KNOWLEDGE_CHANGE: "参照資料変更",
     DrTrigger.REVIEW_FEEDBACK: "レビュー指摘対応",
+    DrTrigger.DESIGN_GAP: "設計補完",
 }
 FIRST_SUMMARY = "初版作成"
 FIRST_REASON = "新規作成"

@@ -7,12 +7,13 @@ and the system step with IT and ST (44.5). Reports follow.
 
 import datetime as dt
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from masterba.agents.depth import depth_view
+from masterba.change.lifecycle import LifecycleError, approve_dr, new_dr
 from masterba.impl.agents import ArchitectDraft, propose_architecture
 from masterba.impl.architecture import (
     Architecture,
@@ -29,12 +30,13 @@ from masterba.impl.changes import (
     write_baseline,
     write_slice_plan,
 )
+from masterba.impl.decision import DECISION_AGENT, GapDecision, decide_gap, refusal, settleable
 from masterba.impl.design_scope import design_scope
 from masterba.impl.index import assign_code_units
 from masterba.impl.report import build_report, record_results, write_report
 from masterba.impl.sandbox import Limits, Sandbox
 from masterba.impl.stack import STACKS_DIR, StackProfile, conventions, load_profile
-from masterba.impl.tiers import ModelPicker, Role
+from masterba.impl.tiers import ModelPicker, Role, Tier, tier_model
 from masterba.impl.workspace import (
     add_context_folders,
     code_dir,
@@ -44,9 +46,10 @@ from masterba.impl.workspace import (
     scan_workspace,
     workspace_dir,
 )
-from masterba.llm import LLMOutputError
+from masterba.llm import LLMError, LLMOutputError
 from masterba.models import (
     BasicDesignContent,
+    DecisionRecord,
     DetailDesignContent,
     DomainModel,
     Slice,
@@ -56,7 +59,14 @@ from masterba.models import (
     TestCaseItem,
     TestSpecContent,
 )
-from masterba.models.enums import CodeStage, DrStatus, ItemStatus, ReviewStage, TeamRunStatus
+from masterba.models.enums import (
+    CodeStage,
+    DrStatus,
+    DrTrigger,
+    ItemStatus,
+    ReviewStage,
+    TeamRunStatus,
+)
 from masterba.models.sandbox_clock import SandboxClock
 from masterba.pipeline.basic import DESIGN_DOC_ID, IT_DOC_ID, ST_DOC_ID
 from masterba.pipeline.detail import DETAIL_DOC_ID, UT_DOC_ID
@@ -82,7 +92,9 @@ from masterba.trace_store import (
     get_config,
     get_decision_record,
     get_document,
+    known_nodes,
     list_decision_records,
+    save_decision_record,
     write_code_index,
 )
 from masterba.trace_store.git import commit_paths, restore_paths
@@ -110,6 +122,9 @@ class ImplResult:
     system: dict[str, Any] = field(default_factory=dict)
     report: str | None = None  # code/reports/RUN-####.json, relative to the project
     results_written: tuple[str, ...] = ()  # "DOC-TEST_UT-0001 v2"
+    # Spec 45: the DRs the decision agent made on the way, and a gap it could not settle.
+    decisions: tuple[str, ...] = ()
+    known_gap: str | None = None
 
 
 @dataclass(frozen=True)
@@ -686,7 +701,119 @@ def impl_summary(result: ImplResult) -> dict[str, Any]:
         "system": result.system,
         "report": result.report,
         "results_written": list(result.results_written),
+        "decisions": list(result.decisions),
+        "known_gap": result.known_gap,
     }
+
+
+# Spec 45 section 2: what the decision agent sees of the run that stopped.
+RUN_CONTEXT_MESSAGES = 12
+RUN_CONTEXT_LOGS = 3
+_LOG_KINDS = ("green-run", "code-gates", "red-run", "system-", "coder-files")
+
+
+def run_context(store: ProjectStore, run_id: str) -> list[str]:
+    """The last team messages and failure logs of a run, as the decision agent reads them."""
+    out: list[str] = []
+    run_dir = store.path / "runs" / run_id
+    mailbox = run_dir / "mailbox.json"
+    if mailbox.is_file():
+        messages = json.loads(mailbox.read_text(encoding="utf-8"))
+        for m in messages[-RUN_CONTEXT_MESSAGES:]:
+            out.append(f"{m.get('sender')} -> {m.get('to')} ({m.get('type')}): {m.get('body')}")
+    transcripts = run_dir / "transcripts"
+    if transcripts.is_dir():
+        logs = sorted(p for p in transcripts.iterdir() if any(k in p.name for k in _LOG_KINDS))
+        for path in logs[-RUN_CONTEXT_LOGS:]:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            out.append(f"{path.name}:\n{text[-3000:]}")
+    return out
+
+
+def _gap_dr(store: ProjectStore, decision: GapDecision, source: str) -> DecisionRecord:
+    """Record the agent's decision as an approved `design_gap` DR (spec 45 section 2)."""
+    dr = new_dr(store, DrTrigger.DESIGN_GAP, decision.description, decision.items)
+    approved, _ = approve_dr(
+        store, dr.id, DECISION_AGENT, decision.decision, rationale=decision.rationale
+    )
+    sourced = approved.model_copy(update={"source": source})
+    save_decision_record(store, sourced, "record the source of")
+    return sourced
+
+
+def propagator(
+    store: ProjectStore, templates_root: Path, picker: ModelPicker
+) -> Callable[[str], bool]:
+    """Propagate an autonomous DR like a human's: the standard tier revises, the strong reviews."""
+
+    from masterba.change.propagate import propagate_dr  # change.propagate imports pipeline
+
+    def propagate(dr_id: str) -> bool:
+        reviser = picker.factory(tier_model(Tier.STANDARD, picker.env))
+        reviewer = picker.factory(tier_model(Tier.STRONG, picker.env))
+        try:
+            propagate_dr(store, templates_root, dr_id, reviser, qa_llm=reviewer)
+        except LifecycleError:
+            return False
+        return get_decision_record(store, dr_id).status is DrStatus.PROPAGATED
+
+    return propagate
+
+
+def run_impl_autonomously(
+    store: ProjectStore,
+    picker: ModelPicker,
+    sandbox: Sandbox,
+    propagate: Callable[[str], bool],
+    **options: Any,
+) -> ImplResult:
+    """`run_impl`, then settle each design gap it stops on with a DR and go on (spec 45 s. 2.1).
+
+    `propagate` revises the documents for an approved DR and returns whether it reached
+    `propagated`. The loop ends when the run is done, a stop is not a gap (section 4), the agent
+    sees no gap, a fail-closed check refuses, or `autonomous_dr_limit` DRs were made.
+    """
+    result = run_impl(store, picker, sandbox, **options)
+    limit = get_config(store).autonomous_dr_limit
+    made: list[str] = []
+    gap: str | None = None
+    while result.status is TeamRunStatus.ESCALATED and settleable(result.escalations):
+        if len(made) >= limit:
+            gap = f"the limit of {limit} decision(s) of the decision agent was reached"
+            break
+        inputs = load_inputs(store)
+        lines = design_lines(inputs)
+        _, llm = picker.llm(Role.DECISION_AGENT)
+        try:
+            answer = decide_gap(
+                llm,
+                escalations=[*result.escalations, *run_context(store, result.run_id)],
+                documents=documents_view(inputs, lines),
+                decisions=decision_texts(store),
+            ).value
+        except LLMError as error:
+            gap = f"the decision agent gave no usable answer: {error}"
+            break
+        kinds = ("requirement", "item", "test_case")
+        known = {n for n, kind in known_nodes(store).items() if kind in kinds}
+        problem = refusal(answer, known)
+        if problem is not None:
+            gap = problem
+            break
+        source = f"{result.run_id}: " + "; ".join(result.escalations)[:500]
+        dr = _gap_dr(store, answer, source)
+        made.append(dr.id)
+        if not propagate(dr.id):
+            gap = f"{dr.id} was made but its propagation did not finish"
+            break
+        try:
+            result = run_impl(
+                store, picker, sandbox, **{**options, "resume": None, "from_dr": dr.id}
+            )
+        except (InvalidDocumentError, NothingToRerunError) as error:
+            gap = f"{dr.id} could not be applied to the code: {error}"
+            break
+    return replace(result, decisions=tuple(made), known_gap=gap)
 
 
 def _result(

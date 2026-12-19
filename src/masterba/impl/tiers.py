@@ -24,6 +24,8 @@ class Role(StrEnum):
     CODER = "coder"
     REVIEWER = "reviewer"
     E2E_WRITER = "e2e-writer"
+    # Spec 45: settles a gap in the design when a run escalates (between runs, not in a slice).
+    DECISION_AGENT = "decision-agent"
 
 
 ROLE_TIERS: dict[Role, Tier] = {
@@ -32,6 +34,7 @@ ROLE_TIERS: dict[Role, Tier] = {
     Role.CODER: Tier.STANDARD,
     Role.REVIEWER: Tier.STRONG,
     Role.E2E_WRITER: Tier.STANDARD,
+    Role.DECISION_AGENT: Tier.STRONG,
 }
 # Failed attempts of one role on one slice after which it moves to the strong tier.
 UPGRADE_AFTER = 2

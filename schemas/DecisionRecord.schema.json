@@ -17,7 +17,8 @@
         "defect",
         "clarification",
         "knowledge_change",
-        "review_feedback"
+        "review_feedback",
+        "design_gap"
       ],
       "title": "DrTrigger",
       "type": "string"
@@ -91,6 +92,18 @@
       ],
       "default": null,
       "title": "Rationale"
+    },
+    "source": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source"
     },
     "status": {
       "$ref": "#/$defs/DrStatus"
