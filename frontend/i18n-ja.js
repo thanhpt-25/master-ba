@@ -174,6 +174,7 @@ export const JA = {
   "Clarification": "確認事項の回答",
   "Knowledge change": "参考資料の変更",
   "Review feedback": "レビュー指摘",
+  "Design gap": "設計補完",
   "Impact is calculated when the record is approved. The documents listed on the record are the preview.": "影響範囲は承認時に算出します。ここに表示している成果物は見込みです。",
   "Documents that will be revised, in order": "修正する成果物（修正順）",
   "Depth": "深さ",

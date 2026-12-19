@@ -20,7 +20,13 @@ from masterba.impl.tiers import ModelPicker
 from masterba.llm import LLM
 from masterba.models import StackChoice
 from masterba.models.enums import TeamRunStatus
-from masterba.pipeline.impl import NothingToRerunError, impl_summary, run_impl, stack_of
+from masterba.pipeline.impl import (
+    NothingToRerunError,
+    impl_summary,
+    propagator,
+    run_impl_autonomously,
+    stack_of,
+)
 from masterba.pipeline.stage import Resume
 from masterba.trace_store import ProjectStore
 
@@ -122,10 +128,17 @@ def run_impl_cli(
         sys.stderr.write(f"masterba: error: {error}\n")
         return 1
     try:
-        result = run_impl(
+        picker = ModelPicker(llm_factory)
+        propagate = (
+            propagator(store, templates_root, picker)
+            if templates_root is not None
+            else (lambda _dr: False)
+        )
+        result = run_impl_autonomously(
             store,
-            ModelPicker(llm_factory),
+            picker,
             DockerSandbox(profile, tag, docker),
+            propagate,
             stack=choice,
             stacks_dir=stacks_dir,
             resume=Resume(args.resume) if args.resume else None,

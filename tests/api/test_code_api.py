@@ -203,8 +203,11 @@ def test_a_run_is_refused_without_a_stack_a_resumable_run_or_docker(
 def test_an_escalated_run_is_listed_with_its_slices_and_can_be_resumed(
     seeded_root: Path, frontend: Path
 ) -> None:
+    from masterba.impl.decision import GapDecision
+
+    no_gap = GapDecision(gap=False, description="", decision="", rationale="The code is wrong.")
     models = Models(
-        strong=[demo_architecture(), OK, code_for(2), code_for(2)],
+        strong=[demo_architecture(), OK, code_for(2), code_for(2), no_gap],
         std=[code_for(1), code_for(2), code_for(2)],
         light=[slice_tests(1), slice_tests(2)],
     )
@@ -222,6 +225,7 @@ def test_an_escalated_run_is_listed_with_its_slices_and_can_be_resumed(
     started = approver.post(f"{P}/stages/impl/run", json={"stack": NEST})
     job = wait_for(app, approver, started.json()["id"])
     assert job["status"] == "escalated" and job["result"]["status"] == "escalated"
+    assert "no design gap" in job["result"]["known_gap"]  # the decision agent was asked first
     [run_row] = viewer.get(f"{P}/code/runs").json()
     assert run_row["status"] == "escalated" and run_row["resumable"] is True
     assert [s["state"] for s in run_row["slices"]] == ["done", "escalated", "pending"]

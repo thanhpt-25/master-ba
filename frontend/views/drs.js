@@ -15,6 +15,7 @@ const TRIGGERS = {
   clarification: N_("Clarification"),
   knowledge_change: N_("Knowledge change"),
   review_feedback: N_("Review feedback"),
+  design_gap: N_("Design gap"),
 };
 // Triggers a person proposes by hand; the others come from answers, reviews and the knowledge base.
 const PROPOSABLE = ["requirement_change", "design_change", "defect", "clarification"];

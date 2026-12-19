@@ -34,8 +34,14 @@ from masterba.impl.tiers import ModelPicker
 from masterba.impl.workspace import code_dir
 from masterba.models import StackChoice
 from masterba.models.enums import DrStatus
-from masterba.pipeline import Resume, impl_summary, run_impl, start_problem
-from masterba.pipeline.impl import check_review, check_start, plan_dr
+from masterba.pipeline import Resume, impl_summary, start_problem
+from masterba.pipeline.impl import (
+    check_review,
+    check_start,
+    plan_dr,
+    propagator,
+    run_impl_autonomously,
+)
 from masterba.rendering.code_report import code_report_bytes, code_report_filename
 from masterba.review import ReviewError
 from masterba.trace_store import (
@@ -166,10 +172,12 @@ def _impl_work(
         if chosen is None:
             raise InvalidDocumentError("no stack chosen")
         profile = load_profile(STACKS_DIR, chosen.profile)
-        result = run_impl(
+        picker = ModelPicker(factory)
+        result = run_impl_autonomously(
             store,
-            ModelPicker(factory),
+            picker,
             sandbox_for(profile),
+            propagator(store, settings.templates, picker),
             stack=choice,
             stacks_dir=STACKS_DIR,
             resume=Resume(resume) if resume else None,

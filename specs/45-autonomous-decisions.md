@@ -36,6 +36,14 @@ A gap in the design is settled by a Decision Record, like any change (spec 07), 
 - **Bounded.** At most `autonomous_dr_limit` DRs per run (default 10) and never one that removes a requirement, a screen or a test case. A run that reaches the limit finishes the stage with the remaining gaps listed.
 - Every autonomous DR is shown in the run report and in the dashboard under "decisions made by MasterBA", with its rationale, so the human reviews them after the run, not during it.
 
+### 2.1 What PR 45.1 builds
+
+- **When.** After `run_impl` escalates, the run is not handed to a human yet. If the reason is one the team can settle (a slice that stays red, a gate that keeps failing, a test writer that cannot reach a valid red) the **decision agent** (`Role.DECISION_AGENT`, strong tier, prompt `agents/impl-decision.md`) reads the escalation, the design items, the test cases and the decisions in force, and answers with `submit_gap_decision`: whether this is a design gap, and if so a description, the decision, a one-paragraph rationale, the design items or requirements it touches (`items`), the guarded topics it touches (`access`, `money`, `personal_data`, `working_hours`) and its `effect` on them (`stricter`, `equal`, `looser`), and whether it removes anything. Reasons of section 4 (budget, sandbox, unreadable model answers) never reach the agent.
+- **Checked by code.** The decision is refused, and the run stops with the gap listed as a known gap, when its `effect` is `looser` on a guarded topic, when it removes a requirement, screen or test case, when it names no item or an item that does not exist, or when the run already made `autonomous_dr_limit` DRs (`ProjectConfig`, default 10; 0 turns the agent off). A decision whose text speaks of a guarded topic (roles, permissions, 権限, amounts, personal data, working hours) is treated as touching that topic whatever the agent says.
+- **Recorded and applied.** A kept decision becomes a DR with `trigger = design_gap`, approved by `masterba:decision-agent` with the agent's rationale, and `source` naming the run and the escalation. It is propagated through the normal path (`propagate_dr`, the same writers and QA as a human's DR), then `run_impl(from_dr=...)` re-runs only the affected slices (spec 44 sections 9 and 10.3). This repeats until the run is done, a reason of section 4 applies, the agent sees no gap, or a check refuses.
+- **Entry points.** `masterba run impl` and the dashboard's run job both go through this loop (`run_impl_autonomously`); the result lists the DRs it made (`decisions`).
+- **Not in 45.1.** Answering the coder's questions with the decision agent (section 3 item 2) and the dashboard list of section 2 (45.5).
+
 ## 3. What the team resolves by itself
 
 1. **A design gap** (the coder or a test needs an API, a field or a rule the design lacks): the decision agent writes the DR of section 2; the affected slices re-run (spec 44 section 9).

@@ -74,6 +74,8 @@ class DrTrigger(StrEnum):
     CLARIFICATION = "clarification"
     KNOWLEDGE_CHANGE = "knowledge_change"
     REVIEW_FEEDBACK = "review_feedback"
+    # Spec 45: a gap in the design settled by the decision agent during an implementation run.
+    DESIGN_GAP = "design_gap"
 
 
 class DrStatus(StrEnum):

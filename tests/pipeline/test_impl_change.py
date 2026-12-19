@@ -268,3 +268,93 @@ def test_a_dr_continues_a_run_that_escalated(chain: ProjectStore) -> None:
     assert "What changed" not in first_brief  # SL-02 never finished: a full red, as in a new run
     baseline = read_baseline(chain)
     assert baseline is not None and baseline.upstream[DETAIL] == 2
+
+
+def _stuck_on_slice_two(
+    strong: list[object], std: list[object], light: list[object]
+) -> tuple[Models, FakeSandbox]:
+    """SL-01 green, then SL-02 stays red for every attempt of the coder."""
+    models = Models(
+        strong=[demo_architecture(), OK, code_for(2), code_for(2), *strong],
+        std=[code_for(1), code_for(2), code_for(2), *std],
+        light=[slice_tests(1), slice_tests(2), *light],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1))
+    sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)))
+    for _ in range(4):
+        sandbox.add(
+            run(SandboxStep.TYPECHECK), run(SandboxStep.LINT), run(UNIT, passed=ut(1), failed=ut(2))
+        )
+    return models, sandbox
+
+
+def _gap(**update: object) -> object:
+    from masterba.impl.decision import GapDecision
+
+    return GapDecision(
+        gap=True,
+        description="The design does not say how long the reset link lives.",
+        decision="The reset link expires after 5 minutes.",
+        rationale="The SRS asks for a short-lived link; 5 minutes is the usual value.",
+        items=[d(3)],
+    ).model_copy(update=update)
+
+
+def test_the_decision_agent_settles_a_gap_and_the_run_goes_on(chain: ProjectStore) -> None:
+    """Spec 45 section 2.1: escalation, DR by the agent, propagation, re-run, done."""
+    from masterba.change.lifecycle import mark_propagated
+    from masterba.pipeline.impl import run_impl_autonomously
+    from masterba.trace_store import get_decision_record
+
+    models, sandbox = _stuck_on_slice_two(
+        strong=[_gap(), OK, OK],
+        std=[code_for(2), code_for(3, "order-history")],
+        light=[slice_tests(2), slice_tests(3, "order-history"), e2e_tests()],
+    )
+    sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3), *system_green())
+    propagated: list[str] = []
+
+    def propagate(dr_id: str) -> bool:
+        change_password_reset(chain)  # what the document writers would revise
+        mark_propagated(chain, get_decision_record(chain, dr_id))
+        propagated.append(dr_id)
+        return True
+
+    result = run_impl_autonomously(chain, models.picker(), sandbox, propagate, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.decisions == ("DR-0001",) and propagated == ["DR-0001"]
+    assert sorted(result.done) == ["SL-01", "SL-02", "SL-03"]
+    dr = get_decision_record(chain, "DR-0001")
+    assert dr.trigger is DrTrigger.DESIGN_GAP and dr.approver == "masterba:decision-agent"
+    assert dr.decision == "The reset link expires after 5 minutes."
+    assert dr.rationale and dr.source and dr.source.startswith(result.run_id)
+    asked = [c for c in models.fakes["strong"].calls if "## Why the run stopped" in c.user]
+    assert len(asked) == 1 and "still not green" in asked[0].user
+
+
+@pytest.mark.parametrize(
+    ("answer", "limit", "gap"),
+    [
+        (_gap(decision="Every role may reset any password.", effect="looser"), 10, "loosen"),
+        (_gap(gap=False, rationale="The code is wrong, not the design."), 10, "no design gap"),
+        (_gap(), 0, "limit of 0"),
+    ],
+)
+def test_a_refused_decision_stops_the_run_with_the_gap_listed(
+    chain: ProjectStore, answer: object, limit: int, gap: str
+) -> None:
+    from masterba.pipeline.impl import run_impl_autonomously
+    from masterba.trace_store import get_config, list_decision_records, set_config
+
+    set_config(chain, get_config(chain).model_copy(update={"autonomous_dr_limit": limit}))
+    models, sandbox = _stuck_on_slice_two(strong=[answer], std=[], light=[])
+
+    def propagate(dr_id: str) -> bool:
+        raise AssertionError("nothing may be propagated")
+
+    result = run_impl_autonomously(chain, models.picker(), sandbox, propagate, stack=NEST)
+    assert result.status is TeamRunStatus.ESCALATED
+    assert result.decisions == () and result.known_gap is not None and gap in result.known_gap
+    assert list_decision_records(chain) == []

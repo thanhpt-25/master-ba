@@ -97,6 +97,8 @@ class DecisionRecord(FrozenModel):
     affected_documents: list[DocId]
     status: DrStatus
     approver: str | None = None
+    # Spec 45: where an autonomous DR came from (the run and the escalation that exposed the gap).
+    source: str | None = None
 
     @model_validator(mode="after")
     def _approval_fields(self) -> Self:
@@ -193,6 +195,9 @@ class ProjectConfig(FrozenModel):
     # them, "real" keeps it, an ISO time with its offset fixes where it starts.
     time_zone: str = "Asia/Tokyo"
     sandbox_clock: str = "auto"
+    # Spec 45 section 2: Decision Records the decision agent may make in one implementation run
+    # (0 turns it off: an escalation then stops the run as before).
+    autonomous_dr_limit: int = Field(default=10, ge=0, le=50)
 
     @field_validator("time_zone")
     @classmethod
