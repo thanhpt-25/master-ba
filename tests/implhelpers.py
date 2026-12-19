@@ -124,20 +124,32 @@ def run(
     passed: Iterable[str] = (),
     failed: Iterable[str] = (),
     exit_code: int | None = None,
+    skipped: Iterable[str] = (),
 ) -> SandboxResult:
-    cases = [
-        CaseOutcome(name=f"{tc} works", classname="unit", result=TestResult.PASSED, tc_ids=(tc,))
-        for tc in passed
-    ] + [
-        CaseOutcome(
-            name=f"{tc} works",
-            classname="unit",
-            result=TestResult.FAILED,
-            message="expected 2",
-            tc_ids=(tc,),
-        )
-        for tc in failed
-    ]
+    cases = (
+        [
+            CaseOutcome(
+                name=f"{tc} works", classname="unit", result=TestResult.PASSED, tc_ids=(tc,)
+            )
+            for tc in passed
+        ]
+        + [
+            CaseOutcome(
+                name=f"{tc} works",
+                classname="unit",
+                result=TestResult.FAILED,
+                message="expected 2",
+                tc_ids=(tc,),
+            )
+            for tc in failed
+        ]
+        + [
+            CaseOutcome(
+                name=f"{tc} works", classname="unit", result=TestResult.SKIPPED, tc_ids=(tc,)
+            )
+            for tc in skipped
+        ]
+    )
     code = exit_code if exit_code is not None else (1 if list(failed) else 0)
     return SandboxResult(step=step, exit_code=code, cases=tuple(cases))
 
