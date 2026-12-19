@@ -44,6 +44,11 @@ A gap in the design is settled by a Decision Record, like any change (spec 07), 
 - **Entry points.** `masterba run impl` and the dashboard's run job both go through this loop (`run_impl_autonomously`); the result lists the DRs it made (`decisions`).
 - **Not in 45.1.** Answering the coder's questions with the decision agent (section 3 item 2) and the dashboard list of section 2 (45.5).
 
+### 2.2 What PR 45.5 builds
+
+- **The run report.** `CodeReport.decisions` lists the autonomous DRs of the run (approved by `masterba:decision-agent`, whose `source` names the run, or the DR the run applied): id, status, description, decision, rationale and source. `CodeReport.replanned` lists the slices the run split (section 4.1). The Excel report (`masterba export code-report`) gets a sheet MasterBAの判断 with the same rows, only when there is at least one.
+- **The dashboard.** `GET .../code/decisions` lists every autonomous DR of the project, newest first, with the same fields. The tab 実装 shows them in a panel "decisions made by MasterBA" (MasterBAの判断) with the rationale and a link to the DR, so a person reviews them after the run. A finished job's result and the run list show the decisions and the stop reason of section 4.
+
 ## 3. What the team resolves by itself
 
 1. **A design gap** (the coder or a test needs an API, a field or a rule the design lacks): the decision agent writes the DR of section 2; the affected slices re-run (spec 44 section 9).
