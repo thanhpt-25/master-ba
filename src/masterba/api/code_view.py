@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from masterba.impl.paths import path_problem
+from masterba.impl.report import autonomous_decisions
+from masterba.impl.stops import ADVICE, stop_reason
 from masterba.impl.workspace import code_dir, workspace_dir, workspace_files
 from masterba.models import CodeUnit
 from masterba.models.enums import ItemStatus
@@ -105,6 +107,7 @@ def runs(store: ProjectStore) -> list[dict[str, Any]]:
     """The `CODE` runs, newest first, with the state of each slice read from the checkpoint."""
     folder = store.path / "runs"
     out: list[dict[str, Any]] = []
+    made = autonomous_decisions(store)
     for path in sorted(folder.glob("RUN-????/team-summary.json"), reverse=True):
         summary = json.loads(path.read_text("utf-8"))
         if summary.get("stage") != "CODE":
@@ -149,9 +152,25 @@ def runs(store: ProjectStore) -> list[dict[str, Any]]:
                 "slices": rows,
                 "system_done": bool(progress.get("system_done")),
                 "resumable": escalated and checkpoint_path.is_file(),
+                # spec 45 section 2.2: what MasterBA decided for the run, and why it stopped
+                "decisions": [
+                    d.dr_id
+                    for d in made
+                    if (d.source or "").startswith(f"{summary.get('run_id')}:")
+                    or d.dr_id == summary.get("trigger")
+                ],
+                "replanned": list(progress.get("replanned") or []),
+                **_stop(summary.get("escalations") or [], escalated),
             }
         )
     return out
+
+
+def _stop(escalations: list[str], escalated: bool) -> dict[str, str]:
+    if not escalated:
+        return {}
+    reason = stop_reason(escalations)
+    return {"stop_reason": reason, "advice": ADVICE[reason]}
 
 
 def domain_model(store: ProjectStore) -> dict[str, Any] | None:

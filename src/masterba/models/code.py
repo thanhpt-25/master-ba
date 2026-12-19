@@ -10,7 +10,7 @@ from pydantic import Field, model_validator
 
 from masterba.models.base import FrozenModel
 from masterba.models.enums import ItemStatus
-from masterba.models.ids import BcId, CodeId, DomainRef, ItemRef, RunId, SliceId, TcId
+from masterba.models.ids import BcId, CodeId, DomainRef, DrId, ItemRef, RunId, SliceId, TcId
 
 
 class CodeKind(StrEnum):
@@ -196,6 +196,17 @@ class RtmRow(FrozenModel):
     result: str
 
 
+class AutonomousDecision(FrozenModel):
+    """A Decision Record the decision agent made and approved (spec 45 section 2.2)."""
+
+    dr_id: DrId
+    status: str
+    description: str
+    decision: str | None = None
+    rationale: str | None = None
+    source: str | None = None
+
+
 class CodeReport(FrozenModel):
     """`code/reports/RUN-####.json`: what one implementation run built and proved (spec 44 s. 9)."""
 
@@ -215,3 +226,6 @@ class CodeReport(FrozenModel):
     tokens_by_model: dict[str, int] = Field(default_factory=dict)
     tokens_by_role: dict[str, int] = Field(default_factory=dict)
     rtm: list[RtmRow] = Field(default_factory=list)
+    # Spec 45 section 2.2: the DRs MasterBA made for this run and the slices it split.
+    decisions: list[AutonomousDecision] = Field(default_factory=list)
+    replanned: list[SliceId] = Field(default_factory=list)

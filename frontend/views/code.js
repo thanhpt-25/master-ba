@@ -2,7 +2,7 @@
 
 import { append, badge, clear, empty, fmtTime, h, table } from "../dom.js";
 import { serverText } from "../api.js";
-import { t } from "../i18n.js";
+import { N_, t } from "../i18n.js";
 
 const LEVELS = ["UT", "IT", "ST"];
 const RESULTS = ["passed", "failed", "error", "skipped", "not_run"];
@@ -59,6 +59,20 @@ export function optionsOf(profile, saved) {
   return Object.entries(profile.options ?? {}).map(([key, option]) => ({ key, label: option.label, values: option.values, value: saved?.options?.[key] ?? option.values[0] }));
 }
 
+// Spec 45 section 4: the reason a run stopped, shown with what a person can do.
+export const STOP_REASONS = {
+  budget: N_("Token budget"),
+  unreachable: N_("Sandbox or model unreachable"),
+  credential: N_("Missing key or credential"),
+  safety_limit: N_("Safety limit"),
+  no_progress: N_("No progress"),
+};
+
+export function stopLine(result) {
+  if (!result?.stop_reason) return null;
+  return { reason: t(STOP_REASONS[result.stop_reason] ?? result.stop_reason), advice: result.advice ? serverText(result.advice) : "" };
+}
+
 // ---- views ----
 
 function jobPanel(job) {
@@ -70,8 +84,30 @@ function jobPanel(job) {
     h("p", { class: "muted" }, job.finished ? t("Started {start}, finished {end}", { start: fmtTime(job.started), end: fmtTime(job.finished) }) : t("Started {start}", { start: fmtTime(job.started) })),
     job.error ? h("p", { class: "error", role: "alert" }, job.error) : null,
     job.result?.escalations?.length ? h("div", {}, h("h3", {}, t("Escalated because")), h("ul", {}, job.result.escalations.map((e) => h("li", {}, e)))) : null,
+    stopPanel(stopLine(job.result), job.result?.known_gap),
     h("pre", { class: "log", tabindex: "0", "aria-label": t("Job log") }, job.log.length ? job.log.join("\n") : t("Waiting for the first message…")),
   );
+}
+
+function stopPanel(stop, gap) {
+  if (!stop) return null;
+  return h("div", { class: "notice", role: "status" },
+    h("p", {}, h("strong", {}, t("Stop reason: {reason}", { reason: stop.reason }))),
+    gap ? h("p", {}, t("Known gap: {gap}", { gap })) : null,
+    stop.advice ? h("p", { class: "muted" }, t("What you can do: {advice}", { advice: stop.advice })) : null);
+}
+
+// Spec 45 section 2.2: the Decision Records MasterBA made itself, reviewed after the run.
+function decisionsPanel(pid, decisions) {
+  if (!decisions.length) return null;
+  const rows = decisions.map((d) => [
+    h("a", { href: `#/p/${pid}/drs/${d.dr_id}` }, h("code", {}, d.dr_id)),
+    badge(d.status), d.decision ?? d.description, d.rationale ?? "", d.source ?? "",
+  ]);
+  return h("section", { class: "panel", "aria-labelledby": "decisions-title" },
+    h("h2", { id: "decisions-title" }, t("Decisions made by MasterBA")),
+    h("p", { class: "muted" }, t("MasterBA settled these design gaps itself during a run; review them and change them with a new record if needed.")),
+    table([t("Record"), t("Status"), t("Decision"), t("Rationale"), t("Raised by run")], rows, t("Decisions made by MasterBA")));
 }
 
 function stackPanel(state, picked, canAct, redraw) {
@@ -214,7 +250,8 @@ export async function render({ main, api, params, me, toast }) {
     const changes = await api.get(`${pidPath}/code/changes`).catch(() => []);
     const report = await api.get(`${pidPath}/code/report`).catch(() => null);
     const model = await api.get(`${pidPath}/code/domain-model`).catch(() => null);
-    return { state, runs, job, files, report, model, changes };
+    const decisions = await api.get(`${pidPath}/code/decisions`).catch(() => []);
+    return { state, runs, job, files, report, model, changes, decisions };
   }
 
   async function applyChange(drId) {
@@ -254,6 +291,8 @@ export async function render({ main, api, params, me, toast }) {
       !canAct ? h("p", { class: "muted" }, t("Only an approver can start a run.")) : null,
       blocked && !resumable && reason ? h("p", { class: "muted", role: "status" }, reason) : null,
       changesPanel(data.changes, canAct, active, applyChange),
+      !data.job && data.runs[0] ? stopPanel(stopLine(data.runs[0]), null) : null,
+      decisionsPanel(pid, data.decisions),
       stackPanel(data.state, picked, canAct, draw),
       jobPanel(data.job),
       h("section", { class: "panel", "aria-labelledby": "slices-title" }, h("h2", { id: "slices-title" }, t("Slices")), sliceTable(data.runs[0])),

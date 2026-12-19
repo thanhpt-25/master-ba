@@ -1,5 +1,67 @@
 {
   "$defs": {
+    "AutonomousDecision": {
+      "additionalProperties": false,
+      "description": "A Decision Record the decision agent made and approved (spec 45 section 2.2).",
+      "properties": {
+        "decision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Decision"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "dr_id": {
+          "pattern": "^DR-\\d{4}$",
+          "title": "Dr Id",
+          "type": "string"
+        },
+        "rationale": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rationale"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "dr_id",
+        "status",
+        "description"
+      ],
+      "title": "AutonomousDecision",
+      "type": "object"
+    },
     "CaseReport": {
       "additionalProperties": false,
       "description": "One test case in a run's report: its result, its test files and the code it covers.",
@@ -199,6 +261,13 @@
       "title": "Coverage Min",
       "type": "number"
     },
+    "decisions": {
+      "items": {
+        "$ref": "#/$defs/AutonomousDecision"
+      },
+      "title": "Decisions",
+      "type": "array"
+    },
     "options": {
       "additionalProperties": {
         "type": "string"
@@ -209,6 +278,14 @@
     "profile": {
       "title": "Profile",
       "type": "string"
+    },
+    "replanned": {
+      "items": {
+        "pattern": "^SL-\\d{2}$",
+        "type": "string"
+      },
+      "title": "Replanned",
+      "type": "array"
     },
     "rtm": {
       "items": {

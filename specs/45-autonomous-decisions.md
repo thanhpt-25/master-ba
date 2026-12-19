@@ -44,6 +44,11 @@ A gap in the design is settled by a Decision Record, like any change (spec 07), 
 - **Entry points.** `masterba run impl` and the dashboard's run job both go through this loop (`run_impl_autonomously`); the result lists the DRs it made (`decisions`).
 - **Not in 45.1.** Answering the coder's questions with the decision agent (section 3 item 2) and the dashboard list of section 2 (45.5).
 
+### 2.2 What PR 45.5 builds
+
+- **The run report.** `CodeReport.decisions` lists the autonomous DRs of the run (approved by `masterba:decision-agent`, whose `source` names the run, or the DR the run applied): id, status, description, decision, rationale and source. `CodeReport.replanned` lists the slices the run split (section 4.1). The Excel report (`masterba export code-report`) gets a sheet MasterBAの判断 with the same rows, only when there is at least one.
+- **The dashboard.** `GET .../code/decisions` lists every autonomous DR of the project, newest first, with the same fields. The tab 実装 shows them in a panel "decisions made by MasterBA" (MasterBAの判断) with the rationale and a link to the DR, so a person reviews them after the run. A finished job's result and the run list show the decisions and the stop reason of section 4.
+
 ## 3. What the team resolves by itself
 
 1. **A design gap** (the coder or a test needs an API, a field or a rule the design lacks): the decision agent writes the DR of section 2; the affected slices re-run (spec 44 section 9).
@@ -55,6 +60,11 @@ A gap in the design is settled by a Decision Record, like any change (spec 07), 
 ## 4. When a run still stops
 
 A run escalates only for: the token budget; a sandbox or model that cannot be reached; a step that needs a credential or an outward action the project has not been given; a safety limit of section 2; or no progress in two rounds in a row. The escalation message says which of these it is and what a human can do, and never asks about the content of the product.
+
+### 4.1 What PR 45.2 builds
+
+- **Re-plan once.** When a slice stops because it made no progress (still red after the coder's attempts, a gate that keeps failing, blockers that stay, a test writer that cannot reach a valid red) and the decision agent sees no design gap in it, the run does not stop yet. The architect (strong tier, prompt `agents/impl-split.md`, tool `submit_slice_split`) splits that slice into two to four smaller slices, with the stop and the slice's documents in front of it. Code checks the split: together the parts hold exactly the slice's test cases, each once, and every one of its design items (an item may be shared by parts that each build a piece of it); they use only the slice's domain elements; a part depends only on the slice's own dependencies or on earlier parts. The parts get new ids after the highest one, take the slice's place in the plan, and a later slice that depended on the slice depends on all parts. The finished slices and their code stay as they are; the run resumes from its last checkpoint. A split that fails its check three times, or a second stall after a split, stops the run with `no_progress`. A run re-plans at most once (`ImplProgress.replanned`), across resumes.
+- **The reasons of section 4.** Every escalated run names one stop reason and what a person can do about it, in the CLI output and the job result (`stop_reason`, `advice`): `budget` (raise `impl_token_budget`, then resume), `unreachable` (the sandbox, Docker or the model gateway could not be used: check them with `masterba doctor`, then resume), `credential` (a step needs a key or credential the project does not hold), `safety_limit` (a decision was refused by the fail-closed checks of section 2, or `autonomous_dr_limit` was reached: review the known gap and the autonomous DRs), `no_progress` (the run re-planned and still made no progress). The advice never asks about the content of the product.
 
 ## 5. A gate against code beyond the design
 

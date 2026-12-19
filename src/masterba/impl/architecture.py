@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from pydantic import ValidationError
 
-from masterba.impl.agents import ArchitectDraft, LeftOut
+from masterba.impl.agents import ArchitectDraft, LeftOut, SliceSplit
 from masterba.models import (
     BasicDesignItem,
     BoundedContext,
@@ -207,6 +207,66 @@ def check_architecture(
         elif len(placed[tc]) > 1:
             errors.append(f"{tc} is in {len(placed[tc])} slices {placed[tc]}; it must be in one")
     return errors
+
+
+def apply_split(
+    plan: SlicePlan, slice_id: str, split: SliceSplit
+) -> tuple[SlicePlan | None, list[str]]:
+    """Put the parts of a stalled slice in its place (spec 45 section 4.1); errors or the plan.
+
+    The parts hold exactly the slice's test cases (each once) and every one of its design items
+    (an item may be in several parts), use only its domain elements, and depend on its own
+    dependencies or on earlier parts. They get new ids after the highest; a later slice that
+    depended on the slice depends on every part.
+    """
+    found = [s for s in plan.slices if s.id == slice_id]
+    if not found:
+        return None, [f"{slice_id} is not in the slice plan"]
+    old = found[0]
+    errors: list[str] = []
+    placed = Counter(tc for part in split.parts for tc in part.test_ids)
+    errors += [f"{tc} is in no part" for tc in old.test_ids if not placed[tc]]
+    errors += [f"{tc} is in {n} parts; it must be in one" for tc, n in placed.items() if n > 1]
+    errors += [f"{tc} is not a test case of {slice_id}" for tc in placed if tc not in old.test_ids]
+    refs = {r for part in split.parts for r in part.design_refs}
+    errors += [f"{r} is in no part" for r in old.design_refs if r not in refs]
+    errors += [f"{r} is not a design item of {slice_id}" for r in refs if r not in old.design_refs]
+    elements = {e for part in split.parts for e in part.elements}
+    errors += [
+        f"{e} is not a domain element of {slice_id}" for e in elements if e not in old.domain_refs
+    ]
+    for number, part in enumerate(split.parts, start=1):
+        later = [d for d in part.depends_on if not 1 <= d < number]
+        if later:
+            errors.append(f"part {number} depends on positions {later}, not earlier parts")
+    if errors:
+        return None, errors
+    top = max(int(s.id.split("-")[1]) for s in plan.slices)
+    ids = [f"SL-{top + n:02d}" for n in range(1, len(split.parts) + 1)]
+    parts = [
+        Slice(
+            id=ids[n],
+            title=part.title,
+            domain_refs=list(dict.fromkeys(part.elements)),
+            design_refs=list(dict.fromkeys(part.design_refs)),
+            test_ids=list(dict.fromkeys(part.test_ids)),
+            depends_on=[*old.depends_on, *(ids[d - 1] for d in dict.fromkeys(part.depends_on))],
+        )
+        for n, part in enumerate(split.parts)
+    ]
+    slices: list[Slice] = []
+    for item in plan.slices:
+        if item.id == slice_id:
+            slices += parts
+        elif slice_id in item.depends_on:
+            depends = [d for d in item.depends_on if d != slice_id]
+            slices.append(item.model_copy(update={"depends_on": [*depends, *ids]}))
+        else:
+            slices.append(item)
+    try:
+        return SlicePlan(slices=slices), []
+    except ValidationError as error:
+        return None, [f"invalid split: {e['msg']}" for e in error.errors()]
 
 
 def _mermaid_name(element: DomainElement) -> str:
