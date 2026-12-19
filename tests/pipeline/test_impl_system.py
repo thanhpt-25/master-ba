@@ -1,6 +1,7 @@
 """The system step after the last slice: e2e writer, IT and ST, fixes by the coder (spec 44 4.6)."""
 
 import json
+from dataclasses import replace
 
 from implhelpers import (
     IT_IDS,
@@ -386,3 +387,24 @@ def test_a_type_error_inside_a_test_file_goes_back_to_the_test_writer(
     assert result.status is TeamRunStatus.DONE, result.escalations
     assert len(models.fakes["light"].calls) == 5
     assert "fails inside the test files" in models.fakes["light"].calls[4].user
+
+
+def test_the_moved_clock_reaches_the_coder_and_the_report(chain: ProjectStore) -> None:
+    """Spec 45 section 6: the project's clock policy goes to the sandbox, its time to the report."""
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[*SLICE_CODE, fix()],
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    moved = "2026-12-18T01:00:00+00:00"
+    failing = replace(run(IT, passed=IT_IDS[1:], failed=IT_IDS[:1]), clock=moved)
+    sandbox.add(failing, replace(run(ST, passed=ST_IDS), clock=moved))
+    sandbox.add(*green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert {limits.clock.policy for _, _, limits in sandbox.calls} == {"auto"}
+    assert {limits.clock.time_zone for _, _, limits in sandbox.calls} == {"Asia/Tokyo"}
+    assert result.system["clock"] == moved
+    brief = models.fakes["std"].calls[3].user
+    assert f"clock started at {moved} (UTC)" in brief

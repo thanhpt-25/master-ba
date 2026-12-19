@@ -39,6 +39,7 @@ from masterba.impl.code_gates import (
     is_test_file,
     snapshot,
 )
+from masterba.impl.design_scope import DesignScope, check_scope
 from masterba.impl.paths import layer_of
 from masterba.impl.review import (
     MAX_REVIEW_ROUNDS,
@@ -173,6 +174,8 @@ class ImplContext:
     decisions: tuple[str, ...] = ()
     # Trace links of the design items: item to what it realizes or refines (spec 44 10.18).
     links: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # The routes and role codes the documents name (spec 45 section 5): the scope gate.
+    scope: DesignScope = field(default_factory=DesignScope)
 
 
 def decision_lines(ctx: ImplContext) -> list[str]:
@@ -377,14 +380,23 @@ def slice_brief(ctx: ImplContext, item: Slice, extra_files: Sequence[str] = ()) 
     return "\n".join(lines)
 
 
+SCOPE_RULE = (
+    "SCOPE (gate): add no HTTP route and no role code that the Detail Design, a test case or "
+    "a decision in force does not name, and never widen who may call a route to make a test pass"
+)
+
+
 def review_rules(ctx: ImplContext) -> str:
     """The blocking checks of the review, shown to the coder before its first answer (10.6)."""
-    return "\n".join(
+    rules = [
         f"- {c.id}: {c.text}"
         for checklist in ctx.checklists
         for c in checklist.checks
         if c.severity == "blocking"
-    )
+    ]
+    # Spec 45 section 5: a gate, not a review check, but the coder must know it first.
+    rules.append(f"- {SCOPE_RULE}")
+    return "\n".join(rules)
 
 
 def _screen_lines(ctx: ImplContext, item: Slice) -> list[str]:
@@ -658,6 +670,7 @@ def _gates(ctx: ImplContext, state: _SliceState) -> GateReport:
     )
     report.extend(check_secrets(workspace, profile, touched))
     report.extend(check_size(workspace, profile, touched))
+    report.extend(check_scope(workspace, profile, touched, state.before, ctx.scope))
     if report.passed:
         coverage = run_step(ctx, SandboxStep.COVERAGE)
         report.extend(check_coverage(profile, coverage, touched, failure_text(coverage)))

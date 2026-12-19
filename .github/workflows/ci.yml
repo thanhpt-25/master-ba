@@ -11,7 +11,8 @@ permissions:
 jobs:
   quick:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # The quick tests take about 9 to 10 minutes on a hosted runner (2026-12-19).
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.3

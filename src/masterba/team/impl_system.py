@@ -84,6 +84,8 @@ class SystemStats:
     # The last IT and ST runs: case id -> result.
     results: dict[str, str] = field(default_factory=dict)
     advisories: list[str] = field(default_factory=list)
+    # The UTC time the last IT or ST step's clock started at, when it was moved (spec 45 s. 6).
+    clock: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -95,6 +97,7 @@ class SystemStats:
             "gate_failures": self.gate_failures,
             "results": dict(self.results),
             "advisories": list(self.advisories),
+            "clock": self.clock,
         }
 
     def advise(self, lines: Sequence[str]) -> None:
@@ -457,6 +460,8 @@ def _run(
         if not wanted:
             continue
         result = run_step(ctx, step)
+        if result.clock is not None:
+            stats.clock = result.clock
         by_tc = result.results_by_tc()
         stats.results.update({tc: str(by_tc.get(tc) or "not run") for tc in wanted})
         missing = [tc for tc in wanted if by_tc.get(tc) is not TestResult.PASSED]
@@ -464,6 +469,11 @@ def _run(
             continue
         failing += missing
         text = failure_text(result)
+        if result.clock is not None:
+            text = (
+                f"The system under test ran with its clock started at {result.clock} (UTC), "
+                "inside the project's working hours; do not change code for the time.\n" + text
+            )
         ctx.team.log(f"system-{step.value}", text)
         if missing:
             text += "\nCases not passing: " + ", ".join(
