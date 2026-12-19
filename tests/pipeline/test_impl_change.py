@@ -1,6 +1,7 @@
 """A Decision Record re-runs only the slices it affects (spec 44 section 10.1)."""
 
 import datetime as dt
+import io
 
 import pytest
 
@@ -16,7 +17,7 @@ from implhelpers import (
     system_green,
     ut,
 )
-from masterba.impl.agents import CodeChanges, FileWrite
+from masterba.impl.agents import CodeChanges, FileChanges, FileWrite, SlicePart, SliceSplit
 from masterba.impl.changes import read_baseline, read_slice_plan
 from masterba.impl.sandbox import FakeSandbox, SandboxStep
 from masterba.models import DecisionRecord, DetailDesignContent, TestSpecContent
@@ -332,13 +333,25 @@ def test_the_decision_agent_settles_a_gap_and_the_run_goes_on(chain: ProjectStor
     assert dr.rationale and dr.source and dr.source.startswith(result.run_id)
     asked = [c for c in models.fakes["strong"].calls if "## Why the run stopped" in c.user]
     assert len(asked) == 1 and "still not green" in asked[0].user
+    # spec 45 section 2.2: the report and its workbook list the decision with its rationale
+    from openpyxl import load_workbook
+
+    from masterba.impl.report import get_report
+    from masterba.rendering.code_report import code_report_bytes
+
+    report = get_report(chain, result.run_id)
+    assert report is not None
+    [made] = report.decisions
+    assert made.dr_id == "DR-0001" and made.rationale == dr.rationale
+    book = load_workbook(io.BytesIO(code_report_bytes(chain, result.run_id)))
+    sheet = book["MasterBAの判断"]
+    assert "DR-0001" in [c.value for row in sheet.iter_rows() for c in row]
 
 
 @pytest.mark.parametrize(
     ("answer", "limit", "gap"),
     [
         (_gap(decision="Every role may reset any password.", effect="looser"), 10, "loosen"),
-        (_gap(gap=False, rationale="The code is wrong, not the design."), 10, "no design gap"),
         (_gap(), 0, "limit of 0"),
     ],
 )
@@ -358,3 +371,99 @@ def test_a_refused_decision_stops_the_run_with_the_gap_listed(
     assert result.status is TeamRunStatus.ESCALATED
     assert result.decisions == () and result.known_gap is not None and gap in result.known_gap
     assert list_decision_records(chain) == []
+    from masterba.pipeline.impl import impl_summary
+
+    assert impl_summary(result)["stop_reason"] == "safety_limit"
+
+
+def _parts(*ids: str) -> FileChanges:
+    """The tests of one part of the split SL-02: a unit file or an IT file."""
+    unit = "\n".join(f"it('{tc} works', () => expect(1).toBe(2));" for tc in ids if "UT" in tc)
+    it = "\n".join(f"it('{tc} works', () => expect(1).toBe(2));" for tc in ids if "IT" in tc)
+    files = []
+    if unit:
+        files.append(FileWrite(path="backend/test/unit/access/reset.spec.ts", content=unit))
+    if it:
+        files.append(FileWrite(path="backend/test/it/reset.it-spec.ts", content=it))
+    return FileChanges(files=files)
+
+
+def _split() -> SliceSplit:
+    return SliceSplit(
+        parts=[
+            SlicePart(title="Reset token", design_refs=[d(3)], test_ids=["TC-UT-0003"]),
+            SlicePart(
+                title="Reset API", design_refs=[d(3)], test_ids=["TC-IT-0003"], depends_on=[1]
+            ),
+        ],
+        rationale="The domain rule first, then the API.",
+    )
+
+
+def test_a_stalled_slice_with_no_gap_is_split_once_and_the_run_goes_on(
+    chain: ProjectStore,
+) -> None:
+    """Spec 45 section 4.1: no gap, so the architect splits SL-02; the parts go green."""
+    from masterba.pipeline.impl import impl_summary, run_impl_autonomously
+
+    no_gap = _gap(gap=False, rationale="The code is wrong, not the design.")
+    models, sandbox = _stuck_on_slice_two(
+        strong=[no_gap, _split(), OK, OK, OK],
+        std=[code_for(2), code_for(2), code_for(3, "order-history")],
+        light=[
+            _parts("TC-UT-0003"),
+            _parts("TC-IT-0003"),
+            slice_tests(3, "order-history"),
+            e2e_tests(),
+        ],
+    )
+    sandbox.add(run(UNIT, passed=ut(1), failed=["TC-UT-0003"]), *green(1, 2))
+    sandbox.add(run(UNIT, passed=ut(1, 2)), *green(1, 2))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3), *system_green())
+
+    def propagate(dr_id: str) -> bool:
+        raise AssertionError("no DR is made")
+
+    result = run_impl_autonomously(chain, models.picker(), sandbox, propagate, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.replanned == ("SL-02",) and result.decisions == ()
+    assert result.slices == ("SL-01", "SL-04", "SL-05", "SL-03")
+    assert sorted(result.done) == ["SL-01", "SL-03", "SL-04", "SL-05"]
+    plan = read_slice_plan(chain)
+    assert plan is not None
+    assert [s.depends_on for s in plan.slices if s.id == "SL-05"] == [["SL-01", "SL-04"]]
+    asked = [c for c in models.fakes["strong"].calls if c.tool_name == "submit_slice_split"]
+    assert len(asked) == 1 and "still not green" in asked[0].user
+    assert "stop_reason" not in impl_summary(result)
+    from masterba.impl.report import get_report
+
+    report = get_report(chain, result.run_id)
+    assert report is not None and report.replanned == ["SL-02"] and report.decisions == []
+
+
+def test_a_second_stall_after_the_re_plan_stops_with_no_progress(chain: ProjectStore) -> None:
+    from masterba.pipeline.impl import impl_summary, run_impl_autonomously
+
+    no_gap = _gap(gap=False, rationale="The code is wrong, not the design.")
+    models, sandbox = _stuck_on_slice_two(
+        strong=[no_gap, _split(), code_for(2), code_for(2), no_gap],
+        std=[code_for(2), code_for(2), code_for(2)],
+        light=[_parts("TC-UT-0003")],
+    )
+    sandbox.add(run(UNIT, passed=ut(1), failed=["TC-UT-0003"]))
+    for _ in range(4):
+        sandbox.add(
+            run(SandboxStep.TYPECHECK),
+            run(SandboxStep.LINT),
+            run(UNIT, passed=ut(1), failed=["TC-UT-0003"]),
+        )
+
+    def propagate(dr_id: str) -> bool:
+        raise AssertionError("no DR is made")
+
+    result = run_impl_autonomously(chain, models.picker(), sandbox, propagate, stack=NEST)
+    assert result.status is TeamRunStatus.ESCALATED
+    assert result.replanned == ("SL-02",)
+    assert result.escalations[-1].startswith("SL-04: still not green")
+    summary = impl_summary(result)
+    assert summary["stop_reason"] == "no_progress" and "re-plan" in summary["advice"]

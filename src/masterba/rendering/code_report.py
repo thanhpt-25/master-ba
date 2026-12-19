@@ -81,6 +81,21 @@ RTM_COLUMNS = (
     ("結果", 10),
 )
 TOKEN_COLUMNS = (("区分", 10), ("役割・モデル", 40), ("トークン数", 14))
+DECISION_COLUMNS = (
+    ("No.", 6),
+    ("DR", 10),
+    ("状態", 12),
+    ("内容", 40),
+    ("判断", 40),
+    ("理由", 50),
+    ("発生元", 40),
+)
+DR_STATUS = {
+    "proposed": "提案",
+    "approved": "承認済",
+    "propagated": "反映済",
+    "closed": "完了",
+}
 
 
 def _summary(wb: Workbook, store: ProjectStore, report: CodeReport) -> None:
@@ -221,6 +236,24 @@ def code_report_workbook(store: ProjectStore, report: CodeReport) -> Workbook:
     ]
     tokens += [("モデル", k, v) for k, v in report.tokens_by_model.items()]
     _sheet(wb, store, "トークン", TOKEN_COLUMNS, tokens)
+    rows: list[tuple[str | int | None, ...]] = [
+        (
+            n,
+            r.dr_id,
+            DR_STATUS.get(r.status, r.status),
+            r.description,
+            r.decision,
+            r.rationale,
+            r.source,
+        )
+        for n, r in enumerate(report.decisions, start=1)
+    ]
+    rows += [
+        (len(rows) + n, None, "再計画", f"{slice_id} を分割", None, None, report.run_id)
+        for n, slice_id in enumerate(report.replanned, start=1)
+    ]
+    if rows:  # spec 45 section 2.2: only when MasterBA decided something
+        _sheet(wb, store, "MasterBAの判断", DECISION_COLUMNS, rows)
     return _fixed(wb)
 
 

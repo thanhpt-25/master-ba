@@ -14,6 +14,7 @@ from pydantic import Field
 
 from masterba.agents.requirements_analyst import load_system_prompt
 from masterba.impl.agents import PROMPTS
+from masterba.impl.stops import outside
 from masterba.llm import LLM, LLMResult
 from masterba.models.base import FrozenModel
 
@@ -22,12 +23,6 @@ DECISION_AGENT = "masterba:decision-agent"
 Topic = Literal["access", "money", "personal_data", "working_hours"]
 GUARDED: tuple[Topic, ...] = ("access", "money", "personal_data", "working_hours")
 
-# Section 4: the escalations that stop a run whatever the documents say.
-_NOT_A_GAP = re.compile(
-    r"token budget|budget would be exceeded|sandbox|docker|could not be read|unusable|"
-    r"no answer|gateway|rate limit|usage limit|timed out|cannot be reached",
-    re.IGNORECASE,
-)
 # Words that make a decision touch a guarded topic whatever the agent says it touches.
 _TOPIC_WORDS: dict[Topic, re.Pattern[str]] = {
     "access": re.compile(
@@ -64,7 +59,7 @@ class GapDecision(FrozenModel):
 
 def settleable(escalations: Sequence[str]) -> bool:
     """True when every reason of the stop may be a design gap (none of section 4)."""
-    return bool(escalations) and not any(_NOT_A_GAP.search(e) for e in escalations)
+    return bool(escalations) and not outside(escalations)
 
 
 def touched_topics(decision: GapDecision) -> set[Topic]:

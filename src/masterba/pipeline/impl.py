@@ -14,9 +14,10 @@ from typing import Any
 
 from masterba.agents.depth import depth_view
 from masterba.change.lifecycle import LifecycleError, approve_dr, new_dr
-from masterba.impl.agents import ArchitectDraft, propose_architecture
+from masterba.impl.agents import ArchitectDraft, SliceSplit, propose_architecture, split_slice
 from masterba.impl.architecture import (
     Architecture,
+    apply_split,
     assign_architecture,
     check_architecture,
     domain_model_markdown,
@@ -36,6 +37,7 @@ from masterba.impl.index import assign_code_units
 from masterba.impl.report import build_report, record_results, write_report
 from masterba.impl.sandbox import Limits, Sandbox
 from masterba.impl.stack import STACKS_DIR, StackProfile, conventions, load_profile
+from masterba.impl.stops import ADVICE, stalled_slice, stop_reason
 from masterba.impl.tiers import ModelPicker, Role, Tier, tier_model
 from masterba.impl.workspace import (
     add_context_folders,
@@ -125,6 +127,8 @@ class ImplResult:
     # Spec 45: the DRs the decision agent made on the way, and a gap it could not settle.
     decisions: tuple[str, ...] = ()
     known_gap: str | None = None
+    # Spec 45 section 4.1: the slices the run split after a stall.
+    replanned: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -416,6 +420,106 @@ def _architect(
     ]
 
 
+@dataclass(frozen=True)
+class Split:
+    """Re-plan a stalled slice on resume (spec 45 section 4.1): which one, and why it stopped."""
+
+    slice_id: str
+    reason: str
+
+
+def split_brief(architecture: Architecture, split: Split, lines: dict[str, str]) -> str:
+    """What the architect sees to split one slice: the stop, the slice, its lines, the plan."""
+    item = next(s for s in architecture.plan.slices if s.id == split.slice_id)
+    elements = {e.ref: e for e in architecture.model.elements()}
+    held = [
+        f"- {ref}: {lines.get(ref, '')}".rstrip(": ") for ref in [*item.design_refs, *item.test_ids]
+    ]
+    shown = [
+        f"- {ref} ({elements[ref].kind.value} {elements[ref].name})"
+        for ref in item.domain_refs
+        if ref in elements
+    ]
+    others = [
+        f"- {s.id} {s.title} (depends on {', '.join(s.depends_on) or 'nothing'})"
+        for s in architecture.plan.slices
+        if s.id != item.id
+    ]
+    return (
+        f"## Why the slice stopped\n\n{split.reason}\n\n"
+        f"## The slice\n\n{item.id} {item.title}; depends on "
+        f"{', '.join(item.depends_on) or 'nothing'}\n\n"
+        "### Its design items and test cases\n\n" + "\n".join(held) + "\n\n"
+        "### Its domain elements\n\n" + ("\n".join(shown) or "- (none)") + "\n\n"
+        "## The other slices\n\n" + ("\n".join(others) or "- (none)")
+    )
+
+
+def _split(
+    team: Team,
+    picker: ModelPicker,
+    architecture: Architecture,
+    split: Split,
+    lines: dict[str, str],
+    stack_conventions: str,
+    tokens_by_model: dict[str, int],
+    tokens_by_role: dict[str, int],
+) -> tuple[SlicePlan | None, list[str]]:
+    """Ask the architect to split a stalled slice, checked by code (spec 45 section 4.1)."""
+    if split.slice_id not in {s.id for s in architecture.plan.slices}:
+        return None, [f"the re-plan names {split.slice_id}, which is not in the slice plan"]
+    brief = split_brief(architecture, split, lines)
+    task = team.add_task(f"re-plan {split.slice_id}", "architect")
+    team.set_status(task, TaskStatus.IN_PROGRESS)
+    feedback: list[str] = []
+    for _ in range(ARCHITECT_ATTEMPTS):
+        team.begin_round()
+        if team.budget_exhausted():
+            return None, [f"token budget exhausted ({team.tokens_used}/{team.token_budget})"]
+        model, llm = picker.llm(Role.ARCHITECT)
+        try:
+            result = split_slice(
+                RecordingLLM(llm, team),
+                brief=brief,
+                conventions=stack_conventions,
+                feedback=feedback,
+            )
+        except LLMOutputError as error:
+            spent = error.input_tokens + error.output_tokens
+            team.charge(spent)
+            tokens_by_model[model] = tokens_by_model.get(model, 0) + spent
+            tokens_by_role["architect"] = tokens_by_role.get("architect", 0) + spent
+            feedback = ["your answer could not be read; call the tool with the full structure"]
+            continue
+        spent = result.input_tokens + result.output_tokens
+        team.charge(spent)
+        tokens_by_model[model] = tokens_by_model.get(model, 0) + spent
+        tokens_by_role["architect"] = tokens_by_role.get("architect", 0) + spent
+        answer: SliceSplit = result.value
+        plan, errors = apply_split(architecture.plan, split.slice_id, answer)
+        if plan is not None:
+            team.set_status(task, TaskStatus.DONE)
+            parts = [
+                s.id for s in plan.slices if s.id not in {i.id for i in architecture.plan.slices}
+            ]
+            team.post(
+                "architect",
+                "team",
+                MessageType.DONE,
+                None,
+                f"{split.slice_id} split into {', '.join(parts)} ({model}): {answer.rationale}"[
+                    :2000
+                ],
+            )
+            return plan, []
+        feedback = errors
+        team.post("gate", "architect", MessageType.FEEDBACK, None, "; ".join(errors)[:2000])
+    return None, [
+        f"no progress: the re-plan of {split.slice_id} failed its check {ARCHITECT_ATTEMPTS} "
+        "times: " + "; ".join(feedback[:5])
+    ]
+
+
 def _open(
     store: ProjectStore,
     upstream: dict[str, int],
@@ -459,6 +563,7 @@ def run_impl(
     limits: Limits | None = None,
     templates_root: Path | None = None,
     from_dr: str | None = None,
+    split: Split | None = None,
 ) -> ImplResult:
     """Run the implementation team; commits per green slice and once at the end.
 
@@ -585,6 +690,28 @@ def run_impl(
         )
     system = system_stats_from(saved_progress.system)
     system_done = saved_progress.system_done
+    replanned = tuple(saved_progress.replanned)
+    if split is not None:
+        if resume is None or split.slice_id in done:
+            raise InvalidDocumentError(f"{split.slice_id} can only be re-planned on a resume")
+        plan, reasons = _split(
+            team,
+            picker,
+            architecture,
+            split,
+            lines,
+            stack_conventions,
+            tokens_by_model,
+            tokens_by_role,
+        )
+        if plan is None:
+            team.escalate(reasons)
+            run = team.finish(TeamRunStatus.ESCALATED)
+            result = _result(team, run, profile, architecture, done, stats, tokens_by_model)
+            return replace(result, replanned=replanned)
+        architecture = Architecture(architecture.model, plan, architecture.left_out)
+        stats.pop(split.slice_id, None)
+        replanned = (*replanned, split.slice_id)
 
     def save(progress: ImplProgress) -> None:
         drafts = {"domain_model": architecture.model, "slice_plan": architecture.plan}
@@ -621,6 +748,7 @@ def run_impl(
         decisions=decision_texts(store),
         scope=design_scope(scope_texts(store, inputs, lines)),
         links=design_links(inputs),
+        replanned=replanned,
     )
     save(progress_of(done, stats, system.as_dict(), system_done, context))
     escalations = run_slices(context, done)
@@ -637,7 +765,7 @@ def run_impl(
         team.escalate(escalations)
         run = team.finish(TeamRunStatus.ESCALATED)
         result = _result(team, run, profile, architecture, done, stats, context.tokens_by_model)
-        return ImplResult(**{**result.__dict__, "system": system.as_dict()})
+        return replace(result, system=system.as_dict(), replanned=replanned)
     index = assign_code_units(get_code_index(store), scan_workspace(workspace, profile))
     index_path = write_code_index(store, index)
     run_at = dt.datetime.now(dt.UTC).replace(microsecond=0)
@@ -656,12 +784,15 @@ def run_impl(
         tokens_by_model=context.tokens_by_model,
         tokens_by_role=context.tokens_by_role,
         run_at=run_at,
+        trigger=team.trigger,
+        replanned=replanned,
     )
     report_file = write_report(store, report)
     baseline_file = write_baseline(store, team.run_id, inputs.versions)
     paths = [index_path, workspace, report_file, baseline_file]
-    if brief is not None:
+    if brief is not None or replanned:
         paths.append(write_slice_plan(store, architecture.plan))
+    if brief is not None:
         message = f"change {team.run_id} for {brief.dr_id} ({len(brief.redo)} slices re-run)"
     else:
         message = f"implement {team.run_id} ({profile.id}, {len(architecture.plan.slices)} slices)"
@@ -680,6 +811,7 @@ def run_impl(
             "system": system.as_dict(),
             "report": str(report_file.relative_to(store.path)),
             "results_written": tuple(f"{d} v{v}" for d, v in recorded),
+            "replanned": replanned,
         }
     )
 
@@ -703,7 +835,17 @@ def impl_summary(result: ImplResult) -> dict[str, Any]:
         "results_written": list(result.results_written),
         "decisions": list(result.decisions),
         "known_gap": result.known_gap,
+        "replanned": list(result.replanned),
+        **_stop(result),
     }
+
+
+def _stop(result: ImplResult) -> dict[str, str]:
+    """Spec 45 section 4: the reason of a stopped run and what a person can do about it."""
+    if result.status is not TeamRunStatus.ESCALATED:
+        return {}
+    reason = stop_reason(result.escalations, result.known_gap)
+    return {"stop_reason": reason, "advice": ADVICE[reason]}
 
 
 # Spec 45 section 2: what the decision agent sees of the run that stopped.
@@ -767,39 +909,60 @@ def run_impl_autonomously(
     propagate: Callable[[str], bool],
     **options: Any,
 ) -> ImplResult:
-    """`run_impl`, then settle each design gap it stops on with a DR and go on (spec 45 s. 2.1).
+    """`run_impl`, then settle each stop the team can settle and go on (spec 45 sections 2-4).
 
-    `propagate` revises the documents for an approved DR and returns whether it reached
-    `propagated`. The loop ends when the run is done, a stop is not a gap (section 4), the agent
-    sees no gap, a fail-closed check refuses, or `autonomous_dr_limit` DRs were made.
+    A design gap becomes a DR (`propagate` revises the documents for it and returns whether it
+    reached `propagated`), then the affected slices re-run. A slice that stalled with no gap in
+    it is split once by the architect (section 4.1). The loop ends when the run is done, a stop
+    is outside the team (section 4), a fail-closed check refuses, `autonomous_dr_limit` DRs were
+    made, or the run stalls again after its re-plan.
     """
     result = run_impl(store, picker, sandbox, **options)
     limit = get_config(store).autonomous_dr_limit
     made: list[str] = []
     gap: str | None = None
     while result.status is TeamRunStatus.ESCALATED and settleable(result.escalations):
+        problem: str | None
         if len(made) >= limit:
-            gap = f"the limit of {limit} decision(s) of the decision agent was reached"
-            break
-        inputs = load_inputs(store)
-        lines = design_lines(inputs)
-        _, llm = picker.llm(Role.DECISION_AGENT)
-        try:
-            answer = decide_gap(
-                llm,
-                escalations=[*result.escalations, *run_context(store, result.run_id)],
-                documents=documents_view(inputs, lines),
-                decisions=decision_texts(store),
-            ).value
-        except LLMError as error:
-            gap = f"the decision agent gave no usable answer: {error}"
-            break
-        kinds = ("requirement", "item", "test_case")
-        known = {n for n, kind in known_nodes(store).items() if kind in kinds}
-        problem = refusal(answer, known)
+            problem = f"the limit of {limit} decision(s) of the decision agent was reached"
+            answer = None
+        else:
+            inputs = load_inputs(store)
+            lines = design_lines(inputs)
+            _, llm = picker.llm(Role.DECISION_AGENT)
+            try:
+                answer = decide_gap(
+                    llm,
+                    escalations=[*result.escalations, *run_context(store, result.run_id)],
+                    documents=documents_view(inputs, lines),
+                    decisions=decision_texts(store),
+                ).value
+            except LLMError as error:
+                gap = f"the decision agent gave no usable answer: {error}"
+                break
+            kinds = ("requirement", "item", "test_case")
+            known = {n for n, kind in known_nodes(store).items() if kind in kinds}
+            problem = refusal(answer, known)
         if problem is not None:
+            stalled = stalled_slice(result.escalations)
+            if answer is not None and not answer.gap and stalled and not result.replanned:
+                # section 4.1: no gap in a stalled slice; split it once and go on
+                reason = "; ".join(result.escalations)[:2000]
+                result = run_impl(
+                    store,
+                    picker,
+                    sandbox,
+                    **{
+                        **options,
+                        "resume": Resume(result.run_id),
+                        "from_dr": None,
+                        "split": Split(stalled, reason),
+                    },
+                )
+                continue
             gap = problem
             break
+        assert answer is not None
         source = f"{result.run_id}: " + "; ".join(result.escalations)[:500]
         dr = _gap_dr(store, answer, source)
         made.append(dr.id)

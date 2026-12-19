@@ -21,7 +21,7 @@ from masterba.impl.docker_sandbox import (
     SandboxUnavailableError,
     ensure_image,
 )
-from masterba.impl.report import get_report
+from masterba.impl.report import autonomous_decisions, get_report
 from masterba.impl.sandbox import Sandbox
 from masterba.impl.stack import (
     STACKS_DIR,
@@ -252,6 +252,12 @@ def code_changes(store: Store) -> list[dict[str, Any]]:
         if change.affected or change.uncovered:
             out.append({**change.to_json(), "description": dr.description})
     return out
+
+
+@router.get("/projects/{pid}/code/decisions", dependencies=[Viewer])
+def code_decisions(store: Store) -> list[dict[str, Any]]:
+    """Every DR the decision agent made (spec 45 section 2.2), newest first."""
+    return [d.model_dump(mode="json") for d in autonomous_decisions(store)]
 
 
 @router.get("/projects/{pid}/code/runs", dependencies=[Viewer])

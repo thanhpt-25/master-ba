@@ -1,6 +1,7 @@
 """Public contract models."""
 
 from masterba.models.code import (
+    AutonomousDecision,
     BoundedContext,
     CaseReport,
     CodeIndex,
@@ -63,6 +64,7 @@ from masterba.models.review import Review, ReviewComment, ReviewedDocument
 __all__ = [
     "BoundedContext",
     "CaseReport",
+    "AutonomousDecision",
     "CodeReport",
     "RtmRow",
     "SliceReport",

@@ -30,6 +30,12 @@ export const SERVER_TEXT = [
   N_("no checkpoint for this slice"),
   N_("no code yet"),
   N_("nothing to re-run"),
+  // spec 45 section 4: the advice of a stopped implementation run (impl/stops.py ADVICE)
+  N_("raise impl_token_budget in the project settings, then resume the run"),
+  N_("check the sandbox, Docker and the model gateway with `masterba doctor`, then resume the run"),
+  N_("give the project the key or credential the step needs, then resume the run"),
+  N_("review the known gap and the decisions made by MasterBA in the run report; approve a Decision Record yourself or raise autonomous_dr_limit, then resume the run"),
+  N_("the team made no progress, after a re-plan where one was possible; review the run's log and where it stopped, then resume the run"),
   N_("no domain model yet"),
   N_("no such file"),
   N_("no such slice"),

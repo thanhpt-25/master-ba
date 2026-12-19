@@ -205,9 +205,16 @@ def test_an_escalated_run_is_listed_with_its_slices_and_can_be_resumed(
 ) -> None:
     from masterba.impl.decision import GapDecision
 
-    no_gap = GapDecision(gap=False, description="", decision="", rationale="The code is wrong.")
+    looser = GapDecision(
+        gap=True,
+        description="Staff cannot reset a password.",
+        decision="Every role may reset any password.",
+        rationale="It makes the test pass.",
+        items=["DOC-DETAIL_DESIGN-0001#item.3"],
+        effect="looser",
+    )
     models = Models(
-        strong=[demo_architecture(), OK, code_for(2), code_for(2), no_gap],
+        strong=[demo_architecture(), OK, code_for(2), code_for(2), looser],
         std=[code_for(1), code_for(2), code_for(2)],
         light=[slice_tests(1), slice_tests(2)],
     )
@@ -225,10 +232,14 @@ def test_an_escalated_run_is_listed_with_its_slices_and_can_be_resumed(
     started = approver.post(f"{P}/stages/impl/run", json={"stack": NEST})
     job = wait_for(app, approver, started.json()["id"])
     assert job["status"] == "escalated" and job["result"]["status"] == "escalated"
-    assert "no design gap" in job["result"]["known_gap"]  # the decision agent was asked first
+    assert "loosen" in job["result"]["known_gap"]  # the decision agent was asked first
+    assert job["result"]["stop_reason"] == "safety_limit" and job["result"]["advice"]
     [run_row] = viewer.get(f"{P}/code/runs").json()
     assert run_row["status"] == "escalated" and run_row["resumable"] is True
     assert [s["state"] for s in run_row["slices"]] == ["done", "escalated", "pending"]
+    assert run_row["stop_reason"] == "no_progress" and run_row["advice"]
+    assert run_row["decisions"] == [] and run_row["replanned"] == []
+    assert viewer.get(f"{P}/code/decisions").json() == []
     assert run_row["escalations"] == ["SL-02: still not green after 4 attempts of the coder"]
     diff = viewer.get(f"{P}/code/slice-diff", params={"run": run_row["run_id"], "slice": "SL-01"})
     assert diff.status_code == 200
@@ -290,3 +301,41 @@ def test_a_propagated_dr_is_listed_and_applied_through_the_api(
     assert sorted(triggers.values()) == ["DR-0001", "initial"]
     again = approver.post(f"{P}/stages/impl/run", json={"from_dr": "DR-0001"})
     assert again.status_code == 400 and "nothing to re-run" in again.json()["detail"]
+
+
+def test_the_decisions_made_by_masterba_are_listed(seeded_root: Path, frontend: Path) -> None:
+    """Spec 45 section 2.2: only DRs the decision agent approved, newest first."""
+    import datetime as dt
+
+    from implhelpers import d
+    from masterba.models import DecisionRecord
+    from masterba.models.enums import DrStatus, DrTrigger
+    from masterba.trace_store import add_decision_record
+
+    store = ProjectStore(seeded_root / "projects", "PRJ-001")
+    for number, approver in [
+        (1, "masterba:decision-agent"),
+        (2, "Neo"),
+        (3, "masterba:decision-agent"),
+    ]:
+        add_decision_record(
+            store,
+            DecisionRecord(
+                id=f"DR-{number:04d}",
+                date=dt.date(2026, 12, 19),
+                trigger=DrTrigger.DESIGN_GAP,
+                description=f"gap {number}",
+                decision=f"decision {number}",
+                rationale=f"why {number}",
+                impacted_items=[d(3)],
+                affected_documents=["DOC-DETAIL_DESIGN-0001"],
+                status=DrStatus.APPROVED,
+                approver=approver,
+                source=f"RUN-0001: SL-02: still not green ({number})",
+            ),
+        )
+    app = build(seeded_root, frontend, happy_models(), [happy_sandbox()])
+    share(app)
+    listed = sign_in(app, "viewer").get(f"{P}/code/decisions").json()
+    assert [r["dr_id"] for r in listed] == ["DR-0003", "DR-0001"]
+    assert listed[0]["rationale"] == "why 3" and listed[0]["status"] == "approved"
