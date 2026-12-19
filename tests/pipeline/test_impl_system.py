@@ -408,3 +408,18 @@ def test_the_moved_clock_reaches_the_coder_and_the_report(chain: ProjectStore) -
     assert result.system["clock"] == moved
     brief = models.fakes["std"].calls[3].user
     assert f"clock started at {moved} (UTC)" in brief
+
+
+def test_a_skipped_case_is_reported_and_not_given_to_the_coder(chain: ProjectStore) -> None:
+    """Spec 45 section 6: a case skipped for a missing key is not a failure to fix."""
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK], std=SLICE_CODE, light=[*SLICE_TESTS, e2e_tests()]
+    )
+    sandbox = slices_green()
+    sandbox.add(
+        run(IT, passed=IT_IDS),
+        run(ST, passed=ST_IDS[1:], skipped=ST_IDS[:1]),
+    )
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.system["fix_attempts"] == 0
+    assert result.system["results"][ST_IDS[0]] == "skipped"

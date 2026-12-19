@@ -464,7 +464,10 @@ def _run(
             stats.clock = result.clock
         by_tc = result.results_by_tc()
         stats.results.update({tc: str(by_tc.get(tc) or "not run") for tc in wanted})
-        missing = [tc for tc in wanted if by_tc.get(tc) is not TestResult.PASSED]
+        # Spec 45 section 6: a skipped case is reported, it is not a failure for the coder.
+        missing = [
+            tc for tc in wanted if by_tc.get(tc) not in (TestResult.PASSED, TestResult.SKIPPED)
+        ]
         if result.passed and not missing:
             continue
         failing += missing

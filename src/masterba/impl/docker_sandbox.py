@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import secrets
 import shlex
 import tarfile
@@ -254,6 +255,29 @@ def _files(root: Path, parts: frozenset[str]) -> Iterator[tuple[PurePosixPath, P
         if _skipped(relative, parts) or path.is_symlink() or not path.is_file():
             continue
         yield relative, path
+
+
+_SECRET_NAME = re.compile(r"\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:KEY|SECRET|TOKEN))\b")
+_SECRET_FILES = (".ts", ".tsx", ".js", ".mjs", ".py", ".example", ".env", ".yml", ".yaml")
+_SECRET_READ_LIMIT = 200_000
+_SECRET_NAME_LIMIT = 40
+
+
+def app_secret_names(workspace: Path) -> list[str]:
+    """Names of the keys, secrets and tokens the generated app reads (spec 45 section 6).
+
+    Found in `.env.example` and in the source, by their ending: `_KEY`, `_SECRET`, `_TOKEN`.
+    """
+    names: set[str] = set()
+    for relative, path in _files(workspace, SKIPPED_PARTS):
+        if relative.suffix not in _SECRET_FILES and ".env" not in relative.name:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")[:_SECRET_READ_LIMIT]
+        except (OSError, UnicodeDecodeError):
+            continue
+        names.update(_SECRET_NAME.findall(text))
+    return sorted(names)[:_SECRET_NAME_LIMIT]
 
 
 def workspace_archive(workspace: Path, uid: int = SANDBOX_UID) -> bytes:
@@ -531,6 +555,10 @@ class DockerSandbox:
                 )
                 self.engine.start(database)
                 env = self.system_env(password)
+                # A key the app reads and the sandbox does not set gets a random test value, the
+                # same for the app and for the tests (both read this environment).
+                for secret in app_secret_names(workspace):
+                    env.setdefault(secret, secrets.token_hex(32))
                 # Spec 45 section 6: the system under test runs inside the working hours.
                 clock = limits.clock.resolve(self.now())
                 if clock is not None:

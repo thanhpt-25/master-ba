@@ -13,6 +13,7 @@ import pytest
 from masterba.impl import Limits, SandboxStep, load_profile
 from masterba.impl.docker_sandbox import (
     DockerSandbox,
+    app_secret_names,
     build_context,
     coverage_lines,
     demux,
@@ -364,3 +365,20 @@ def test_each_stack_image_installs_libfaketime_at_one_path() -> None:
     for stack in ("nestjs-react", "fastapi-react"):
         dockerfile = (STACKS_DIR / stack / "Dockerfile").read_text(encoding="utf-8")
         assert "libfaketime" in dockerfile and FAKETIME_LIBRARY in dockerfile
+
+
+def test_every_key_the_app_reads_gets_a_random_test_value(workspace: Path) -> None:
+    """Spec 45 section 6: *_KEY, *_SECRET and *_TOKEN names found in the code are set."""
+    (workspace / "backend" / "src").mkdir(parents=True, exist_ok=True)
+    (workspace / "backend" / "src" / "lookup.ts").write_text(
+        "const key = process.env.EMPLOYEE_LOOKUP_API_KEY; const t = process.env['MAIL_TOKEN'];\n"
+        "const own = process.env.JWT_SECRET; const n = process.env.PORT;\n",
+        encoding="utf-8",
+    )
+    assert app_secret_names(workspace) == ["EMPLOYEE_LOOKUP_API_KEY", "JWT_SECRET", "MAIL_TOKEN"]
+    engine = FakeEngine(files={"backend/reports/junit/backend-it.xml": JUNIT_OK})
+    profile = load_profile(STACKS_DIR, "nestjs-react")
+    DockerSandbox(profile, "img", engine).run(workspace, SandboxStep.TEST_IT, Limits())
+    env = dict(e.split("=", 1) for e in engine.config["Env"])
+    assert len(env["EMPLOYEE_LOOKUP_API_KEY"]) == 64 and len(env["MAIL_TOKEN"]) == 64
+    assert env["JWT_SECRET"] != env["MAIL_TOKEN"] and "PORT" not in env
