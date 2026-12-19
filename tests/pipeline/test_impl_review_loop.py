@@ -439,3 +439,58 @@ def test_the_app_and_the_api_client_come_before_the_files_of_the_contexts(
     both = [c.user for c in models.fakes["std"].calls if app in c.user and service in c.user]
     assert both, "no brief shows both the app and a service"
     assert all(c.index(app) < c.index(service) for c in both)
+
+
+def test_a_route_the_documents_do_not_name_goes_back_to_the_coder(chain: ProjectStore) -> None:
+    """Spec 45 section 5: the scope gate refuses an extra route; the coder knows the rule first."""
+    import datetime as dt
+
+    from masterba.models import DecisionRecord
+    from masterba.models.enums import DrStatus, DrTrigger
+    from masterba.trace_store import add_decision_record
+
+    add_decision_record(
+        chain,
+        DecisionRecord(
+            id="DR-0056",
+            date=dt.date(2026, 12, 19),
+            trigger=DrTrigger.DESIGN_CHANGE,
+            description="The account API.",
+            decision="Accounts are read with GET /api/accounts/{id}.",
+            impacted_items=[],
+            affected_documents=[],
+            status=DrStatus.PROPAGATED,
+            approver="Neo",
+        ),
+    )
+    controller = "backend/src/access/interface/accounts.controller.ts"
+    body = (
+        "// @trace DOC-DETAIL_DESIGN-0001#item.1\n@Controller('accounts')\n"
+        "export class AccountsController {\n  @Get(':id')\n  one() {}\n"
+    )
+    extra = code_for(1).model_copy(
+        update={
+            "files": [
+                *code_for(1).files,
+                FileWrite(path=controller, content=body + "  @Delete(':id')\n  drop() {}\n}\n"),
+            ]
+        }
+    )
+    fixed = code_for(1).model_copy(
+        update={"files": [*code_for(1).files, FileWrite(path=controller, content=body + "}\n")]}
+    )
+    code, tests = rest()
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[extra, fixed, *code],
+        light=[slice_tests(1), *tests],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *passing(1), *green(1))
+    later_slices(sandbox)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.stats["SL-01"]["gate_failures"] == 1
+    assert "SCOPE (gate): add no HTTP route" in models.fakes["std"].calls[0].system
+    feedback = models.fakes["std"].calls[1].user
+    assert f"{controller}: the route DELETE /accounts/{{}} is not named" in feedback

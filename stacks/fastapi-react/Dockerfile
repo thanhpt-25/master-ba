@@ -8,6 +8,13 @@ ENV CI=true NPM_CONFIG_UPDATE_NOTIFIER=false NPM_CONFIG_FUND=false NPM_CONFIG_AU
     PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONDONTWRITEBYTECODE=1 PATH=/opt/venv/bin:$PATH
 RUN apt-get update && apt-get install -y --no-install-recommends python3.12 python3.12-venv \
     && rm -rf /var/lib/apt/lists/*
+# libfaketime: IT and ST may run the system under test with its clock moved into the project's
+# working hours (spec 45 section 6); the library sits at one path whatever the architecture.
+RUN apt-get update && apt-get install -y --no-install-recommends libfaketime \
+    && rm -rf /var/lib/apt/lists/* && mkdir -p /usr/local/lib/faketime \
+    && ln -s "$(dpkg -L libfaketime | grep '/libfaketime.so.1$' | head -n 1)" \
+       /usr/local/lib/faketime/libfaketime.so.1 \
+    && test -e /usr/local/lib/faketime/libfaketime.so.1
 WORKDIR /opt/deps
 COPY scaffold/backend/requirements.txt scaffold/backend/requirements-dev.txt scaffold/backend/constraints.txt backend/
 COPY scaffold/frontend/package.json scaffold/frontend/package-lock.json frontend/

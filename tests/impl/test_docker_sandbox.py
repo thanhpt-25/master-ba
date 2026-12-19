@@ -1,5 +1,6 @@
 """DockerSandbox against a fake Engine: the container config, the copy-in, the results."""
 
+import datetime as dt
 import io
 import json
 import tarfile
@@ -22,6 +23,7 @@ from masterba.impl.docker_sandbox import (
 )
 from masterba.impl.stack import STACKS_DIR
 from masterba.models.enums import TestResult
+from masterba.models.sandbox_clock import FAKETIME_LIBRARY, SandboxClock
 
 JUNIT = (
     '<testsuites><testsuite name="s">'
@@ -333,3 +335,32 @@ def test_wait_gives_up_after_the_wall_limit(monkeypatch: pytest.MonkeyPatch) -> 
     engine = DockerEngine(host="tcp://docker:2375")
     engine._client = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://docker")
     assert engine.wait("c1", 0.05) is None
+
+
+def test_the_system_steps_run_inside_the_working_hours_of_the_project(workspace: Path) -> None:
+    """Spec 45 section 6: a Saturday night run moves the system's clock to Friday 10:00 JST."""
+    engine = FakeEngine(files={"backend/reports/junit/backend-it.xml": JUNIT_OK})
+    profile = load_profile(STACKS_DIR, "nestjs-react")
+    saturday_night = dt.datetime(2026, 12, 19, 13, 0, tzinfo=dt.UTC)  # 22:00 JST
+    sandbox = DockerSandbox(profile, "img", engine, now=lambda: saturday_night)
+    limits = Limits(clock=SandboxClock("auto", "Asia/Tokyo"))
+    result = sandbox.run(workspace, SandboxStep.TEST_IT, limits)
+    env = dict(e.split("=", 1) for e in engine.config["Env"])
+    assert env["FAKETIME"] == "@2026-12-18 01:00:00"  # Friday 10:00 JST
+    assert env["LD_PRELOAD"] == FAKETIME_LIBRARY and env["FAKETIME_DONT_FAKE_MONOTONIC"] == "1"
+    assert result.clock == "2026-12-18T01:00:00+00:00"
+    # A unit step never moves the clock, and the real clock is the default.
+    DockerSandbox(profile, "img", engine, now=lambda: saturday_night).run(
+        workspace, SandboxStep.LINT, limits
+    )
+    assert not any(e.startswith("FAKETIME") for e in engine.config["Env"])
+    plain = DockerSandbox(profile, "img", engine, now=lambda: saturday_night).run(
+        workspace, SandboxStep.TEST_IT, Limits()
+    )
+    assert plain.clock is None and "LD_PRELOAD" not in str(engine.config["Env"])
+
+
+def test_each_stack_image_installs_libfaketime_at_one_path() -> None:
+    for stack in ("nestjs-react", "fastapi-react"):
+        dockerfile = (STACKS_DIR / stack / "Dockerfile").read_text(encoding="utf-8")
+        assert "libfaketime" in dockerfile and FAKETIME_LIBRARY in dockerfile

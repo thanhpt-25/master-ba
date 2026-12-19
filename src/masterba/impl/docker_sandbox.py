@@ -7,6 +7,7 @@ dropped, a non-root user, CPU/memory/PID/wall-clock limits, and only the workspa
 Nothing of MasterBA (environment, keys, `.masterba/`, other projects) is ever visible inside.
 """
 
+import datetime as dt
 import fnmatch
 import hashlib
 import io
@@ -17,7 +18,7 @@ import shlex
 import tarfile
 import time
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
@@ -35,6 +36,7 @@ from masterba.impl.sandbox import (
     parse_junit,
 )
 from masterba.impl.stack import StackProfile
+from masterba.models.sandbox_clock import faketime_env
 
 SANDBOX_UID = 1000
 WORKSPACE = "/workspace"
@@ -377,10 +379,17 @@ def coverage_lines(text: str, result_path: str, workspace: str = WORKSPACE) -> d
 class DockerSandbox:
     """Runs the commands of one stack profile in its image."""
 
-    def __init__(self, profile: StackProfile, image: str, engine: Engine) -> None:
+    def __init__(
+        self,
+        profile: StackProfile,
+        image: str,
+        engine: Engine,
+        now: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC),
+    ) -> None:
         self.profile = profile
         self.image = image
         self.engine = engine
+        self.now = now
 
     def _config(
         self,
@@ -509,6 +518,7 @@ class DockerSandbox:
         container: str | None = None
         database: str | None = None
         network: str | None = None
+        clock: dt.datetime | None = None
         try:
             if system:
                 network = name
@@ -520,9 +530,12 @@ class DockerSandbox:
                     f"{name}-db", self._database_config(network, password)
                 )
                 self.engine.start(database)
-                config = self._config(
-                    self.system_command(step), name, limits, network, self.system_env(password)
-                )
+                env = self.system_env(password)
+                # Spec 45 section 6: the system under test runs inside the working hours.
+                clock = limits.clock.resolve(self.now())
+                if clock is not None:
+                    env.update(faketime_env(clock))
+                config = self._config(self.system_command(step), name, limits, network, env)
             else:
                 config = self._config(self.profile.commands[step.value], name, limits)
             container = self.engine.create_container(name, config)
@@ -552,4 +565,5 @@ class DockerSandbox:
             coverage=collected.coverage,
             stdout=cut(stdout),
             stderr=cut(stderr),
+            clock=None if clock is None else clock.isoformat(timespec="seconds"),
         )
