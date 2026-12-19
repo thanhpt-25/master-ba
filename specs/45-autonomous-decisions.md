@@ -52,6 +52,13 @@ A run escalates only for: the token budget; a sandbox or model that cannot be re
 
 After each slice and after the system step, a deterministic gate lists the routes, exported types and rules the diff adds that no design item, test case or DR names (a new route not in the Detail Design, a regex or length limit wider than the item's field rule, a new role). Each finding is either covered by an autonomous DR (section 2) or the change is undone and the coder is told why. This turns "the coder added two APIs the design lacks" from a question for the owner into a gate result.
 
+What PR 45.3 checks (`impl/design_scope.py`, part of the code gates of every slice and of every fix of the system step):
+
+- **Routes.** The documents' routes are every `METHOD /path` in the active design items (the `exchange` facet of a Detail Design `api` item), the test cases and the approved or propagated DRs. The code's routes are read from the stack's web framework (NestJS `@Controller` / `@Get` ..., FastAPI `APIRouter(prefix=)` / `@router.get` ...). A route the change **adds** to a backend production file must match one the documents name: same method (or none named), and one path ends with the other once parameters (`:id`, `{id}`, `<int:id>`) are made alike, so a global prefix such as `/api` may sit on either side.
+- **Role codes.** On an added line that speaks of roles (`role`, ロール, 権限, 役割), a quoted upper-case code (`'SUPER_ADMIN'`) must be one the documents name.
+- **Never blocks on what it cannot judge.** When the documents name no route (or no role on a role line), that half of the gate only writes an advisory. Tests, the frontend and lines that were there before the change are not checked.
+- **Until the decision agent (45.1) exists** a finding is refused like any gate failure: the coder gets the reason and tries again. The coder's system prompt lists the rule beside the blocking review checks, so it knows it before its first answer. A wider value rule (a regex or a length limit looser than the item's field) is left to 45.1.
+
 ## 6. A run environment that does not give false failures
 
 ST and IT run with a clock inside the working hours of the project's time zone, so a rule such as "staff may sign in 8:00 to 21:00 on weekdays" or "the month closes on the last working day" cannot fail a test because of when the run happens. This holds for every project and every stack; nothing is specific to one project.
