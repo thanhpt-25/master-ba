@@ -442,13 +442,13 @@ def test_a_step_that_runs_out_of_time_is_a_sandbox_problem(chain: ProjectStore) 
     assert len(models.fakes["light"].calls) == 4  # three slices and the e2e writer once
 
 
-def test_a_test_that_takes_test_from_playwright_is_sent_back(chain: ProjectStore) -> None:
-    """Spec 45 section 6: tests import `test` from support/base, which shifts the page clock."""
+def test_tests_take_test_from_support_base_by_a_rewrite_in_code(chain: ProjectStore) -> None:
+    """Spec 45 section 6: no model call is spent on the import of `test`."""
     raw = FileChanges(
         files=[
             FileWrite(
                 path="e2e/tests/system.e2e.ts",
-                content="import { expect, test } from '@playwright/test';\n"
+                content="import { expect, test, type Page } from '@playwright/test';\n"
                 + "\n".join(f"test('{tc} works', async () => {{}});" for tc in ST_IDS),
             )
         ]
@@ -456,10 +456,15 @@ def test_a_test_that_takes_test_from_playwright_is_sent_back(chain: ProjectStore
     models = Models(
         strong=[demo_architecture(), OK, OK, OK],
         std=SLICE_CODE,
-        light=[*SLICE_TESTS, raw, e2e_tests()],
+        light=[*SLICE_TESTS, raw],
     )
     sandbox = slices_green()
     sandbox.add(*system_green())
     result = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert result.status is TeamRunStatus.DONE, result.escalations
-    assert "import test and expect from '../support/base'" in models.fakes["light"].calls[4].user
+    root = chain.path / "code" / "workspace"
+    assert (root / "e2e" / "support" / "base.ts").is_file(), list((root / "e2e").iterdir())
+    text = (root / "e2e" / "tests" / "system.e2e.ts").read_text()
+    assert "import { expect, test } from '../support/base';" in text
+    assert "import { type Page } from '@playwright/test';" in text
+    assert len(models.fakes["light"].calls) == 4  # three slices and one e2e writer call

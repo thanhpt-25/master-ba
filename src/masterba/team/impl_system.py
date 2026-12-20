@@ -6,6 +6,7 @@ against the started system. Failures go to the coder, whose fixes must keep the 
 and pass the code gates before IT and ST run again.
 """
 
+import posixpath
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -269,35 +270,57 @@ def _budgeted(ctx: ImplContext, names: Sequence[str], budget: int = CONTEXT_BUDG
     return list(taken)
 
 
-_RAW_TEST_IMPORT = re.compile(r"import\s*\{([^}]*)\}\s*from\s*['\"]@playwright/test['\"]")
+_RAW_TEST_IMPORT = re.compile(r"import\s*\{([^}]*)\}\s*from\s*['\"]@playwright/test['\"];?")
 
 
-def _raw_test_import(text: str) -> bool:
-    """True when a file takes `test` from Playwright itself (spec 45 section 6)."""
-    return any(
-        "test" in {n.strip().split(" as ")[0].strip() for n in m.group(1).split(",")}
-        for m in _RAW_TEST_IMPORT.finditer(text)
-    )
+def _base_import(path: str, root: str) -> str:
+    """The import path of `<e2e folder>/support/base` from a test file."""
+    relative = posixpath.relpath(f"{root}/support/base", posixpath.dirname(path))
+    return relative if relative.startswith(".") else f"./{relative}"
 
 
-def _clock_problems(ctx: ImplContext, paths: Sequence[str]) -> list[str]:
-    """Tests must import `test` from `support/base`, which gives the page the runner's time."""
-    return [
-        f"{p}: import test and expect from '../support/base', not test from '@playwright/test'"
-        for p in paths
-        if p.endswith(".e2e.ts")
-        and _raw_test_import((ctx.workspace / p).read_text(encoding="utf-8", errors="replace"))
-    ]
+def _rewrite_import(match: re.Match[str], *, base: str) -> str:
+    names = [n.strip() for n in match.group(1).split(",") if n.strip()]
+    ours = [n for n in names if n.split(" as ")[0].strip() in ("test", "expect")]
+    if not any(n.split(" as ")[0].strip() == "test" for n in ours):
+        return match.group(0)
+    rest = [n for n in names if n not in ours]
+    lines = [f"import {{ {', '.join(ours)} }} from '{base}';"]
+    if rest:
+        lines.append(f"import {{ {', '.join(rest)} }} from '@playwright/test';")
+    return "\n".join(lines)
+
+
+def use_base_test(ctx: ImplContext) -> list[str]:
+    """Spec 45 section 6: every test file takes `test` and `expect` from `support/base`, which
+    gives the page the runner's time. Done in code, so no model call is needed for it."""
+    root = posixpath.dirname(ctx.profile.workspace.e2e_root.rstrip("/")) or "."
+    if not (ctx.workspace / root / "support" / "base.ts").is_file():
+        return []
+    changed: list[str] = []
+    for rel in _e2e_files(ctx):
+        if not rel.endswith(".e2e.ts"):
+            continue
+        path = ctx.workspace / rel
+        text = path.read_text(encoding="utf-8")
+        base = _base_import(rel, root)
+        fixed = _RAW_TEST_IMPORT.sub(partial(_rewrite_import, base=base), text)
+        if fixed != text:
+            path.write_text(fixed, encoding="utf-8")
+            changed.append(rel)
+    return changed
+
+
+def _apply_e2e(ctx: ImplContext, changes: FileChanges) -> tuple[list[str], list[str]]:
+    touched, problems = _apply(ctx, E2E_WRITER, changes)
+    if not problems:
+        touched = list(dict.fromkeys([*touched, *use_base_test(ctx)]))
+    return touched, problems
 
 
 def _e2e_problems(ctx: ImplContext, changes: FileChanges) -> list[str]:
     root = ctx.profile.workspace.e2e_root
     problems = change_problems(ctx.profile, E2E_WRITER, changes)
-    problems += [
-        f"{f.path}: import test and expect from '../support/base', not test from '@playwright/test'"
-        for f in changes.files
-        if f.path.endswith(".e2e.ts") and _raw_test_import(f.content)
-    ]
     for path in [f.path for f in changes.files] + list(changes.delete):
         if not _under(root, path) or not path.endswith(".ts"):
             problems.append(f"{path}: write only {root}/*.ts files")
@@ -342,7 +365,7 @@ def _write_e2e(ctx: ImplContext, stats: SystemStats, st_ids: Sequence[str]) -> l
         team.log("e2e-writer-files", changes.model_dump_json(indent=2))
         problems = _e2e_problems(ctx, changes)
         if not problems:
-            touched, problems = _apply(ctx, E2E_WRITER, changes)
+            touched, problems = _apply_e2e(ctx, changes)
             written = list(dict.fromkeys([*written, *touched]))
             problems += _unnamed(ctx, st_ids)
         if not problems:
@@ -426,7 +449,7 @@ def _answer(
     problems = _e2e_problems(ctx, answer)
     if not problems:
         saved = snapshot(ctx.workspace, _e2e_files(ctx))
-        touched, problems = _apply(ctx, E2E_WRITER, answer)
+        touched, problems = _apply_e2e(ctx, answer)
         problems += _unnamed(ctx, st_ids)
         if problems:  # put the tests back: every ST case keeps its test
             for rel in touched:
@@ -545,13 +568,9 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     try:
         if e2e_task is not None:
             team.set_status(e2e_task, TaskStatus.IN_PROGRESS)
+            use_base_test(ctx)  # a suite written before support/base.ts existed is fixed here
             kept = _e2e_files(ctx)
-            if (
-                kept
-                and not _unnamed(ctx, st_ids)
-                and not _holds_secret_token(ctx, kept)
-                and not _clock_problems(ctx, kept)
-            ):
+            if kept and not _unnamed(ctx, st_ids) and not _holds_secret_token(ctx, kept):
                 state.test_files = kept  # spec 44 10.13: a valid suite is not rewritten
             else:
                 state.test_files = _write_e2e(ctx, stats, st_ids)
