@@ -534,6 +534,14 @@ Finding of the Kiro round of RUN-0025 (slice SL-18): the type error was in a 9 K
 - In every coder attempt of a slice, the files that the feedback names (a type check, a lint or test output, a gate problem, a review blocker; `_failing_files`) go first in the brief, ahead of the slice's own test files. After them come at most eight production files next to those: the files that import a named file and the files a named file imports (relative imports of TypeScript and Python, resolved in the workspace, tests left out).
 - General: it reads paths and imports only, so it needs no knowledge of a project or a stack.
 
+### 10.22 A red that fails to load the new tests is a red (PR 44.28)
+
+Finding of RUN-0025 (slice SL-18): the test writer's new file imported a module that does not exist yet, so it did not compile and produced no per-case results. The same `TC-UT` ids also appear in older test files of the project, which passed, so the red check said "already passes" four times and the slice stopped.
+
+- A new test file counts as **failed to load** when a line of the runner output names it and matches a load failure (`error TS\d+`, `Cannot find module`, `ModuleNotFoundError`, `ImportError`, `Test suite failed to run`).
+- A `TC-UT` id named in a file that failed to load is not checked for "already passes": a pass for that id comes from an older file. A syntax error stays a refusal, as before.
+- General: it reads runner output and file names only, so it needs no knowledge of a project or a stack.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
