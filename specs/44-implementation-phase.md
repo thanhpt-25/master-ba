@@ -573,6 +573,15 @@ Finding of RUN-0025 (IT/ST fix rounds): the coder's fixes of the system step rew
 - The system step starts by running the type check once. If the code already does not compile (an earlier run ended that way), the errors go to the coder as the first feedback and no change is undone for a failing type check until the code has compiled once; a result that carries no verdict (a lost result file) counts as compiling.
 - When IT and ST are green and the system step changed production files, a **reviewer pass** runs over the diff of the step against the start of the step, with the same checklists as the slices (including SEC-06 and SEC-07). Blockers go back to the coder, which runs the same fix attempt with the blockers as feedback; IT and ST run again after it. The pass stops on the rules of 4.5 (same blockers twice, no decrease in three reviews, `MAX_REVIEW_ROUNDS`) and then escalates like a slice.
 
+### 10.27 The system step shows the files an error names, and starts with the build (PR 44.33)
+
+Finding of RUN-0025 (first round with 10.26): four coder requests of the system step left out the four files the compile errors named, so the coder rewrote `jwt-auth.guard.ts` three times from guesses and `auth.controller.ts` called a method that does not exist. The brief of the system step chose files by the slices that own the failing cases and never used the feedback.
+
+- `system_brief` lists the files the feedback names (`named_files`, 10.21 to 10.24) first, before the production code of the owning slices.
+- While the code is known not to compile (10.26), the coder gets a **compile brief** instead: the compile errors, the named files and their neighbours, the conventions and nothing about failing cases; the e2e writer is not asked.
+- While the code does not compile, the coder gets `COMPILE_EXTRA = 2` attempts beyond the limit, because each attempt can only remove errors (RUN-0025: 2, 2, 2, 1 errors, out of attempts at the last one).
+- The list of cases not passing groups failed cases apart from cases that did not run; when at least half did not run, the text says that the system probably did not start and the build error comes first.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.

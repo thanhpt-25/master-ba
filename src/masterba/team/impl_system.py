@@ -67,6 +67,7 @@ from masterba.team.impl_loop import (
     dangling_deletes,
     decision_lines,
     failure_text,
+    named_files,
     review_rules,
     run_step,
     shrunk_rewrites,
@@ -81,6 +82,8 @@ BASIC_PREFIX = "DOC-BASIC_DESIGN-"
 E2E_SUFFIX = ".e2e.ts"
 # Slices whose failing cases one fix attempt names (spec 44 10.13).
 SYSTEM_FOCUS = 2
+# Attempts beyond the limit while the code does not compile (spec 44 10.27).
+COMPILE_EXTRA = 2
 # Production characters one context may take of the system brief (spec 44 10.16).
 CONTEXT_BUDGET = 40_000
 # Production characters one of the other contexts may take (spec 44 10.18).
@@ -218,8 +221,40 @@ def _ranked_owners(ctx: ImplContext, cases: Sequence[str]) -> list[Slice]:
     return sorted((s for s in plan if score[s.id]), key=lambda s: -score[s.id])
 
 
+def compile_brief(ctx: ImplContext, feedback: Sequence[str]) -> str:
+    """Spec 44 10.27: what the coder sees while the code does not compile."""
+    lines = [
+        "## System step: the code does not compile",
+        "",
+        "Fix the compile errors below and nothing else. Do not rewrite a file that is not named;",
+        "call the functions and exports of the other files as they are.",
+        "",
+        *feedback,
+        "",
+        "## Stack conventions",
+        "",
+        ctx.conventions,
+        "",
+        "## Workspace files",
+        "",
+        *workspace_files(ctx.workspace),
+        "",
+        "## File contents",
+        "",
+    ]
+    shown = named_files(ctx, feedback) or _budgeted(
+        ctx,
+        [n for s in ctx.architecture.plan.slices for n in _contexts_of(ctx.architecture.model, s)],
+    )
+    return "\n".join([*lines, files_view(ctx.workspace, list(dict.fromkeys(shown)))])
+
+
 def system_brief(
-    ctx: ImplContext, failing: Sequence[str], attempt: int = 0, unit_output: str = ""
+    ctx: ImplContext,
+    failing: Sequence[str],
+    attempt: int = 0,
+    unit_output: str = "",
+    feedback: Sequence[str] = (),
 ) -> str:
     """What the coder sees to fix failing IT or ST cases: their slices, tests and screens."""
     # spec 44 10.19: one group of failing cases (one test file) per attempt, then the next
@@ -252,7 +287,7 @@ def system_brief(
         if n not in names
     ]
     rest = _budgeted(ctx, list(dict.fromkeys(others)), OTHER_BUDGET)
-    shown = [*production, *tests, *rest, *_frontend_files(ctx)]
+    shown = [*named_files(ctx, feedback), *production, *tests, *rest, *_frontend_files(ctx)]
     lines += ["## File contents", "", files_view(ctx.workspace, list(dict.fromkeys(shown)))]
     return "\n".join(lines)
 
@@ -548,9 +583,17 @@ def _run(
             )
         ctx.team.log(f"system-{step.value}", text)
         if missing:
-            text += "\nCases not passing: " + ", ".join(
-                f"{tc} ({by_tc.get(tc) or 'not run'})" for tc in missing
-            )
+            ran = [tc for tc in missing if by_tc.get(tc)]
+            idle = [tc for tc in missing if not by_tc.get(tc)]
+            if ran:
+                text += "\nCases failed: " + ", ".join(f"{tc} ({by_tc[tc]})" for tc in ran)
+            if idle:
+                text += f"\nCases that did not run: {', '.join(idle)}"
+                if len(idle) * 2 >= len(wanted):
+                    text += (
+                        "\nHalf or more of the cases did not run at all: the system probably "
+                        "did not start; fix the build or start error first."
+                    )
         texts.append(text)
     return failing, texts
 
@@ -601,7 +644,8 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
         rounds = _Rounds()
         while True:
             while failing:
-                if attempt == ctx.max_attempts:
+                extra = 0 if state.compiles else COMPILE_EXTRA
+                if attempt == ctx.max_attempts + extra:
                     raise _Stop(
                         f"system: {', '.join(failing[:10])} still fail after {attempt} attempts "
                         "of the coder"
@@ -730,10 +774,13 @@ def _fix(
     unit_output = (
         cut(failure_text(run_step(ctx, SandboxStep.TEST_UNIT)), 3000) if red_before else ""
     )
-    if ctx.frontend:
-        _review_e2e(ctx, stats, state, failing, st_ids, feedback)
-    brief = system_brief(ctx, failing, stats.rotation, unit_output)
-    stats.rotation += 1
+    if not state.compiles:  # spec 44 10.27: the build first, with the files the errors name
+        brief = compile_brief(ctx, feedback)
+    else:
+        if ctx.frontend:
+            _review_e2e(ctx, stats, state, failing, st_ids, feedback)
+        brief = system_brief(ctx, failing, stats.rotation, unit_output, feedback)
+        stats.rotation += 1
     changes = _call(
         ctx,
         Role.CODER,
