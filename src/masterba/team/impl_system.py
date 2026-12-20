@@ -250,6 +250,41 @@ def history_block(ctx: ImplContext, before: dict[str, str]) -> str:
     )
 
 
+UNDONE_CHARS = 2500
+EARLIER_ERRORS = 4
+ERROR_CHARS = 600
+
+
+def _production_diff(ctx: ImplContext, before: dict[str, str], limit: int) -> str:
+    now = snapshot(ctx.workspace, workspace_files(ctx.workspace))
+    keep = {
+        p
+        for p in set(before) | set(now)
+        if before.get(p) != now.get(p) and layer_of(ctx.profile, p) is not Layer.TEST
+    }
+    diff, _ = diff_text(
+        {p: before[p] for p in keep if p in before}, {p: now[p] for p in keep if p in now}, limit
+    )
+    return cut(diff, limit)
+
+
+def _remember(state: _SliceState, feedback: Sequence[str]) -> list[str]:
+    """Spec 44 10.29: the feedback plus the errors and undone change of earlier attempts."""
+    seen = [cut(f, ERROR_CHARS) for f in feedback if f.strip()]
+    memory = [e for e in state.earlier if e not in seen]
+    state.earlier = [*memory, *seen][-EARLIER_ERRORS:]
+    extra: list[str] = []
+    if state.undone:
+        extra += [
+            "The change that was undone (do not repeat its mistake, keep its good parts):",
+            state.undone,
+        ]
+        state.undone = ""
+    if memory:
+        extra += ["Earlier in this step (all of these must stay fixed):", *memory]
+    return [*feedback, *extra]
+
+
 def compile_brief(ctx: ImplContext, feedback: Sequence[str]) -> str:
     """Spec 44 10.27: what the coder sees while the code does not compile."""
     lines = [
@@ -296,7 +331,9 @@ def system_brief(
     title = (
         "## System step\n\nEvery slice is green, but these integration (IT) or system (ST) "
         "cases fail against the running system. Change the production code until they pass; "
-        "the unit tests must stay green."
+        "the unit tests must stay green. If the test of a failing case itself breaks the design "
+        "or an access rule (for example a token without a claim the design requires), do not "
+        "loosen the production code: ask the test writer through a question that names the test id."
     )
     if unit_output:
         title += f"\n\nUnit cases that already fail, with the runner output:\n{unit_output}"
@@ -799,6 +836,8 @@ def _fix(
     if upgraded and "coder" not in stats.upgraded:
         stats.upgraded.append("coder")
         team.emit(f"{team.run_id} system: coder moved to the strong tier")
+    prior = dict(stats.results)
+    feedback = _remember(state, feedback)
     red_before = set(_unit_red(ctx, ut_ids))
     unit_output = (
         cut(failure_text(run_step(ctx, SandboxStep.TEST_UNIT)), 3000) if red_before else ""
@@ -857,6 +896,7 @@ def _fix(
                 team.log("green-run", failure_text(result))
                 notes = [failure_text(result)] if not worse else []
                 notes += [f"{tc} did not pass ({by_tc.get(tc) or 'not run'})" for tc in worse]
+                state.undone = _production_diff(ctx, before, UNDONE_CHARS)
                 if _undo(ctx, before):
                     notes.append(
                         "Your change was undone because it broke unit tests; make it again "
@@ -873,7 +913,7 @@ def _fix(
                 step is SandboxStep.TYPECHECK
                 and state.compiles
                 and not _only_in_tests(ctx, result)
-                and _undo(ctx, before)
+                and _undo_noting(ctx, state, before)
             ):
                 # spec 44 10.26: the workspace stays compilable between attempts
                 notes.append(
@@ -893,10 +933,25 @@ def _fix(
             ]
         stats.advise(gates.advisories)
     still, texts = _run(ctx, stats, it_ids, st_ids)
+    regressed = [tc for tc in still if tc in (*it_ids, *st_ids) and prior.get(tc) == "passed"]
+    if regressed:  # spec 44 10.29: a fix may not break an IT or ST case that passed
+        team.log("system-regression", ", ".join(regressed))
+        if _undo_noting(ctx, state, before):
+            stats.results.update({tc: prior[tc] for tc in (*it_ids, *st_ids) if tc in prior})
+            return failing, [
+                f"Your change was undone because {', '.join(regressed)} passed before it and "
+                "fail with it; make it again without breaking them.",
+                *extra,
+            ]
     still = [*red_now, *still]
     if still:
         team.post("sandbox", "coder", MessageType.FEEDBACK, None, f"system: {cut(texts[0], 500)}")
     return still, [*texts, *extra]
+
+
+def _undo_noting(ctx: ImplContext, state: _SliceState, before: dict[str, str]) -> bool:
+    state.undone = _production_diff(ctx, before, UNDONE_CHARS)
+    return _undo(ctx, before)
 
 
 def _undo(ctx: ImplContext, before: dict[str, str]) -> bool:

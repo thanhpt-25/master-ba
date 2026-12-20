@@ -211,6 +211,9 @@ class _SliceState:
     test_fixes: int = 0
     # spec 44 10.26: False while the code is known not to compile (no undo for the type check)
     compiles: bool = True
+    # spec 44 10.29: what the system step remembers across undone attempts
+    earlier: list[str] = field(default_factory=list)
+    undone: str = ""
 
 
 class _Stop(Exception):
