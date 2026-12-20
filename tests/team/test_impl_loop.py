@@ -84,3 +84,20 @@ def test_progress_round_trips() -> None:
     assert stats_from(data) == (["SL-01"], stats)
     assert stats_from(None) == ([], {})
     assert UPGRADE_AFTER == 2
+
+
+def test_a_new_file_that_fails_to_load_is_a_red_even_if_an_older_test_has_the_id() -> None:
+    """Spec 44 section 10.22: an older file passes TC-UT-0001; the new one does not compile."""
+    broken = SandboxResult(
+        step=UNIT,
+        exit_code=1,
+        cases=run(UNIT, passed=["TC-UT-0001"]).cases,
+        stdout="order.spec.ts:1:23 - error TS2307: Cannot find module '../src/orders/domain/order'",
+    )
+    ids = {FILES[0]: {"TC-UT-0001"}}
+    assert red_problems(NEST, broken, ["TC-UT-0001"], FILES, ids) == []
+    # Without a load failure naming the new file, the pass still counts.
+    passing = run(UNIT, passed=["TC-UT-0001"])
+    assert red_problems(NEST, passing, ["TC-UT-0001"], FILES, ids) == [
+        "TC-UT-0001 already passes; a test must fail before the code exists"
+    ]

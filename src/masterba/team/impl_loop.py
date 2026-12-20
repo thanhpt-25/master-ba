@@ -9,7 +9,7 @@ the integration and system tests.
 
 import posixpath
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -442,20 +442,38 @@ def _ut_ids(item: Slice, cases: dict[str, TestCaseItem]) -> list[str]:
     return [tc for tc in item.test_ids if tc in cases and cases[tc].level is Level.UT]
 
 
+_LOAD_FAILURE = re.compile(
+    r"error TS\d+|Cannot find module|ModuleNotFoundError|ImportError|Test suite failed to run"
+)
+
+
 def red_problems(
-    profile: StackProfile, result: SandboxResult, ut_ids: Sequence[str], test_files: Sequence[str]
+    profile: StackProfile,
+    result: SandboxResult,
+    ut_ids: Sequence[str],
+    test_files: Sequence[str],
+    ids_by_file: Mapping[str, Collection[str]] | None = None,
 ) -> list[str]:
-    """Why a red run is not a valid red; empty when every new test fails for a good reason."""
+    """Why a red run is not a valid red; empty when every new test fails for a good reason.
+
+    `ids_by_file` maps each new test file to the test case ids it names (spec 44 section 10.22):
+    a file that failed to load has no per-case results, so a pass for its ids is an older test's.
+    """
     if result.timed_out:
         return ["the tests timed out; keep unit tests fast and free of waits"]
     by_tc = result.results_by_tc()
+    output = "\n".join([result.stdout, result.stderr, *(c.message for c in result.cases)])
+    names = {Path(p).name for p in test_files}
+    unloaded: set[str] = set()
+    for path, ids in (ids_by_file or {}).items():
+        name = Path(path).name
+        if any(name in line and _LOAD_FAILURE.search(line) for line in output.splitlines()):
+            unloaded.update(ids)
     problems = [
         f"{tc} already passes; a test must fail before the code exists"
         for tc in ut_ids
-        if by_tc.get(tc) is TestResult.PASSED
+        if by_tc.get(tc) is TestResult.PASSED and tc not in unloaded
     ]
-    output = "\n".join([result.stdout, result.stderr, *(c.message for c in result.cases)])
-    names = {Path(p).name for p in test_files}
     for pattern in profile.workspace.red_syntax:
         for line in output.splitlines():
             if re.search(pattern, line) and any(name in line for name in names):
@@ -549,7 +567,8 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
         if not problems:
             result = run_step(ctx, SandboxStep.TEST_UNIT)
             team.log("red-run", failure_text(result))
-            problems = red_problems(ctx.profile, result, ut_ids, written)
+            ids_by_file = {p: tests_naming(ctx.workspace, [p]) for p in written}
+            problems = red_problems(ctx.profile, result, ut_ids, written, ids_by_file)
         if not problems:
             team.post(
                 "test-writer",
@@ -697,6 +716,13 @@ def _failing_files(ctx: ImplContext, output: str) -> set[str]:
 
 _IMPORT_SPEC = re.compile(r"""(?:from|import)\s+['"](\.[^'"]*)['"]|from\s+(\.[\w.]*)\s+import""")
 NEIGHBOURS = 8  # spec 44 10.21: files next to a named file that are shown with it
+DECLARED = 6  # spec 44 10.23: files declaring a class the feedback names
+_TYPE_NAME = re.compile(r"\b[A-Z][A-Za-z0-9]{5,}\b")
+_DECLARATION = re.compile(
+    r"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?"
+    r"(?:class|interface|type|enum)\s+([A-Z]\w+)",
+    re.MULTILINE,
+)
 
 
 def _resolve(files: set[str], base: str, spec: str) -> str | None:
@@ -720,9 +746,17 @@ def named_files(ctx: ImplContext, texts: Sequence[str]) -> list[str]:
     and the ones they import, so the coder sees the code it has to change."""
     output = "\n".join(texts)
     named = sorted(_failing_files(ctx, output))
-    if not named:
-        return []
     files = set(workspace_files(ctx.workspace))
+    wanted = set(_TYPE_NAME.findall(output))
+    declared: list[str] = []
+    for rel in sorted(files):
+        if rel in named or layer_of(ctx.profile, rel) is Layer.TEST or len(declared) >= DECLARED:
+            continue
+        if wanted & set(_DECLARATION.findall((ctx.workspace / rel).read_text(errors="replace"))):
+            declared.append(rel)
+    if not named:
+        return declared
+    named = [*named, *declared]
     near: list[str] = []
     for rel in sorted(files):
         if rel in named or layer_of(ctx.profile, rel) is Layer.TEST:

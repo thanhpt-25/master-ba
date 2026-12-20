@@ -45,3 +45,16 @@ def test_a_named_file_comes_first_with_its_importers_and_imports(tmp_path: Path)
     assert "backend/src/other/unrelated.ts" not in shown
     assert "backend/test/unit/personnel/m.spec.ts" not in shown  # tests are not neighbours
     assert named_files(cast(Any, ctx), ["nothing named here"]) == []
+
+
+def test_a_class_the_feedback_names_is_shown_with_its_declaring_file(tmp_path: Path) -> None:
+    """Spec 44 10.23: the blocker names `DepartmentOrmEntity`, not its path."""
+    write(
+        tmp_path,
+        "backend/src/org/infrastructure/department.orm-entity.ts",
+        "@Entity()\nexport class DepartmentOrmEntity {\n  id!: string;\n}\n",
+    )
+    write(tmp_path, "backend/src/org/other.ts", "export class Unrelated {}\n")
+    ctx = SimpleNamespace(workspace=tmp_path, profile=load_profile(STACKS_DIR, "nestjs-react"))
+    shown = named_files(cast(Any, ctx), ["SEC-06: casts DepartmentOrmEntity twice to guess fields"])
+    assert shown == ["backend/src/org/infrastructure/department.orm-entity.ts"]
