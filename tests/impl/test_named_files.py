@@ -5,8 +5,9 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 from masterba.impl import load_profile
+from masterba.impl.agents import FileChanges, FileWrite
 from masterba.impl.stack import STACKS_DIR
-from masterba.team.impl_loop import named_files
+from masterba.team.impl_loop import dangling_deletes, named_files
 
 
 def write(root: Path, rel: str, text: str) -> None:
@@ -58,3 +59,38 @@ def test_a_class_the_feedback_names_is_shown_with_its_declaring_file(tmp_path: P
     ctx = SimpleNamespace(workspace=tmp_path, profile=load_profile(STACKS_DIR, "nestjs-react"))
     shown = named_files(cast(Any, ctx), ["SEC-06: casts DepartmentOrmEntity twice to guess fields"])
     assert shown == ["backend/src/org/infrastructure/department.orm-entity.ts"]
+
+
+def test_importers_of_a_path_named_file_come_before_those_of_a_named_class(tmp_path: Path) -> None:
+    """Spec 44 10.24: the module that imports the named file is not pushed out by service files."""
+    write(tmp_path, "backend/src/p/scope.ts", "export const scope = 1;\n")
+    write(tmp_path, "backend/src/p/interface/p.module.ts", "import { scope } from '../scope';\n")
+    write(tmp_path, "backend/src/p/repo.ts", "export class EmployeeRepository {}\n")
+    for n in range(10):
+        write(
+            tmp_path,
+            f"backend/src/p/application/a{n}.ts",
+            "import { EmployeeRepository } from '../repo';\n",
+        )
+    ctx = SimpleNamespace(workspace=tmp_path, profile=load_profile(STACKS_DIR, "nestjs-react"))
+    shown = named_files(
+        cast(Any, ctx), ["src/p/scope.ts has 0% coverage; EmployeeRepository is used"]
+    )
+    assert shown[:2] == ["backend/src/p/scope.ts", "backend/src/p/repo.ts"]
+    assert shown[2] == "backend/src/p/interface/p.module.ts"
+
+
+def test_a_delete_that_leaves_an_importer_is_refused(tmp_path: Path) -> None:
+    write(tmp_path, "backend/src/p/scope.ts", "export const scope = 1;\n")
+    write(tmp_path, "backend/src/p/p.module.ts", "import { scope } from './scope';\n")
+    ctx = SimpleNamespace(workspace=tmp_path, profile=load_profile(STACKS_DIR, "nestjs-react"))
+    gone = FileChanges(delete=["backend/src/p/scope.ts"])
+    assert dangling_deletes(cast(Any, ctx), gone) == [
+        "backend/src/p/p.module.ts still imports backend/src/p/scope.ts, which you delete; "
+        "change backend/src/p/p.module.ts in the same answer"
+    ]
+    fixed = FileChanges(
+        delete=["backend/src/p/scope.ts"],
+        files=[FileWrite(path="backend/src/p/p.module.ts", content="export const x = 1;\n")],
+    )
+    assert dangling_deletes(cast(Any, ctx), fixed) == []

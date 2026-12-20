@@ -754,26 +754,59 @@ def named_files(ctx: ImplContext, texts: Sequence[str]) -> list[str]:
             continue
         if wanted & set(_DECLARATION.findall((ctx.workspace / rel).read_text(errors="replace"))):
             declared.append(rel)
-    if not named:
-        return declared
-    named = [*named, *declared]
+    shown = [*named, *declared]
+    near = _neighbours(ctx, files, named, shown)
+    near += [n for n in _neighbours(ctx, files, declared, shown) if n not in near]
+    return [*shown, *near[:NEIGHBOURS]]
+
+
+def _neighbours(
+    ctx: ImplContext, files: set[str], roots: Sequence[str], skip: Sequence[str]
+) -> list[str]:
+    """Production files that import one of `roots`, then the files the roots import."""
     near: list[str] = []
     for rel in sorted(files):
-        if rel in named or layer_of(ctx.profile, rel) is Layer.TEST:
+        if rel in skip or layer_of(ctx.profile, rel) is Layer.TEST:
             continue
         text = (ctx.workspace / rel).read_text(encoding="utf-8", errors="replace")
         imports = {
             _resolve(files, rel, m.group(1) or m.group(2)) for m in _IMPORT_SPEC.finditer(text)
         }
-        if imports & set(named):
+        if imports & set(roots):
             near.append(rel)
-    for rel in named:
+    for rel in roots:
         text = (ctx.workspace / rel).read_text(encoding="utf-8", errors="replace")
         for m in _IMPORT_SPEC.finditer(text):
             target = _resolve(files, rel, m.group(1) or m.group(2))
-            if target and target not in named and target not in near:
+            if target and target not in skip and target not in near:
                 near.append(target)
-    return [*named, *near[:NEIGHBOURS]]
+    return near
+
+
+def dangling_deletes(ctx: ImplContext, changes: FileChanges) -> list[str]:
+    """Spec 44 10.24: deleted production files that a file still imports after the answer."""
+    gone = {p for p in changes.delete if layer_of(ctx.profile, p) is not Layer.TEST}
+    if not gone:
+        return []
+    written = {f.path: f.content for f in changes.files}
+    files = {*workspace_files(ctx.workspace), *written} - set(changes.delete)
+    problems: list[str] = []
+    for rel in sorted(files):
+        if layer_of(ctx.profile, rel) is Layer.TEST and rel not in written:
+            continue
+        text = written.get(rel)
+        if text is None:
+            text = (ctx.workspace / rel).read_text(encoding="utf-8", errors="replace")
+        every = {*files, *gone}
+        found = {
+            _resolve(every, rel, m.group(1) or m.group(2)) for m in _IMPORT_SPEC.finditer(text)
+        }
+        hit = sorted(g for g in gone if g in found)
+        problems += [
+            f"{rel} still imports {g}, which you delete; change {rel} in the same answer"
+            for g in hit
+        ]
+    return problems
 
 
 def _only_coverage(problems: Sequence[str]) -> bool:
@@ -816,7 +849,9 @@ def _green(
             feedback = ["your answer could not be read; call the tool with files and paths"]
             continue
         team.log("coder-files", changes.model_dump_json(indent=2))
-        _, problems = _apply(ctx, CODER, changes)
+        problems = dangling_deletes(ctx, changes)
+        if not problems:
+            _, problems = _apply(ctx, CODER, changes)
         answer = _answer(ctx, item, stats, state, changes.questions) if changes.questions else ""
         if problems:
             feedback = [*problems, answer] if answer else problems
@@ -1093,6 +1128,7 @@ __all__ = [
     "failure_text",
     "ImplProgress",
     "progress_of",
+    "dangling_deletes",
     "red_problems",
     "review_rules",
     "run_slices",

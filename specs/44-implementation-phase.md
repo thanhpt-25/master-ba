@@ -549,6 +549,13 @@ Finding of RUN-0025 (SL-18, second round): a review blocker named `DepartmentOrm
 - `named_files` also lists the production files that declare a class, interface, type or enum whose CamelCase name appears in the feedback (`class Name`, `interface Name`, `type Name`, `enum Name`), after the files named by path and before their neighbours; at most `DECLARED = 6` files.
 - General: it reads names and declarations only, so it needs no knowledge of a project or a stack.
 
+### 10.24 Neighbours of a path-named file come first; a delete that leaves an importer is refused (PR 44.30)
+
+Finding of RUN-0025 (SL-18, third round): the coverage gate named `role-based-claims-view-scope.ts` (0 %), and the coder deleted it but not `personnel.module.ts`, which imports it (TS2307), then re-created and deleted it four times. `personnel.module.ts` was never shown: the eight neighbour places went to files that import a class the feedback names (`EmployeeRepository`), listed before the importers of the file named by path.
+
+- In `named_files` the order is: files named by path, files declaring a named class, the neighbours of the path-named files, then the neighbours of the declaring files; the cap `NEIGHBOURS` applies to the neighbours of the path-named files first and the rest share what is left (`NEIGHBOURS` in total).
+- A coder answer that deletes a production file that another file still imports (after the answer's own writes and deletes) is refused before the sandbox runs, naming the files that import it. This is a code gate on the answer, with no knowledge of a project or a stack.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
