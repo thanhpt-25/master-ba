@@ -15,8 +15,8 @@ export default defineConfig({
     locale: 'ja-JP',
     // The sandbox may move the clock of the system and of this runner with libfaketime
     // (spec 45 section 6). Chromium must not inherit the preload: it keeps a CPU busy and
-    // makes every browser test take tens of seconds. Tests set the page's time with
-    // `page.clock.install({ time: new Date() })`.
+    // makes every browser test take tens of seconds. Tests import `test` from
+    // `support/base.ts`, which gives the page the runner's time.
     launchOptions: { env: { ...process.env, LD_PRELOAD: '' } as Record<string, string> },
   },
 });

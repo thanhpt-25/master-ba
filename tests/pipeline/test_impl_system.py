@@ -440,3 +440,26 @@ def test_a_step_that_runs_out_of_time_is_a_sandbox_problem(chain: ProjectStore) 
     assert any("sandbox was lost" in e and "ran out of time" in e for e in result.escalations)
     assert len(models.fakes["std"].calls) == 3  # the three slices, no fix attempt
     assert len(models.fakes["light"].calls) == 4  # three slices and the e2e writer once
+
+
+def test_a_test_that_takes_test_from_playwright_is_sent_back(chain: ProjectStore) -> None:
+    """Spec 45 section 6: tests import `test` from support/base, which shifts the page clock."""
+    raw = FileChanges(
+        files=[
+            FileWrite(
+                path="e2e/tests/system.e2e.ts",
+                content="import { expect, test } from '@playwright/test';\n"
+                + "\n".join(f"test('{tc} works', async () => {{}});" for tc in ST_IDS),
+            )
+        ]
+    )
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=SLICE_CODE,
+        light=[*SLICE_TESTS, raw, e2e_tests()],
+    )
+    sandbox = slices_green()
+    sandbox.add(*system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert "import test and expect from '../support/base'" in models.fakes["light"].calls[4].user

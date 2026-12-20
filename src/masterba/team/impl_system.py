@@ -6,6 +6,7 @@ against the started system. Failures go to the coder, whose fixes must keep the 
 and pass the code gates before IT and ST run again.
 """
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import partial
@@ -268,9 +269,35 @@ def _budgeted(ctx: ImplContext, names: Sequence[str], budget: int = CONTEXT_BUDG
     return list(taken)
 
 
+_RAW_TEST_IMPORT = re.compile(r"import\s*\{([^}]*)\}\s*from\s*['\"]@playwright/test['\"]")
+
+
+def _raw_test_import(text: str) -> bool:
+    """True when a file takes `test` from Playwright itself (spec 45 section 6)."""
+    return any(
+        "test" in {n.strip().split(" as ")[0].strip() for n in m.group(1).split(",")}
+        for m in _RAW_TEST_IMPORT.finditer(text)
+    )
+
+
+def _clock_problems(ctx: ImplContext, paths: Sequence[str]) -> list[str]:
+    """Tests must import `test` from `support/base`, which gives the page the runner's time."""
+    return [
+        f"{p}: import test and expect from '../support/base', not test from '@playwright/test'"
+        for p in paths
+        if p.endswith(".e2e.ts")
+        and _raw_test_import((ctx.workspace / p).read_text(encoding="utf-8", errors="replace"))
+    ]
+
+
 def _e2e_problems(ctx: ImplContext, changes: FileChanges) -> list[str]:
     root = ctx.profile.workspace.e2e_root
     problems = change_problems(ctx.profile, E2E_WRITER, changes)
+    problems += [
+        f"{f.path}: import test and expect from '../support/base', not test from '@playwright/test'"
+        for f in changes.files
+        if f.path.endswith(".e2e.ts") and _raw_test_import(f.content)
+    ]
     for path in [f.path for f in changes.files] + list(changes.delete):
         if not _under(root, path) or not path.endswith(".ts"):
             problems.append(f"{path}: write only {root}/*.ts files")
@@ -519,7 +546,12 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
         if e2e_task is not None:
             team.set_status(e2e_task, TaskStatus.IN_PROGRESS)
             kept = _e2e_files(ctx)
-            if kept and not _unnamed(ctx, st_ids) and not _holds_secret_token(ctx, kept):
+            if (
+                kept
+                and not _unnamed(ctx, st_ids)
+                and not _holds_secret_token(ctx, kept)
+                and not _clock_problems(ctx, kept)
+            ):
                 state.test_files = kept  # spec 44 10.13: a valid suite is not rewritten
             else:
                 state.test_files = _write_e2e(ctx, stats, st_ids)

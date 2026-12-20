@@ -1,8 +1,7 @@
 // @trace scaffold:identity
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/base';
 
 test('SCAFFOLD an administrator signs in and out', async ({ page }) => {
-  await page.clock.install({ time: new Date() });
   await page.goto('/');
   await page.getByLabel('ログインID').fill(process.env.ADMIN_LOGIN_ID ?? 'admin');
   await page.getByLabel('パスワード').fill(process.env.ADMIN_PASSWORD ?? '');
