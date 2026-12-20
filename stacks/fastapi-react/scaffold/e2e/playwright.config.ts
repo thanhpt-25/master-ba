@@ -10,5 +10,13 @@ export default defineConfig({
   workers: 1,
   fullyParallel: false,
   reporter: [['list'], ['junit', { outputFile: 'reports/junit/st.xml' }]],
-  use: { baseURL: process.env.APP_URL ?? 'http://localhost:5173', locale: 'ja-JP' },
+  use: {
+    baseURL: process.env.APP_URL ?? 'http://localhost:5173',
+    locale: 'ja-JP',
+    // The sandbox may move the clock of the system and of this runner with libfaketime
+    // (spec 45 section 6). Chromium must not inherit the preload: it keeps a CPU busy and
+    // makes every browser test take tens of seconds. Tests set the page's time with
+    // `page.clock.install({ time: new Date() })`.
+    launchOptions: { env: { ...process.env, LD_PRELOAD: '' } as Record<string, string> },
+  },
 });

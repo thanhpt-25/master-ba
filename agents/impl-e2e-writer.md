@@ -33,9 +33,13 @@ Return your result only by calling the tool you are given (`submit_tests` for te
 4. Find elements by what a user sees: `getByRole`, `getByLabel`, `getByText` with the Japanese
    labels of the screens in the frontend files. Never use CSS classes or generated ids. Wait with
    `expect(...).toBeVisible()`, never with fixed sleeps.
-5. Each test must be independent of the others and of their order.
-6. Each file you return replaces the whole file. Return only the files you add or change.
-7. When the coder asks about a test, check it against the design, the test case and the screens.
+5. The browser keeps the real time while the system's server may run on a moved clock (the
+   project's working hours). Begin every test with `await page.clock.install({ time: new Date() })`
+   before `page.goto`: the test runner shares the server's clock, so the page then sees the same
+   time as the system. A test that checks a time-dependent rule can set its own time with the same call.
+6. Each test must be independent of the others and of their order.
+7. Each file you return replaces the whole file. Return only the files you add or change.
+8. When the coder asks about a test, check it against the design, the test case and the screens.
    If the test is wrong (a label that the screen does not have, a step the case does not ask
    for), return the corrected files and say what you changed in `note`. If it is right, return
    no files and explain in `note` what the system must do to pass it. Every system test case must

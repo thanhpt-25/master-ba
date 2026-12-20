@@ -423,3 +423,20 @@ def test_a_skipped_case_is_reported_and_not_given_to_the_coder(chain: ProjectSto
     result = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert result.system["fix_attempts"] == 0
     assert result.system["results"][ST_IDS[0]] == "skipped"
+
+
+def test_a_step_that_runs_out_of_time_is_a_sandbox_problem(chain: ProjectStore) -> None:
+    """Spec 45 section 6: no coder and no e2e writer is asked after a timeout."""
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK], std=SLICE_CODE, light=[*SLICE_TESTS, e2e_tests()]
+    )
+    sandbox = slices_green()
+    sandbox.add(
+        run(IT, passed=IT_IDS),
+        SandboxResult(step=ST, exit_code=1, timed_out=True, seconds=600.0),
+    )
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.ESCALATED
+    assert any("sandbox was lost" in e and "ran out of time" in e for e in result.escalations)
+    assert len(models.fakes["std"].calls) == 3  # the three slices, no fix attempt
+    assert len(models.fakes["light"].calls) == 4  # three slices and the e2e writer once
