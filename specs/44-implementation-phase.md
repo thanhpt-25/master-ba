@@ -563,6 +563,15 @@ Finding of RUN-0025 (SL-12): the coder asked, rightly, for a stale test to follo
 - The "would have no test" check of a test writer's answer counts every test file in the workspace after the change (the answer's own files replace the old ones), not only the files this run of the slice wrote.
 - The brief of the test writer for a coder question includes the test files that name the asked test ids and the files the question names by path, first among the shown files.
 
+### 10.26 The system step keeps the code compilable and in scope (PR 44.32)
+
+Finding of RUN-0025 (IT/ST fix rounds): the coder's fixes of the system step rewrote files outside the failure (`jwt-auth.guard.ts` lost an export that two files need, `client.ts` went from about 530 to 128 lines and a role comparison broke the menu), the run ended on code that did not compile, and the coder of that step never saw the review rules (SEC-06, SEC-07) that the slice coder sees.
+
+- The coder of the system step gets the same review rules as the slice coder (`review_rules`).
+- A coder answer (slice or system step) that rewrites an existing production file of 80 lines or more to less than 40 % of its length is refused before the sandbox runs, naming the file and the two sizes; the coder changes what the failure needs and keeps the rest.
+- In the system step, a coder change that makes the type check fail is undone like one that breaks a unit test (10.12): the workspace is always compilable between attempts, because the system step starts from green slices and only a change that passes the type check is kept.
+- Follow-up (PR 44.33): a reviewer pass over the system step's changes.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
