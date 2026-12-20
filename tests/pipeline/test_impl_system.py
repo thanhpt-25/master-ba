@@ -389,6 +389,25 @@ def test_the_unit_cases_not_passing_in_the_latest_results_are_named_first() -> N
     assert _unit_red(cast(Any, ctx), ids) == ["TC-UT-0002", "TC-UT-0003"]
 
 
+def test_the_second_attempt_sees_what_the_first_one_changed(chain: ProjectStore) -> None:
+    """Spec 44 10.28: the history of the step is shown to the coder."""
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, OK],
+        std=[*SLICE_CODE, fix(), fix("export class Second {}\n")],
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    red = run(IT, failed=IT_IDS)
+    sandbox.add(red, run(ST, passed=ST_IDS), *green(1, 2, 3), red, run(ST, passed=ST_IDS))
+    sandbox.add(*green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    first, second = (c.user for c in models.fakes["std"].calls[3:5])
+    assert "What this step has changed so far" not in first
+    assert "What this step has changed so far" in second
+    assert "AccountsController" in second.split("What this step has changed so far")[1]
+
+
 def test_an_st_suite_with_a_masked_secret_is_written_again(chain: ProjectStore) -> None:
     set_config(chain, get_config(chain).model_copy(update={"impl_max_attempts": 1}))
     models = Models(
