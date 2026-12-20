@@ -542,6 +542,13 @@ Finding of RUN-0025 (slice SL-18): the test writer's new file imported a module 
 - A `TC-UT` id named in a file that failed to load is not checked for "already passes": a pass for that id comes from an older file. A syntax error stays a refusal, as before.
 - General: it reads runner output and file names only, so it needs no knowledge of a project or a stack.
 
+### 10.23 The coder also sees the files that declare the classes an error names (PR 44.29)
+
+Finding of RUN-0025 (SL-18, second round): a review blocker named `DepartmentOrmEntity`, but the file that declares it is not named by any path, so the coder guessed its fields with a double cast (SEC-06) in two attempts.
+
+- `named_files` also lists the production files that declare a class, interface, type or enum whose CamelCase name appears in the feedback (`class Name`, `interface Name`, `type Name`, `enum Name`), after the files named by path and before their neighbours; at most `DECLARED = 6` files.
+- General: it reads names and declarations only, so it needs no knowledge of a project or a stack.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
