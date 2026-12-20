@@ -209,6 +209,8 @@ class _SliceState:
     test_hashes: dict[str, str] = field(default_factory=dict)
     gate_counts: list[int] = field(default_factory=list)
     test_fixes: int = 0
+    # spec 44 10.26: False while the code is known not to compile (no undo for the type check)
+    compiles: bool = True
 
 
 class _Stop(Exception):

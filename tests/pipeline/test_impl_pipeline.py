@@ -98,7 +98,12 @@ def test_a_fake_run_goes_red_then_green_per_slice_and_commits(
     ]
     steps = [step for _, step, _ in sandbox.calls]
     slice_steps = [UNIT, SandboxStep.TYPECHECK, SandboxStep.LINT, UNIT, SandboxStep.COVERAGE] * 3
-    assert steps == [*slice_steps, SandboxStep.TEST_IT, SandboxStep.TEST_ST]
+    assert steps == [
+        *slice_steps,
+        SandboxStep.TYPECHECK,
+        SandboxStep.TEST_IT,
+        SandboxStep.TEST_ST,
+    ]
     assert result.system["results"] == {tc: "passed" for tc in [*IT_IDS, *ST_IDS]}
     assert result.system["fix_attempts"] == 0
     code = chain.path / "code"

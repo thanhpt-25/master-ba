@@ -24,6 +24,15 @@ from masterba.impl.agents import (
 from masterba.impl.code_gates import hashes, snapshot
 from masterba.impl.docker_sandbox import SandboxUnavailableError
 from masterba.impl.paths import is_junk, layer_of
+from masterba.impl.review import (
+    MAX_REVIEW_ROUNDS,
+    diff_text,
+    issue_line,
+    normalise,
+    reviewer_system,
+    settle,
+    stalled,
+)
 from masterba.impl.sandbox import SandboxResult, SandboxStep, cut, tc_ids_in
 from masterba.impl.tiers import UPGRADE_AFTER, Role
 from masterba.impl.workspace import (
@@ -51,6 +60,7 @@ from masterba.team.impl_loop import (
     _failing_files,
     _gates,
     _only_in_tests,
+    _review,
     _SliceState,
     _Stop,
     _test_layer,
@@ -580,18 +590,31 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
             team.set_status(e2e_task, TaskStatus.DONE)
         state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
         team.set_status(run_task, TaskStatus.IN_PROGRESS)
+        start = run_step(ctx, SandboxStep.TYPECHECK)
+        broken = not start.passed and start.result_error is None
+        state.compiles = not broken
         failing, feedback = _run(ctx, stats, it_ids, st_ids)
+        if broken:  # spec 44 10.26: the first feedback is the compile error
+            feedback = [failure_text(start), *feedback]
         failing = [*_unit_red(ctx, ut_ids), *failing]
         attempt = 0
-        while failing:
-            if attempt == ctx.max_attempts:
-                raise _Stop(
-                    f"system: {', '.join(failing[:10])} still fail after {attempt} attempts "
-                    "of the coder"
+        rounds = _Rounds()
+        while True:
+            while failing:
+                if attempt == ctx.max_attempts:
+                    raise _Stop(
+                        f"system: {', '.join(failing[:10])} still fail after {attempt} attempts "
+                        "of the coder"
+                    )
+                attempt += 1
+                stats.fix_attempts = attempt
+                failing, feedback = _fix(
+                    ctx, stats, state, failing, feedback, ut_ids, it_ids, st_ids
                 )
-            attempt += 1
-            stats.fix_attempts = attempt
-            failing, feedback = _fix(ctx, stats, state, failing, feedback, ut_ids, it_ids, st_ids)
+            blockers = _review_system(ctx, stats, state, rounds)
+            if not blockers:
+                break
+            failing, feedback = _fix(ctx, stats, state, [], blockers, ut_ids, it_ids, st_ids)
     except _Stop as stop:
         return [str(stop)]
     except SandboxUnavailableError as error:
@@ -607,6 +630,57 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     )
     team.emit(f"{team.run_id} system: IT and ST green")
     return []
+
+
+@dataclass
+class _Rounds:
+    """The reviews of the system step so far (spec 44 10.26)."""
+
+    counts: list[int] = field(default_factory=list)
+    previous: frozenset[tuple[str, str | None]] = frozenset()
+    seen: dict[str, str] = field(default_factory=dict)
+
+
+def _review_system(
+    ctx: ImplContext, stats: SystemStats, state: _SliceState, rounds: _Rounds
+) -> list[str]:
+    """Review what the system step changed; returns the blockers for the coder, [] when clean."""
+    team = ctx.team
+    now = snapshot(ctx.workspace, workspace_files(ctx.workspace))
+    diff, paths = diff_text(state.before, now)
+    if not any(layer_of(ctx.profile, p) is not Layer.TEST for p in paths):
+        return []
+    round_no = len(rounds.counts) + 1
+    plan = ctx.architecture.plan.slices
+    pseudo = Slice(
+        id="SL-99",
+        title="System step (IT and ST fixes)",
+        design_refs=list(dict.fromkeys(ref for s in plan for ref in s.design_refs)),
+    )
+    system = reviewer_system(ctx.checklists, ctx.language)
+    review = _review(ctx, pseudo, system, diff, [])
+    team.log("system-review", review.model_dump_json(indent=2))
+    issues, notes = normalise(review, ctx.checklists, ctx.profile, paths)
+    changed = [p for p in paths if round_no == 1 or rounds.seen.get(p) != now.get(p)]
+    settled = settle(
+        issues, ctx.checklists, first=round_no == 1, previous=rounds.previous, changed=changed
+    )
+    for note in [*notes, *settled.notes]:
+        team.log("review-note", note)
+    stats.advise([issue_line(i) for i in settled.advisories])
+    if not settled.blockers:
+        team.post("reviewer", "team", MessageType.DONE, None, "system: no blockers")
+        return []
+    lines = [issue_line(i) for i in settled.blockers]
+    rounds.counts.append(len(lines))
+    reason = stalled(rounds.counts, round_no > 1 and settled.keys == rounds.previous)
+    if reason is None and round_no == MAX_REVIEW_ROUNDS:
+        reason = f"blockers remain after {MAX_REVIEW_ROUNDS} reviews"
+    if reason is not None:
+        raise _Stop(f"system: {reason}: " + "; ".join(lines[:5]))
+    rounds.previous, rounds.seen = settled.keys, now
+    team.post("reviewer", "coder", MessageType.FEEDBACK, None, cut("; ".join(lines), 2000))
+    return ["The reviewer found these blocking issues; change the code:", *lines]
 
 
 def _fix_test_types(
@@ -708,11 +782,14 @@ def _fix(
                     )
                 return failing, [*notes, *extra]
             continue
+        if step is SandboxStep.TYPECHECK and result.passed:
+            state.compiles = True
         if not result.passed:
             team.log("green-run", failure_text(result))
             notes = [failure_text(result)]
             if (
                 step is SandboxStep.TYPECHECK
+                and state.compiles
                 and not _only_in_tests(ctx, result)
                 and _undo(ctx, before)
             ):
