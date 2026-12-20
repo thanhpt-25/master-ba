@@ -556,6 +556,13 @@ Finding of RUN-0025 (SL-18, third round): the coverage gate named `role-based-cl
 - In `named_files` the order is: files named by path, files declaring a named class, the neighbours of the path-named files, then the neighbours of the declaring files; the cap `NEIGHBOURS` applies to the neighbours of the path-named files first and the rest share what is left (`NEIGHBOURS` in total).
 - A coder answer that deletes a production file that another file still imports (after the answer's own writes and deletes) is refused before the sandbox runs, naming the files that import it. This is a code gate on the answer, with no knowledge of a project or a stack.
 
+### 10.25 A test fix is judged against every test file, and the test writer sees the files it is asked about (PR 44.31)
+
+Finding of RUN-0025 (SL-12): the coder asked, rightly, for a stale test to follow DR-0130; the test writer agreed twice, and the harness refused both answers with "TC-UT-0055 would have no test" for 12 ids, although every one of them had a test in another file. The check looked at the slice's own test files of this run only. The test writer also did not see the old file, so it rewrote it from memory.
+
+- The "would have no test" check of a test writer's answer counts every test file in the workspace after the change (the answer's own files replace the old ones), not only the files this run of the slice wrote.
+- The brief of the test writer for a coder question includes the test files that name the asked test ids and the files the question names by path, first among the shown files.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.

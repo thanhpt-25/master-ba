@@ -619,7 +619,11 @@ def _answer(
         stats.questions += 1
     asked = "; ".join(f"{q.test_id}: {q.question}" for q in questions)
     team.post("coder", "test-writer", MessageType.QUESTION, None, f"{item.id}: {cut(asked, 1000)}")
-    brief = slice_brief(ctx, item, state.test_files)
+    asked_ids = {q.test_id for q in questions}
+    asked_files = [
+        p for p in _test_layer(ctx) if asked_ids & tests_naming(ctx.workspace, [p])
+    ] + sorted(_failing_files(ctx, " ".join(q.question for q in questions)))
+    brief = slice_brief(ctx, item, list(dict.fromkeys([*asked_files, *state.test_files])))
     answer = _call(
         ctx,
         Role.TEST_WRITER,
@@ -658,7 +662,7 @@ def _answer(
         changed = {f.path for f in answer.files}
         for f in answer.files:
             names.update(tc_ids_in(f.content))
-        others = [p for p in state.test_files if p not in changed and p not in answer.delete]
+        others = [p for p in _test_layer(ctx) if p not in changed and p not in answer.delete]
         names |= tests_naming(ctx.workspace, others)
         problems = [f"{tc} would have no test" for tc in item.test_ids if tc not in names]
     if problems:
