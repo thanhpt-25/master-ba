@@ -146,6 +146,40 @@ def _frontend_files(ctx: ImplContext) -> list[str]:
     ]
 
 
+API_COUNTERPARTS = 6
+_REQUEST_PATH = re.compile(r"""["'`](/[A-Za-z0-9_\-]+(?:/[A-Za-z0-9_\-:]+)*)""")
+_CLIENT_NAME = re.compile(r"api|client|auth|login", re.IGNORECASE)
+
+
+def _quoted(text: str, word: str) -> bool:
+    return f"'{word}" in text or f'"{word}' in text
+
+
+def api_counterparts(ctx: ImplContext, feedback: Sequence[str]) -> list[str]:
+    """Spec 44 10.30: backend files that serve the requests the screen code makes."""
+    front = _frontend_files(ctx)
+    named = set(named_files(ctx, feedback))
+    paths: list[tuple[str, str]] = []
+    for rel in front:
+        if rel not in named and not _CLIENT_NAME.search(rel):
+            continue
+        text = (ctx.workspace / rel).read_text(encoding="utf-8", errors="replace")
+        for hit in _REQUEST_PATH.findall(text):
+            parts = [x for x in hit.split("/") if x and not x.startswith(":")]
+            if parts:
+                paths.append((parts[0], parts[-1]))
+    if not paths:
+        return []
+    found: list[str] = []
+    for rel in workspace_files(ctx.workspace):
+        if rel in front or layer_of(ctx.profile, rel) is not Layer.INTERFACE:
+            continue
+        text = (ctx.workspace / rel).read_text(encoding="utf-8", errors="replace")
+        if any(_quoted(text, first) and _quoted(text, last) for first, last in paths):
+            found.append(rel)
+    return found[:API_COUNTERPARTS]
+
+
 def _screens(ctx: ImplContext) -> list[str]:
     return [line for ref, line in ctx.design_lines.items() if ref.startswith(BASIC_PREFIX)]
 
@@ -353,7 +387,17 @@ def system_brief(
         if n not in names
     ]
     rest = _budgeted(ctx, list(dict.fromkeys(others)), OTHER_BUDGET)
-    shown = [*named_files(ctx, feedback), *production, *tests, *rest, *_frontend_files(ctx)]
+    counterparts = (
+        api_counterparts(ctx, feedback) if any(tc.startswith("TC-ST-") for tc in named) else []
+    )
+    shown = [
+        *named_files(ctx, feedback),
+        *counterparts,
+        *production,
+        *tests,
+        *rest,
+        *_frontend_files(ctx),
+    ]
     lines += ["## File contents", "", files_view(ctx.workspace, list(dict.fromkeys(shown)))]
     return "\n".join(lines)
 
