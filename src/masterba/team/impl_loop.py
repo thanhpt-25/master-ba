@@ -716,6 +716,13 @@ def _failing_files(ctx: ImplContext, output: str) -> set[str]:
 
 _IMPORT_SPEC = re.compile(r"""(?:from|import)\s+['"](\.[^'"]*)['"]|from\s+(\.[\w.]*)\s+import""")
 NEIGHBOURS = 8  # spec 44 10.21: files next to a named file that are shown with it
+DECLARED = 6  # spec 44 10.23: files declaring a class the feedback names
+_TYPE_NAME = re.compile(r"\b[A-Z][A-Za-z0-9]{5,}\b")
+_DECLARATION = re.compile(
+    r"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?"
+    r"(?:class|interface|type|enum)\s+([A-Z]\w+)",
+    re.MULTILINE,
+)
 
 
 def _resolve(files: set[str], base: str, spec: str) -> str | None:
@@ -739,9 +746,17 @@ def named_files(ctx: ImplContext, texts: Sequence[str]) -> list[str]:
     and the ones they import, so the coder sees the code it has to change."""
     output = "\n".join(texts)
     named = sorted(_failing_files(ctx, output))
-    if not named:
-        return []
     files = set(workspace_files(ctx.workspace))
+    wanted = set(_TYPE_NAME.findall(output))
+    declared: list[str] = []
+    for rel in sorted(files):
+        if rel in named or layer_of(ctx.profile, rel) is Layer.TEST or len(declared) >= DECLARED:
+            continue
+        if wanted & set(_DECLARATION.findall((ctx.workspace / rel).read_text(errors="replace"))):
+            declared.append(rel)
+    if not named:
+        return declared
+    named = [*named, *declared]
     near: list[str] = []
     for rel in sorted(files):
         if rel in named or layer_of(ctx.profile, rel) is Layer.TEST:
