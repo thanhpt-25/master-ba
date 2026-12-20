@@ -176,6 +176,8 @@ class ImplContext:
     links: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # The routes and role codes the documents name (spec 45 section 5): the scope gate.
     scope: DesignScope = field(default_factory=DesignScope)
+    # The slices the run split after a stall (spec 45 section 4.1): at most one re-plan a run.
+    replanned: tuple[str, ...] = ()
 
 
 def decision_lines(ctx: ImplContext) -> list[str]:
@@ -968,6 +970,8 @@ class ImplProgress(FrozenModel):
     tokens_by_role: dict[str, int] = Field(default_factory=dict)
     # A DR applied to this run (spec 44 section 10.3): `ChangeBrief.to_json`, or empty.
     change: dict[str, Any] = Field(default_factory=dict)
+    # Spec 45 section 4.1: the slices this run split after a stall (a run re-plans once).
+    replanned: list[SliceId] = Field(default_factory=list)
 
 
 def progress_of(
@@ -986,6 +990,7 @@ def progress_of(
         coverage=dict(ctx.coverage) if ctx else {},
         tokens_by_role=dict(ctx.tokens_by_role) if ctx else {},
         change=ctx.change.to_json() if ctx and ctx.change else {},
+        replanned=list(ctx.replanned) if ctx else [],
     )
 
 
