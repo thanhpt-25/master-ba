@@ -579,6 +579,7 @@ Finding of RUN-0025 (first round with 10.26): four coder requests of the system 
 
 - `system_brief` lists the files the feedback names (`named_files`, 10.21 to 10.24) first, before the production code of the owning slices.
 - While the code is known not to compile (10.26), the coder gets a **compile brief** instead: the compile errors, the named files and their neighbours, the conventions and nothing about failing cases; the e2e writer is not asked.
+- While the code does not compile, the coder gets `COMPILE_EXTRA = 2` attempts beyond the limit, because each attempt can only remove errors (RUN-0025: 2, 2, 2, 1 errors, out of attempts at the last one).
 - The list of cases not passing groups failed cases apart from cases that did not run; when at least half did not run, the text says that the system probably did not start and the build error comes first.
 
 ## 11. Delivery plan (phased PRs)

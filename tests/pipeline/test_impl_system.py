@@ -64,7 +64,7 @@ def test_a_failing_it_case_goes_to_the_coder_until_it_and_st_pass(chain: Project
     assert steps == [SandboxStep.TYPECHECK, IT, ST, *[c.step for c in green(1, 2, 3)], IT, ST]
     brief = models.fakes["std"].calls[3].user
     assert "## System step" in brief and "TC-IT-0001 [IT]" in brief
-    assert "Cases not passing: TC-IT-0001 (failed)" in brief
+    assert "Cases failed: TC-IT-0001 (failed)" in brief
     assert 'file path="backend/test/it/slice1.it-spec.ts"' in brief
     assert 'file path="frontend/src/api/client.ts"' in brief
     e2e = models.fakes["light"].calls[3]
@@ -253,12 +253,22 @@ def test_code_that_does_not_compile_at_the_start_goes_to_the_coder_first(
     )
     sandbox = slices_green()
     sandbox._script[SandboxStep.TYPECHECK].pop()  # the start check fails instead
-    sandbox.add(run(SandboxStep.TYPECHECK, exit_code=1))
+    named = "backend/src/access/application/slice1.service.ts"
+    sandbox.add(
+        SandboxResult(
+            step=SandboxStep.TYPECHECK,
+            exit_code=1,
+            stdout=f"{named.removeprefix('backend/')}(3,1): error TS2305: no exported member",
+        )
+    )
     sandbox.add(run(IT, passed=IT_IDS[1:], failed=IT_IDS[:1]), run(ST, passed=ST_IDS))
     sandbox.add(*green(1, 2, 3), *system_green())
     result = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert result.status is TeamRunStatus.DONE, result.escalations
-    assert "Step typecheck failed" in models.fakes["std"].calls[3].user
+    brief = models.fakes["std"].calls[3].user
+    assert "Step typecheck failed" in brief
+    assert "the code does not compile" in brief and f'<file path="{named}"' in brief
+    assert "<test_cases>" not in brief  # spec 44 10.27: no failing cases while it does not build
     assert (chain.path / "code" / "workspace" / FIX).exists()
 
 
