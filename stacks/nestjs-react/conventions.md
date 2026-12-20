@@ -51,3 +51,4 @@ Every production file starts with `// @trace DOC-DETAIL_DESIGN-0001#item.3, DOC-
 ## Authorisation
 
 - A scope or role lookup uses only the identity the design names (the account row or the token claim it lists). When that identity is missing the result is empty: no fallback to the login name or to a guessed column, and no empty `catch` that lets the request through.
+- A guard or permission list admits only the roles the design names for the functions it protects. Never add a role to a guard that also protects other functions to make a test pass: split the guard per function. An operation that creates or changes accounts or roles never lets the caller grant a role above its own and never creates the top administrator role.
