@@ -179,7 +179,7 @@ def _e2e_answer() -> FileChanges:
 """
         for tc in ST_IDS
     )
-    content = f"import {{ expect, test }} from '@playwright/test';\n\n{cases}"
+    content = f"import {{ expect, test }} from '../support/base';\n\n{cases}"
     return FileChanges(files=[FileWrite(path="e2e/tests/system.e2e.ts", content=content)])
 
 

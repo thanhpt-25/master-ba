@@ -156,3 +156,40 @@ def test_inline_refs_replaces_defs_and_keeps_recursive_schemas() -> None:
 
     recursive = Node.model_json_schema()
     assert inline_refs(recursive) == recursive
+
+
+class SequenceMessages:
+    """Answers one queued response per call and records the max_tokens of each."""
+
+    def __init__(self, *responses: Any) -> None:
+        self.responses = list(responses)
+        self.limits: list[int] = []
+
+    def create(self, **kwargs: Any) -> Any:
+        self.limits.append(kwargs["max_tokens"])
+        return self.responses.pop(0)
+
+
+def cut_response() -> Any:
+    return SimpleNamespace(
+        content=[],
+        stop_reason="max_tokens",
+        usage=SimpleNamespace(input_tokens=5, output_tokens=100),
+    )
+
+
+def test_an_answer_cut_at_max_tokens_is_asked_once_more_with_more_room() -> None:
+    messages = SequenceMessages(cut_response(), tool_response(DRAFT.model_dump(mode="json")))
+    llm = AnthropicLLM("m", max_tokens=1000, client=cast(Any, SimpleNamespace(messages=messages)))
+    result = llm.generate(system="s", user="u", output=BrdDraft, tool_name="submit_brd")
+    assert messages.limits == [1000, 2000]
+    assert (result.input_tokens, result.output_tokens) == (16, 107)  # both calls are charged
+
+
+def test_an_answer_cut_again_says_it_ran_out_of_output_tokens() -> None:
+    messages = SequenceMessages(cut_response(), cut_response(), cut_response())
+    llm = AnthropicLLM("m", max_tokens=40000, client=cast(Any, SimpleNamespace(messages=messages)))
+    with pytest.raises(LLMOutputError, match="ran out of output tokens") as error:
+        llm.generate(system="s", user="u", output=BrdDraft, tool_name="submit_brd")
+    assert messages.limits == [40000, 64000]
+    assert error.value.output_tokens == 200

@@ -16,6 +16,7 @@ DEFAULT_MODEL = "claude-sonnet-5-5"
 API_KEY_ENV = "ANTHROPIC_API_KEY"
 REQUEST_TIMEOUT_SECONDS = 600.0  # spec 33 section 7
 MAX_TOKENS = 32000  # deeper design items need room (spec 33 section 7)
+MAX_TOKENS_CEILING = 64000  # one retry with more room when a model thinks until the cut
 TIMEOUT_ENV = "MASTERBA_REQUEST_TIMEOUT"
 MAX_TOKENS_ENV = "MASTERBA_MAX_TOKENS"
 RETRIES_ENV = "MASTERBA_RATE_LIMIT_RETRIES"
@@ -182,19 +183,39 @@ class AnthropicLLM:
             "description": f"Submit the result as a {output.__name__} object.",
             "input_schema": inline_refs(output.model_json_schema()),
         }
-        response = self._create(
-            model=self._model,
-            max_tokens=self._max_tokens,
-            system=system,
-            messages=[{"role": "user", "content": user}],
-            tools=[tool],
-            tool_choice={"type": "tool", "name": tool_name},
-        )
-        block = next(
-            (b for b in response.content if b.type == "tool_use" and b.name == tool_name), None
-        )
-        used = (response.usage.input_tokens, response.usage.output_tokens)
+        limit = self._max_tokens
+        spent_in = spent_out = 0
+        while True:
+            response = self._create(
+                model=self._model,
+                max_tokens=limit,
+                system=system,
+                messages=[{"role": "user", "content": user}],
+                tools=[tool],
+                tool_choice={"type": "tool", "name": tool_name},
+            )
+            block = next(
+                (b for b in response.content if b.type == "tool_use" and b.name == tool_name),
+                None,
+            )
+            spent_in += response.usage.input_tokens
+            spent_out += response.usage.output_tokens
+            cut = block is None and getattr(response, "stop_reason", None) == "max_tokens"
+            if cut and limit < MAX_TOKENS_CEILING:
+                # Spec 45 section 6: the model used all its output on thinking; ask once more
+                # with more room instead of counting a lost attempt.
+                limit = min(limit * 2, MAX_TOKENS_CEILING)
+                log.warning(
+                    "model output cut at max_tokens before %s; retry with %d", tool_name, limit
+                )
+                continue
+            break
+        used = (spent_in, spent_out)
         if block is None:
+            if cut:
+                raise LLMOutputError(
+                    f"model ran out of output tokens ({limit}) before it called {tool_name}", *used
+                )
             raise LLMOutputError(f"model did not call {tool_name}", *used)
         try:
             value = output.model_validate(block.input)
