@@ -221,6 +221,35 @@ def _ranked_owners(ctx: ImplContext, cases: Sequence[str]) -> list[Slice]:
     return sorted((s for s in plan if score[s.id]), key=lambda s: -score[s.id])
 
 
+HISTORY_CHARS = 4000
+
+
+def history_block(ctx: ImplContext, before: dict[str, str]) -> str:
+    """Spec 44 10.28: what the system step has changed so far in production files."""
+    now = snapshot(ctx.workspace, workspace_files(ctx.workspace))
+    keep = {
+        p
+        for p in set(before) | set(now)
+        if before.get(p) != now.get(p) and layer_of(ctx.profile, p) is not Layer.TEST
+    }
+    if not keep:
+        return ""
+    diff, _ = diff_text(
+        {p: before[p] for p in keep if p in before},
+        {p: now[p] for p in keep if p in now},
+        HISTORY_CHARS,
+    )
+    return "\n".join(
+        [
+            "## What this step has changed so far",
+            "",
+            "Do not undo these changes unless they are the cause of the failure.",
+            "",
+            cut(diff, HISTORY_CHARS),
+        ]
+    )
+
+
 def compile_brief(ctx: ImplContext, feedback: Sequence[str]) -> str:
     """Spec 44 10.27: what the coder sees while the code does not compile."""
     lines = [
@@ -776,10 +805,16 @@ def _fix(
     )
     if not state.compiles:  # spec 44 10.27: the build first, with the files the errors name
         brief = compile_brief(ctx, feedback)
+        history = history_block(ctx, state.before)
+        if history:
+            brief += "\n\n" + history
     else:
         if ctx.frontend:
             _review_e2e(ctx, stats, state, failing, st_ids, feedback)
         brief = system_brief(ctx, failing, stats.rotation, unit_output, feedback)
+        history = history_block(ctx, state.before)
+        if history:
+            brief += "\n\n" + history
         stats.rotation += 1
     changes = _call(
         ctx,
