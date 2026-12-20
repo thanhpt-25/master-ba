@@ -526,6 +526,14 @@ Finding of the Kiro round of RUN-0025 after the first autonomous decision (DR-01
 - **SEC-07 (blocking, keeps blocking).** The roles a guard or permission list admits are the ones the design names for the functions it protects; a change that adds a role to a guard that protects other functions too is refused unless the design names it for all of them (split the guard per function instead). An operation that creates or changes accounts or roles never lets a caller grant a role above its own, and never creates the top administrator role through the API. `impl-security.toml` and the Authorisation section of both stacks' conventions say so; the reviewer sweeps every file for the same kind of break (10.6).
 - This is general: it names no project, role or route.
 
+
+### 10.21 The coder sees the files an error names, and their neighbours (PR 44.27)
+
+Finding of the Kiro round of RUN-0025 (slice SL-18): the type error was in a 9 KB module that every one of four coder requests listed as "not shown, over the size limit". `files_view` shows at most 120,000 characters and drops the files that rank last in `_show_rank`; 147 files were cut. Without the file the coder wrote two new modules around it and guessed the factory's types, and the reviewer blocked that twice.
+
+- In every coder attempt of a slice, the files that the feedback names (a type check, a lint or test output, a gate problem, a review blocker; `_failing_files`) go first in the brief, ahead of the slice's own test files. After them come at most eight production files next to those: the files that import a named file and the files a named file imports (relative imports of TypeScript and Python, resolved in the workspace, tests left out).
+- General: it reads paths and imports only, so it needs no knowledge of a project or a stack.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
