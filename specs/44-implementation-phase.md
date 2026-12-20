@@ -570,7 +570,8 @@ Finding of RUN-0025 (IT/ST fix rounds): the coder's fixes of the system step rew
 - The coder of the system step gets the same review rules as the slice coder (`review_rules`).
 - A coder answer (slice or system step) that rewrites an existing production file of 80 lines or more to less than 40 % of its length is refused before the sandbox runs, naming the file and the two sizes; the coder changes what the failure needs and keeps the rest.
 - In the system step, a coder change that makes the type check fail is undone like one that breaks a unit test (10.12): the workspace is always compilable between attempts, because the system step starts from green slices and only a change that passes the type check is kept.
-- Follow-up (PR 44.33): a reviewer pass over the system step's changes.
+- The system step starts by running the type check once. If the code already does not compile (an earlier run ended that way), the errors go to the coder as the first feedback and no change is undone for a failing type check until the code has compiled once; a result that carries no verdict (a lost result file) counts as compiling.
+- When IT and ST are green and the system step changed production files, a **reviewer pass** runs over the diff of the step against the start of the step, with the same checklists as the slices (including SEC-06 and SEC-07). Blockers go back to the coder, which runs the same fix attempt with the blockers as feedback; IT and ST run again after it. The pass stops on the rules of 4.5 (same blockers twice, no decrease in three reviews, `MAX_REVIEW_ROUNDS`) and then escalates like a slice.
 
 ## 11. Delivery plan (phased PRs)
 
