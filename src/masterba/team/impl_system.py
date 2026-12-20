@@ -460,6 +460,12 @@ def _run(
         if not wanted:
             continue
         result = run_step(ctx, step)
+        if result.timed_out:
+            # Spec 45 section 6: a step that ran out of time says nothing about the code; it is
+            # a sandbox problem and is not given to the coder or the e2e writer.
+            raise SandboxUnavailableError(
+                f"the {step.value} step ran out of time after {result.seconds:.0f} s"
+            )
         if result.clock is not None:
             stats.clock = result.clock
         by_tc = result.results_by_tc()
