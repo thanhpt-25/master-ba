@@ -582,6 +582,14 @@ Finding of RUN-0025 (first round with 10.26): four coder requests of the system 
 - While the code does not compile, the coder gets `COMPILE_EXTRA = 2` attempts beyond the limit, because each attempt can only remove errors (RUN-0025: 2, 2, 2, 1 errors, out of attempts at the last one).
 - The list of cases not passing groups failed cases apart from cases that did not run; when at least half did not run, the text says that the system probably did not start and the build error comes first.
 
+### 10.28 The coder sees what earlier attempts of the system step changed (PR 44.34)
+
+Finding of RUN-0025 (second round with 10.27): the coder spent all four attempts on `auth.controller.ts`; each attempt saw the file only as it stood, so attempt 3 undid the `headers` that attempt 1 had added and attempt 4 added them again.
+
+- From the second attempt of the system step on, both briefs (the system brief and the compile brief) carry a block **"What this step has changed so far"**: the unified diff of the production files against the start of the step (the same `before` snapshot the reviewer of 10.26 uses), cut to `HISTORY_CHARS = 4000` characters, test files left out.
+- The block comes with one sentence: do not undo these changes unless they are the cause of the failure.
+- With no change so far the block is left out.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
