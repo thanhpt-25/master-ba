@@ -7,6 +7,7 @@ ask the test writer about a test through the mailbox. After the last slice, `imp
 the integration and system tests.
 """
 
+import posixpath
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -694,6 +695,53 @@ def _failing_files(ctx: ImplContext, output: str) -> set[str]:
     return found
 
 
+_IMPORT_SPEC = re.compile(r"""(?:from|import)\s+['"](\.[^'"]*)['"]|from\s+(\.[\w.]*)\s+import""")
+NEIGHBOURS = 8  # spec 44 10.21: files next to a named file that are shown with it
+
+
+def _resolve(files: set[str], base: str, spec: str) -> str | None:
+    """The workspace file a relative import of `base` names, when there is one."""
+    if spec.startswith("./") or spec.startswith("../"):
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(base), spec))
+    else:  # a Python relative import such as `.module` or `..pkg.module`
+        dots = len(spec) - len(spec.lstrip("."))
+        parts = [p for p in spec.lstrip(".").split(".") if p]
+        target = posixpath.normpath(
+            posixpath.join(posixpath.dirname(base), *([".."] * (dots - 1)), *parts)
+        )
+    for tail in ("", ".ts", ".tsx", ".py", "/index.ts", "/index.tsx", "/__init__.py"):
+        if target + tail in files:
+            return target + tail
+    return None
+
+
+def named_files(ctx: ImplContext, texts: Sequence[str]) -> list[str]:
+    """Spec 44 10.21: the files an error or a review names, then the ones that import them
+    and the ones they import, so the coder sees the code it has to change."""
+    output = "\n".join(texts)
+    named = sorted(_failing_files(ctx, output))
+    if not named:
+        return []
+    files = set(workspace_files(ctx.workspace))
+    near: list[str] = []
+    for rel in sorted(files):
+        if rel in named or layer_of(ctx.profile, rel) is Layer.TEST:
+            continue
+        text = (ctx.workspace / rel).read_text(encoding="utf-8", errors="replace")
+        imports = {
+            _resolve(files, rel, m.group(1) or m.group(2)) for m in _IMPORT_SPEC.finditer(text)
+        }
+        if imports & set(named):
+            near.append(rel)
+    for rel in named:
+        text = (ctx.workspace / rel).read_text(encoding="utf-8", errors="replace")
+        for m in _IMPORT_SPEC.finditer(text):
+            target = _resolve(files, rel, m.group(1) or m.group(2))
+            if target and target not in named and target not in near:
+                near.append(target)
+    return [*named, *near[:NEIGHBOURS]]
+
+
 def _only_coverage(problems: Sequence[str]) -> bool:
     return bool(problems) and all(": line coverage " in p for p in problems)
 
@@ -722,7 +770,8 @@ def _green(
         if upgraded and "coder" not in stats.upgraded:
             stats.upgraded.append("coder")
             team.emit(f"{team.run_id} {item.id}: coder moved to the strong tier")
-        brief = slice_brief(ctx, item, state.test_files)
+        shown = [*named_files(ctx, feedback), *state.test_files]
+        brief = slice_brief(ctx, item, list(dict.fromkeys(shown)))
         changes = _call(
             ctx,
             Role.CODER,
