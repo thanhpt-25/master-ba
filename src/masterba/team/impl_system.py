@@ -54,9 +54,12 @@ from masterba.team.impl_loop import (
     _SliceState,
     _Stop,
     _test_layer,
+    dangling_deletes,
     decision_lines,
     failure_text,
+    review_rules,
     run_step,
+    shrunk_rewrites,
 )
 from masterba.team.impl_loop import (
     _answer as _slice_answer,
@@ -658,13 +661,18 @@ def _fix(
     brief = system_brief(ctx, failing, stats.rotation, unit_output)
     stats.rotation += 1
     changes = _call(
-        ctx, Role.CODER, upgraded, partial(write_code, brief=brief, feedback=tuple(feedback))
+        ctx,
+        Role.CODER,
+        upgraded,
+        partial(write_code, brief=brief, feedback=tuple(feedback), rules=review_rules(ctx)),
     )
     if changes is None:
         return failing, ["your answer could not be read; call the tool with files and paths"]
     team.log("coder-files", changes.model_dump_json(indent=2))
     before = snapshot(ctx.workspace, workspace_files(ctx.workspace))
-    _, problems = _apply(ctx, CODER, changes)
+    problems = [*dangling_deletes(ctx, changes), *shrunk_rewrites(ctx, changes)]
+    if not problems:
+        _, problems = _apply(ctx, CODER, changes)
     answer = (
         _answer(ctx, stats, state, changes.questions, st_ids, it_ids) if changes.questions else ""
     )
@@ -702,7 +710,18 @@ def _fix(
             continue
         if not result.passed:
             team.log("green-run", failure_text(result))
-            return failing, [failure_text(result), *extra]
+            notes = [failure_text(result)]
+            if (
+                step is SandboxStep.TYPECHECK
+                and not _only_in_tests(ctx, result)
+                and _undo(ctx, before)
+            ):
+                # spec 44 10.26: the workspace stays compilable between attempts
+                notes.append(
+                    "Your change was undone because the code no longer compiles; make it "
+                    "again so that it compiles."
+                )
+            return failing, [*notes, *extra]
     if not red_now:  # the coverage gate needs a passing unit run (10.13)
         gates = _gates(ctx, state)
         if not gates.passed:

@@ -787,6 +787,27 @@ def _neighbours(
     return near
 
 
+SHRINK_FROM = 80  # spec 44 10.26: files at least this long are not rewritten much shorter
+SHRINK_TO = 0.4
+
+
+def shrunk_rewrites(ctx: ImplContext, changes: FileChanges) -> list[str]:
+    """Spec 44 10.26: production files an answer rewrites to under 40 % of their length."""
+    problems: list[str] = []
+    for f in changes.files:
+        path = ctx.workspace / f.path
+        if layer_of(ctx.profile, f.path) is Layer.TEST or not path.is_file():
+            continue
+        old = len(path.read_text(encoding="utf-8", errors="replace").splitlines())
+        new = len(f.content.splitlines())
+        if old >= SHRINK_FROM and new < old * SHRINK_TO:
+            problems.append(
+                f"{f.path} would shrink from {old} to {new} lines; change only what the "
+                "failure needs and keep the rest of the file"
+            )
+    return problems
+
+
 def dangling_deletes(ctx: ImplContext, changes: FileChanges) -> list[str]:
     """Spec 44 10.24: deleted production files that a file still imports after the answer."""
     gone = {p for p in changes.delete if layer_of(ctx.profile, p) is not Layer.TEST}
@@ -853,7 +874,7 @@ def _green(
             feedback = ["your answer could not be read; call the tool with files and paths"]
             continue
         team.log("coder-files", changes.model_dump_json(indent=2))
-        problems = dangling_deletes(ctx, changes)
+        problems = [*dangling_deletes(ctx, changes), *shrunk_rewrites(ctx, changes)]
         if not problems:
             _, problems = _apply(ctx, CODER, changes)
         answer = _answer(ctx, item, stats, state, changes.questions) if changes.questions else ""
@@ -1133,6 +1154,7 @@ __all__ = [
     "ImplProgress",
     "progress_of",
     "dangling_deletes",
+    "shrunk_rewrites",
     "red_problems",
     "review_rules",
     "run_slices",

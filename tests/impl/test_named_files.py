@@ -7,7 +7,7 @@ from typing import Any, cast
 from masterba.impl import load_profile
 from masterba.impl.agents import FileChanges, FileWrite
 from masterba.impl.stack import STACKS_DIR
-from masterba.team.impl_loop import dangling_deletes, named_files
+from masterba.team.impl_loop import dangling_deletes, named_files, shrunk_rewrites
 
 
 def write(root: Path, rel: str, text: str) -> None:
@@ -94,3 +94,21 @@ def test_a_delete_that_leaves_an_importer_is_refused(tmp_path: Path) -> None:
         files=[FileWrite(path="backend/src/p/p.module.ts", content="export const x = 1;\n")],
     )
     assert dangling_deletes(cast(Any, ctx), fixed) == []
+
+
+def test_a_long_file_rewritten_much_shorter_is_refused(tmp_path: Path) -> None:
+    """Spec 44 10.26: the coder keeps the rest of the file."""
+    rel = "backend/src/p/client.ts"
+    write(tmp_path, rel, "".join(f"export const a{n} = {n};\n" for n in range(100)))
+    ctx = SimpleNamespace(workspace=tmp_path, profile=load_profile(STACKS_DIR, "nestjs-react"))
+    short = FileChanges(files=[FileWrite(path=rel, content="export const a = 1;\n")])
+    assert shrunk_rewrites(cast(Any, ctx), short) == [
+        f"{rel} would shrink from 100 to 1 lines; change only what the failure needs and "
+        "keep the rest of the file"
+    ]
+    kept = FileChanges(
+        files=[FileWrite(path=rel, content="".join(f"export const a{n} = 1;\n" for n in range(90)))]
+    )
+    assert shrunk_rewrites(cast(Any, ctx), kept) == []
+    new_file = FileChanges(files=[FileWrite(path="backend/src/p/new.ts", content="x\n")])
+    assert shrunk_rewrites(cast(Any, ctx), new_file) == []

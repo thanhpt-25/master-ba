@@ -219,6 +219,22 @@ def test_a_fix_that_breaks_a_unit_test_is_undone(chain: ProjectStore) -> None:
     assert not (chain.path / "code" / "workspace" / FIX).exists()
 
 
+def test_a_fix_that_does_not_compile_is_undone(chain: ProjectStore) -> None:
+    """Spec 44 10.26: the workspace stays compilable between attempts."""
+    set_config(chain, get_config(chain).model_copy(update={"impl_max_attempts": 1}))
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK],
+        std=[*SLICE_CODE, fix("export class Broken {}\n")],
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    failing = run(IT, passed=IT_IDS[1:], failed=IT_IDS[:1])
+    sandbox.add(failing, run(ST, passed=ST_IDS), run(SandboxStep.TYPECHECK, exit_code=1))
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.ESCALATED
+    assert not (chain.path / "code" / "workspace" / FIX).exists()
+
+
 def test_the_fix_brief_shows_the_production_code_first_and_a_small_group(
     chain: ProjectStore,
 ) -> None:
