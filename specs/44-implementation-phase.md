@@ -518,6 +518,14 @@ Findings of the second dry run (the PR 44.24 brief, 26 cases not passing):
 - **The position is part of the saved progress.** `SystemStats.rotation` counts the fix attempts of the whole system step, is written with the checkpoint and read on a resume, so a new resume goes on with the next group instead of the first.
 - **A failing ST group goes to the e2e writer first.** The e2e writer built the CSV files of the migration cases from the Basic Design, with other column titles than the app, and the coder may ask only two questions per resume. When the group of an attempt holds ST cases, the e2e writer is asked once, before the coder, outside the question quota. Its brief carries the production files of the focus contexts and the failure of the case. The question says that when the test and the app disagree on a title, a format or a value the design does not fix, the app is right and the test is corrected. The coder then works from the same failure.
 
+
+### 10.20 A guard is not widened and an account operation cannot grant a higher role (PR 44.26)
+
+Finding of the Kiro round of RUN-0025 after the first autonomous decision (DR-0130 tied accounts to employees and the coder removed the login-name fallback): to make the tests that now sent no employee number pass, the coder let the guard of the HR administrator functions accept the HR staff role as well. That guard also protects `POST /access-control/users`, which accepts any role, so an HR staff account could create a system administrator. No design item, test or gate named it.
+
+- **SEC-07 (blocking, keeps blocking).** The roles a guard or permission list admits are the ones the design names for the functions it protects; a change that adds a role to a guard that protects other functions too is refused unless the design names it for all of them (split the guard per function instead). An operation that creates or changes accounts or roles never lets a caller grant a role above its own, and never creates the top administrator role through the API. `impl-security.toml` and the Authorisation section of both stacks' conventions say so; the reviewer sweeps every file for the same kind of break (10.6).
+- This is general: it names no project, role or route.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
