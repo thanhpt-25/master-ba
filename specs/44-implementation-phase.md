@@ -600,6 +600,13 @@ Finding of RUN-0025 (third round, `LOOP_STALL`): the undo of 10.26 works, but th
 
 Not part of this PR: the sweep of finished slices for access rules (SEC-07), and richer ST timeout feedback.
 
+### 10.30 A failing ST case shows the screen code and the API it calls together (PR 44.35)
+
+Finding of RUN-0025 (third round): eleven ST cases failed for one reason, a role name that the login API returns in lower case and `client.ts` compares in upper case. In the four coder requests of the round the client file and the login controller never appeared together, so nobody saw the mismatch.
+
+- When a failing case is an ST case, `system_brief` puts after the files the feedback names (10.21) the **API counterparts** of the frontend: the backend interface files that hold, as quoted strings, the first and the last segment of a request path found in a frontend file whose path says api, client, auth or login (or that the feedback names). At most `API_COUNTERPARTS = 6` files, the same for every stack.
+- Frontend files that make the requests stay in the brief as before.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
