@@ -752,6 +752,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
         failing = [*_unit_red(ctx, ut_ids), *failing]
         attempt = 0
         rounds = _Rounds()
+        sweeps = _Rounds()
         while True:
             while failing:
                 extra = 0 if state.compiles else COMPILE_EXTRA
@@ -766,6 +767,8 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
                     ctx, stats, state, failing, feedback, ut_ids, it_ids, st_ids
                 )
             blockers = _review_system(ctx, stats, state, rounds)
+            if not blockers:  # spec 44 10.31: the access code of finished slices is read too
+                blockers = _review_system(ctx, stats, state, sweeps, sweep=True)
             if not blockers:
                 break
             failing, feedback = _fix(ctx, stats, state, [], blockers, ut_ids, it_ids, st_ids)
@@ -795,26 +798,54 @@ class _Rounds:
     seen: dict[str, str] = field(default_factory=dict)
 
 
+_ACCESS_NAME = re.compile(r"auth|guard|role|permission|access", re.IGNORECASE)
+
+
+def access_files(ctx: ImplContext) -> list[str]:
+    """Spec 44 10.31: the production files that decide who may do what."""
+    return [
+        p
+        for p in workspace_files(ctx.workspace)
+        if layer_of(ctx.profile, p) is not Layer.TEST
+        and (layer_of(ctx.profile, p) is Layer.INTERFACE or _ACCESS_NAME.search(p))
+        and not _under(ctx.profile.workspace.frontend_root, p)
+        and not is_junk(p)
+    ]
+
+
 def _review_system(
-    ctx: ImplContext, stats: SystemStats, state: _SliceState, rounds: _Rounds
+    ctx: ImplContext,
+    stats: SystemStats,
+    state: _SliceState,
+    rounds: _Rounds,
+    sweep: bool = False,
 ) -> list[str]:
-    """Review what the system step changed; returns the blockers for the coder, [] when clean."""
+    """Review what the system step changed (or sweep the access code); blockers, [] when clean."""
     team = ctx.team
     now = snapshot(ctx.workspace, workspace_files(ctx.workspace))
-    diff, paths = diff_text(state.before, now)
-    if not any(layer_of(ctx.profile, p) is not Layer.TEST for p in paths):
-        return []
+    if sweep:
+        keep = set(access_files(ctx))
+        diff, paths = diff_text({}, {p: t for p, t in now.items() if p in keep})
+        if not paths:
+            return []
+    else:
+        diff, paths = diff_text(state.before, now)
+        if not any(layer_of(ctx.profile, p) is not Layer.TEST for p in paths):
+            return []
     round_no = len(rounds.counts) + 1
     plan = ctx.architecture.plan.slices
     pseudo = Slice(
         id="SL-99",
-        title="System step (IT and ST fixes)",
+        title="Access sweep" if sweep else "System step (IT and ST fixes)",
         design_refs=list(dict.fromkeys(ref for s in plan for ref in s.design_refs)),
     )
     system = reviewer_system(ctx.checklists, ctx.language)
     review = _review(ctx, pseudo, system, diff, [])
     team.log("system-review", review.model_dump_json(indent=2))
     issues, notes = normalise(review, ctx.checklists, ctx.profile, paths)
+    if sweep:  # the code was reviewed when its slice closed; only the security checks count
+        notes += [f"[{i.checklist_id}] dropped (access sweep)" for i in issues if not _security(i)]
+        issues = [i for i in issues if _security(i)]
     changed = [p for p in paths if round_no == 1 or rounds.seen.get(p) != now.get(p)]
     settled = settle(
         issues, ctx.checklists, first=round_no == 1, previous=rounds.previous, changed=changed
@@ -835,6 +866,10 @@ def _review_system(
     rounds.previous, rounds.seen = settled.keys, now
     team.post("reviewer", "coder", MessageType.FEEDBACK, None, cut("; ".join(lines), 2000))
     return ["The reviewer found these blocking issues; change the code:", *lines]
+
+
+def _security(issue: Any) -> bool:
+    return str(issue.checklist_id).startswith("SEC-")
 
 
 def _fix_test_types(

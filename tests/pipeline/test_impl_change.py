@@ -128,7 +128,7 @@ def test_a_dr_re_runs_only_the_slices_it_affects(chain: ProjectStore) -> None:
     assert plan.changed_tests == {"TC-UT-0003"}
 
     models = Models(
-        strong=[OK],
+        strong=[OK, OK],
         std=[
             CodeChanges(
                 files=[
@@ -205,7 +205,7 @@ def test_a_dr_run_that_escalates_resumes_as_a_dr_run(chain: ProjectStore) -> Non
     assert first.status is TeamRunStatus.ESCALATED
     assert sorted(first.done) == ["SL-01", "SL-03"]
     ok = Models(
-        strong=[OK],
+        strong=[OK, OK],
         std=[
             CodeChanges(
                 files=[
@@ -253,7 +253,7 @@ def test_a_dr_continues_a_run_that_escalated(chain: ProjectStore) -> None:
     assert plan.affected == ("SL-02",)
 
     after = Models(
-        strong=[OK, OK],
+        strong=[OK, OK, OK],
         std=[code_for(2), code_for(3, "order-history")],
         light=[slice_tests(2), slice_tests(3, "order-history"), e2e_tests()],
     )
@@ -309,7 +309,7 @@ def test_the_decision_agent_settles_a_gap_and_the_run_goes_on(chain: ProjectStor
     from masterba.trace_store import get_decision_record
 
     models, sandbox = _stuck_on_slice_two(
-        strong=[_gap(), OK, OK],
+        strong=[_gap(), OK, OK, OK],
         std=[code_for(2), code_for(3, "order-history")],
         light=[slice_tests(2), slice_tests(3, "order-history"), e2e_tests()],
     )
@@ -408,7 +408,7 @@ def test_a_stalled_slice_with_no_gap_is_split_once_and_the_run_goes_on(
 
     no_gap = _gap(gap=False, rationale="The code is wrong, not the design.")
     models, sandbox = _stuck_on_slice_two(
-        strong=[no_gap, _split(), OK, OK, OK],
+        strong=[no_gap, _split(), OK, OK, OK, OK],
         std=[code_for(2), code_for(2), code_for(3, "order-history")],
         light=[
             _parts("TC-UT-0003"),
