@@ -607,6 +607,14 @@ Finding of RUN-0025 (third round): eleven ST cases failed for one reason, a role
 - When a failing case is an ST case, `system_brief` puts after the files the feedback names (10.21) the **API counterparts** of the frontend: the backend interface files that hold, as quoted strings, the first and the last segment of a request path found in a frontend file whose path says api, client, auth or login (or that the feedback names). At most `API_COUNTERPARTS = 6` files, the same for every stack.
 - Frontend files that make the requests stay in the brief as before.
 
+### 10.31 A sweep of the access code before the system step is done (PR 44.36)
+
+Finding of RUN-0025 (third round): IT and ST reached 30/30 and 45/49 but `HrAdminGuard` still admits `HR_STAFF` and `POST /access-control/users` still creates `SYSTEM_ADMIN`. The slices that wrote them were closed before SEC-07 existed, and the reviewer of the system step (10.26) only reads what the step changed, so the hole never reaches a reviewer.
+
+- When the review of the system step is clean, one more review, the **access sweep**, reads the whole current access code: the production files of the interface layer plus the production files whose path says auth, guard, role, permission or access, as a diff against nothing, cut to `MAX_DIFF_CHARS`.
+- The sweep keeps only issues of the security checks (`SEC-*`); other findings are logged and dropped, because the code was reviewed when its slice closed.
+- Blockers go to the coder like the blockers of 10.26 and IT and ST run again; the sweep has its own rounds and stops on the same rules (4.5).
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.

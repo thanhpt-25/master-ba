@@ -49,7 +49,7 @@ def fix(content: str = "export class AccountsController {}\n") -> CodeChanges:
 
 def test_a_failing_it_case_goes_to_the_coder_until_it_and_st_pass(chain: ProjectStore) -> None:
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=[*SLICE_CODE, fix()],
         light=[*SLICE_TESTS, e2e_tests()],
     )
@@ -73,7 +73,9 @@ def test_a_failing_it_case_goes_to_the_coder_until_it_and_st_pass(chain: Project
 
 
 def test_without_a_frontend_there_is_no_st_step(chain: ProjectStore) -> None:
-    models = Models(strong=[demo_architecture(), OK, OK, OK, OK], std=SLICE_CODE, light=SLICE_TESTS)
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, OK, OK], std=SLICE_CODE, light=SLICE_TESTS
+    )
     sandbox = slices_green()
     sandbox.add(run(IT, passed=IT_IDS))
     choice = StackChoice(profile="nestjs-react", options={"frontend": "none"})
@@ -87,7 +89,7 @@ def test_without_a_frontend_there_is_no_st_step(chain: ProjectStore) -> None:
 def test_the_e2e_writer_must_cover_every_st_case_in_its_folder(chain: ProjectStore) -> None:
     outside = FileChanges(files=[FileWrite(path="e2e/system.e2e.ts", content="TC-ST-0001")])
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, e2e_tests()],
+        strong=[demo_architecture(), OK, OK, OK, e2e_tests(), OK],
         std=SLICE_CODE,
         light=[*SLICE_TESTS, e2e_tests(ST_IDS[:2]), outside],
     )
@@ -114,7 +116,7 @@ def test_coder_questions_on_st_tests_go_to_the_e2e_writer(chain: ProjectStore) -
     corrected = e2e_tests().model_copy(update={"note": "Fixed the button label."})
     keep = FileChanges(note="KEEP: the status is right")
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=[*SLICE_CODE, asking],
         light=[*SLICE_TESTS, e2e_tests(), keep, keep, corrected],
     )
@@ -140,7 +142,7 @@ def test_coder_questions_on_st_tests_go_to_the_e2e_writer(chain: ProjectStore) -
 def test_the_coder_may_not_change_an_e2e_test(chain: ProjectStore) -> None:
     sneaky = CodeChanges(files=[FileWrite(path="e2e/tests/system.e2e.ts", content="TC-ST-0001")])
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=[*SLICE_CODE, sneaky, fix()],
         light=[
             *SLICE_TESTS,
@@ -163,7 +165,7 @@ def test_a_system_step_that_stays_red_escalates_and_resumes_without_the_slices(
 ) -> None:
     set_config(chain, get_config(chain).model_copy(update={"impl_max_attempts": 1}))
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=[*SLICE_CODE, fix()],
         light=[*SLICE_TESTS, e2e_tests()],
     )
@@ -192,7 +194,7 @@ def test_the_e2e_writer_may_write_a_shared_helper_that_is_not_a_test_file(
     helper = FileWrite(path="e2e/tests/support.ts", content="export const login = () => 1;\n")
     with_helper = tests.model_copy(update={"files": [*tests.files, helper]})
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=SLICE_CODE,
         light=[*SLICE_TESTS, with_helper],
     )
@@ -207,7 +209,7 @@ def test_the_e2e_writer_may_write_a_shared_helper_that_is_not_a_test_file(
 def test_a_fix_that_breaks_a_unit_test_is_undone(chain: ProjectStore) -> None:
     set_config(chain, get_config(chain).model_copy(update={"impl_max_attempts": 1}))
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=[*SLICE_CODE, fix("export class Broken {}\n")],
         light=[*SLICE_TESTS, e2e_tests()],
     )
@@ -224,7 +226,7 @@ def test_a_fix_that_breaks_a_unit_test_is_undone(chain: ProjectStore) -> None:
 def test_the_reviewer_checks_what_the_system_step_changed(chain: ProjectStore) -> None:
     """Spec 44 10.26: blockers on the system step's diff go back to the coder."""
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, blocker(FIX, "SEC-07", "widens a guard"), OK],
+        strong=[demo_architecture(), OK, OK, OK, blocker(FIX, "SEC-07", "widens a guard"), OK, OK],
         std=[*SLICE_CODE, fix(), fix("export class AccountsController { guarded = true }\n")],
         light=[*SLICE_TESTS, e2e_tests()],
     )
@@ -247,7 +249,7 @@ def test_code_that_does_not_compile_at_the_start_goes_to_the_coder_first(
 ) -> None:
     """Spec 44 10.26: no undo for the type check until the code has compiled once."""
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=[*SLICE_CODE, fix()],
         light=[*SLICE_TESTS, e2e_tests()],
     )
@@ -276,7 +278,7 @@ def test_a_fix_that_does_not_compile_is_undone(chain: ProjectStore) -> None:
     """Spec 44 10.26: the workspace stays compilable between attempts."""
     set_config(chain, get_config(chain).model_copy(update={"impl_max_attempts": 1}))
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=[*SLICE_CODE, fix("export class Broken {}\n")],
         light=[*SLICE_TESTS, e2e_tests()],
     )
@@ -292,7 +294,7 @@ def test_the_fix_brief_shows_the_production_code_first_and_a_small_group(
     chain: ProjectStore,
 ) -> None:
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=[*SLICE_CODE, fix()],
         light=[*SLICE_TESTS, e2e_tests()],
     )
@@ -332,7 +334,7 @@ def test_the_decisions_in_force_reach_the_fix_brief_and_every_context_is_shown(
         ),
     )
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=[*SLICE_CODE, fix()],
         light=[*SLICE_TESTS, e2e_tests()],
     )
@@ -392,7 +394,7 @@ def test_the_unit_cases_not_passing_in_the_latest_results_are_named_first() -> N
 def test_the_second_attempt_sees_what_the_first_one_changed(chain: ProjectStore) -> None:
     """Spec 44 10.28: the history of the step is shown to the coder."""
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=[*SLICE_CODE, fix(), fix("export class Second {}\n")],
         light=[*SLICE_TESTS, e2e_tests()],
     )
@@ -413,7 +415,7 @@ def test_a_fix_that_breaks_a_passing_it_case_is_undone_and_remembered(
 ) -> None:
     """Spec 44 10.29: no regression of IT or ST, and the next attempt sees the undone change."""
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=[*SLICE_CODE, fix("export class Broke {}\n"), fix("export class Better {}\n")],
         light=[*SLICE_TESTS, e2e_tests()],
     )
@@ -434,7 +436,7 @@ def test_a_fix_that_breaks_a_passing_it_case_is_undone_and_remembered(
 def test_an_st_suite_with_a_masked_secret_is_written_again(chain: ProjectStore) -> None:
     set_config(chain, get_config(chain).model_copy(update={"impl_max_attempts": 1}))
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=[*SLICE_CODE, fix()],
         light=[*SLICE_TESTS, e2e_tests()],
     )
@@ -456,7 +458,7 @@ def test_an_st_suite_with_a_masked_secret_is_written_again(chain: ProjectStore) 
 
 def test_the_next_fix_attempt_takes_the_next_group_of_failing_cases(chain: ProjectStore) -> None:
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=[*SLICE_CODE, fix(), fix("export class Second {}\n")],
         light=[*SLICE_TESTS, e2e_tests()],
     )
@@ -481,7 +483,7 @@ def test_a_type_error_inside_a_test_file_goes_back_to_the_test_writer(
     changed = [f.model_copy(update={"content": f.content + "\n// typed"}) for f in base.files]
     corrected = base.model_copy(update={"files": changed, "note": "Fixed the type of the helper."})
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=[*SLICE_CODE, fix()],
         light=[*SLICE_TESTS, e2e_tests(), corrected],
     )
@@ -503,7 +505,7 @@ def test_a_type_error_inside_a_test_file_goes_back_to_the_test_writer(
 def test_the_moved_clock_reaches_the_coder_and_the_report(chain: ProjectStore) -> None:
     """Spec 45 section 6: the project's clock policy goes to the sandbox, its time to the report."""
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=[*SLICE_CODE, fix()],
         light=[*SLICE_TESTS, e2e_tests()],
     )
@@ -524,7 +526,7 @@ def test_the_moved_clock_reaches_the_coder_and_the_report(chain: ProjectStore) -
 def test_a_skipped_case_is_reported_and_not_given_to_the_coder(chain: ProjectStore) -> None:
     """Spec 45 section 6: a case skipped for a missing key is not a failure to fix."""
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=SLICE_CODE,
         light=[*SLICE_TESTS, e2e_tests()],
     )
@@ -541,7 +543,7 @@ def test_a_skipped_case_is_reported_and_not_given_to_the_coder(chain: ProjectSto
 def test_a_step_that_runs_out_of_time_is_a_sandbox_problem(chain: ProjectStore) -> None:
     """Spec 45 section 6: no coder and no e2e writer is asked after a timeout."""
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=SLICE_CODE,
         light=[*SLICE_TESTS, e2e_tests()],
     )
@@ -569,7 +571,7 @@ def test_tests_take_test_from_support_base_by_a_rewrite_in_code(chain: ProjectSt
         ]
     )
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=SLICE_CODE,
         light=[*SLICE_TESTS, raw],
     )
@@ -583,3 +585,28 @@ def test_tests_take_test_from_support_base_by_a_rewrite_in_code(chain: ProjectSt
     assert "import { expect, test } from '../support/base';" in text
     assert "import { type Page } from '@playwright/test';" in text
     assert len(models.fakes["light"].calls) == 4  # three slices and one e2e writer call
+
+
+def test_the_access_sweep_reads_the_access_code_and_its_blocker_goes_to_the_coder(
+    chain: ProjectStore,
+) -> None:
+    """Spec 44 10.31: a hole in code the system step did not touch is still found."""
+    models = Models(
+        strong=[
+            demo_architecture(),
+            OK,
+            OK,
+            OK,
+            blocker("backend/src/access/interface/guard.ts", "SEC-07", "admits a role"),
+            OK,
+            OK,
+        ],
+        std=[*SLICE_CODE, fix()],
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    sandbox.add(*system_green(), *green(1, 2, 3), *system_green())
+    run_impl(chain, models.picker(), sandbox, stack=NEST)
+    calls = [c.user for c in models.fakes["strong"].calls]
+    assert any("Access sweep" in c for c in calls)
+    assert "admits a role" in models.fakes["std"].calls[-1].user
