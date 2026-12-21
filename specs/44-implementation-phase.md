@@ -651,6 +651,14 @@ Finding of RUN-0025 (after 10.34): the system step ended with an `IndexError`. A
 - **An unexpected error does not leave a half change.** If the system step ends with an error that is not a stop (a bug of MasterBA), the workspace goes back to what it was when the step began (the checkpoint) before the error goes up.
 - `--reopen-system` also accepts a run that ended `escalated` or waiting for input (not only `done`): the system step starts again from the checkpoint with IT, ST, the reviewer and the access sweep. A plain `--resume` of a `done` run is still refused.
 
+### 10.36 A fix of an access blocker comes with an IT test (PR 44.41)
+
+Decision of the owner (2026-12-21): the test writer must add IT cases whenever the review or the access sweep makes the coder fix who may do what. In RUN-0025 the sweep closed two holes, yet no IT case said "HR_STAFF cannot create an account" or "the roles `admin` and `hr_admin` do not pass `HrAdminGuard`", so the next change could open them again.
+
+- When blockers about rights (the words of 10.33: role, permission, access, guard, authorisation, 権限, ロール and the like) were fixed by the coder and IT and ST are green again, the system step asks the **test writer** for tests of the fixed behaviour before it goes on. The question goes through the same path as a coder question (10.8): it names one IT case, the one whose text speaks most of rights (else the first IT case that has a test file), and says: extend the IT tests of that case with tests, named after it, that show each fixed behaviour with a real request (the forbidden role gets 403, the allowed role succeeds, a role the design does not name gets 403), without changing what the case already checks.
+- IT then runs again. A new test that fails goes to the coder like any failing case, so a test that finds a hole that is still open makes the coder close it; the step cannot end before IT is green.
+- The question is asked once for each round of blockers and does not count in the quota of the coder's questions.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
