@@ -783,6 +783,9 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
         return [str(stop) + _restored(ctx, state)]
     except SandboxUnavailableError as error:
         return [f"system: the sandbox was lost: {error}"]
+    except Exception:
+        _put_back(ctx, state.before)  # spec 44 10.35: a bug does not leave a half change
+        raise
     team.set_status(run_task, TaskStatus.DONE)
     team.post(
         "coder",
@@ -796,6 +799,18 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     return []
 
 
+def _put_back(ctx: ImplContext, files: dict[str, str]) -> None:
+    """Make the workspace hold exactly these files (spec 44 10.34)."""
+    for rel in workspace_files(ctx.workspace):
+        if rel not in files:
+            (ctx.workspace / rel).unlink()
+    for rel, text in files.items():
+        path = ctx.workspace / rel
+        if not path.is_file() or path.read_text(encoding="utf-8", errors="replace") != text:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+
 def _restored(ctx: ImplContext, state: _SliceState) -> str:
     """Spec 44 10.34: a stop leaves code that compiles; returns a note for the stop reason."""
     if state.good is None:
@@ -805,14 +820,7 @@ def _restored(ctx: ImplContext, state: _SliceState) -> str:
             return ""
     except SandboxUnavailableError:
         return ""
-    for rel in workspace_files(ctx.workspace):
-        if rel not in state.good:
-            (ctx.workspace / rel).unlink()
-    for rel, text in state.good.items():
-        path = ctx.workspace / rel
-        if not path.is_file() or path.read_text(encoding="utf-8", errors="replace") != text:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+    _put_back(ctx, state.good)
     ctx.team.log("system-restore", "the workspace did not compile; the last green copy is back")
     return " (the workspace did not compile, so the last green copy was put back)"
 
@@ -1070,6 +1078,10 @@ def _fix(
                 *extra,
             ]
     still = [*red_now, *still]
+    if not texts and red_now:  # spec 44 10.35: IT and ST are green, the unit tests are not
+        texts = [
+            unit_output or "The unit tests still fail: " + ", ".join(red_now),
+        ]
     if still:
         team.post("sandbox", "coder", MessageType.FEEDBACK, None, f"system: {cut(texts[0], 500)}")
     return still, [*texts, *extra]

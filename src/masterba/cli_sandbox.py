@@ -101,7 +101,7 @@ def add_impl_parser(stages: Any, project_id: Callable[[str], str]) -> None:
     impl.add_argument(
         "--reopen-system",
         action="store_true",
-        help="with --resume: reopen the system step of a run that ended done "
+        help="with --resume: reopen the system step of a run that ended done or escalated "
         "(runs IT, ST, the review and the access sweep again)",
     )
     impl.add_argument(
