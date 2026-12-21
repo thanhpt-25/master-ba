@@ -684,7 +684,9 @@ def _run(
         ]
         if result.passed and not missing:
             continue
-        failing += missing
+        # spec 44 10.34: a step that did not pass and names no case (a suite that failed to load)
+        # is a failure of its own
+        failing += missing or [f"{step.value} step"]
         text = failure_text(result)
         if result.clock is not None:
             text = (
@@ -768,6 +770,8 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
                     ctx, stats, state, failing, feedback, ut_ids, it_ids, st_ids
                 )
                 owed = not state.proven
+            if state.compiles:
+                state.good = snapshot(ctx.workspace, workspace_files(ctx.workspace))
             blockers = _review_system(ctx, stats, state, rounds)
             if not blockers:  # spec 44 10.31: the access code of finished slices is read too
                 blockers = _review_system(ctx, stats, state, sweeps, sweep=True)
@@ -776,7 +780,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
             failing, feedback = _fix(ctx, stats, state, [], blockers, ut_ids, it_ids, st_ids)
             owed = not state.proven
     except _Stop as stop:
-        return [str(stop)]
+        return [str(stop) + _restored(ctx, state)]
     except SandboxUnavailableError as error:
         return [f"system: the sandbox was lost: {error}"]
     team.set_status(run_task, TaskStatus.DONE)
@@ -790,6 +794,27 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     )
     team.emit(f"{team.run_id} system: IT and ST green")
     return []
+
+
+def _restored(ctx: ImplContext, state: _SliceState) -> str:
+    """Spec 44 10.34: a stop leaves code that compiles; returns a note for the stop reason."""
+    if state.good is None:
+        return ""
+    try:
+        if run_step(ctx, SandboxStep.TYPECHECK).passed:
+            return ""
+    except SandboxUnavailableError:
+        return ""
+    for rel in workspace_files(ctx.workspace):
+        if rel not in state.good:
+            (ctx.workspace / rel).unlink()
+    for rel, text in state.good.items():
+        path = ctx.workspace / rel
+        if not path.is_file() or path.read_text(encoding="utf-8", errors="replace") != text:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+    ctx.team.log("system-restore", "the workspace did not compile; the last green copy is back")
+    return " (the workspace did not compile, so the last green copy was put back)"
 
 
 @dataclass

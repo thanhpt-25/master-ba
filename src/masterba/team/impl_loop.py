@@ -216,6 +216,8 @@ class _SliceState:
     undone: str = ""
     # spec 44 10.33: False from the start of a coder attempt until IT and ST ran on its result
     proven: bool = True
+    # spec 44 10.34: the workspace when IT, ST and the unit tests were last green
+    good: dict[str, str] | None = None
 
 
 class _Stop(Exception):

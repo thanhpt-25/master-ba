@@ -2,6 +2,8 @@
 
 import json
 from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -25,6 +27,8 @@ from masterba.llm import FakeLLM
 from masterba.models import StackChoice
 from masterba.models.enums import TeamRunStatus
 from masterba.pipeline import Resume, run_impl
+from masterba.team.impl_loop import _SliceState
+from masterba.team.impl_system import _restored
 from masterba.team.workspace import ResumeError
 from masterba.trace_store import ProjectStore, get_config, set_config
 from masterba.trace_store.git import commit_paths
@@ -674,3 +678,52 @@ def test_the_sweep_keeps_a_blocker_about_access_whatever_its_checklist() -> None
     assert _security(issue("DDD-01", "the role grant rule lives in the controller"))
     assert not _security(issue("DDD-01", "naming of the entity"))
     assert not _security(issue("DDD-01", "the role grant rule", "advisory"))
+
+
+def test_a_step_that_did_not_pass_and_names_no_case_still_fails(chain: ProjectStore) -> None:
+    """Spec 44 10.34: a suite that failed to load must not end the step green."""
+    set_config(chain, get_config(chain).model_copy(update={"impl_max_attempts": 1}))
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
+        std=[*SLICE_CODE, fix()],
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    broken = run(IT, passed=IT_IDS, exit_code=1)  # every case passed, but the step failed
+    sandbox.add(broken, run(ST, passed=ST_IDS), *green(1, 2, 3), broken, run(ST, passed=ST_IDS))
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.ESCALATED
+    assert result.escalations[0].startswith("system: test_it step still fail after 1 attempts")
+
+
+def test_a_stop_puts_back_the_last_green_copy_when_the_code_does_not_compile(
+    tmp_path: Path,
+) -> None:
+    """Spec 44 10.34: the checkpoint of a stopped run compiles."""
+    (tmp_path / "a.ts").write_text("broken", encoding="utf-8")
+    (tmp_path / "new.ts").write_text("new", encoding="utf-8")
+    sandbox = FakeSandbox()
+    sandbox.add(run(SandboxStep.TYPECHECK, exit_code=2))
+    ctx = SimpleNamespace(
+        workspace=tmp_path,
+        sandbox=sandbox,
+        limits=None,
+        results={},
+        team=SimpleNamespace(log=lambda *args: None),
+    )
+    state = _SliceState(before={}, good={"a.ts": "good"})
+    note = _restored(ctx, state)  # type: ignore[arg-type]
+    assert "last green copy" in note
+    assert (tmp_path / "a.ts").read_text(encoding="utf-8") == "good"
+    assert not (tmp_path / "new.ts").exists()
+    state.good = None
+    assert _restored(ctx, state) == ""  # type: ignore[arg-type]
+
+
+def test_new_versions_of_the_test_specs_do_not_block_a_resume() -> None:
+    """Spec 44 10.34: a run writes the test specs itself; the design still counts."""
+    from masterba.pipeline.impl import _drifted
+
+    then = {"DOC-DETAIL_DESIGN-0001": 2, "DOC-TEST_IT-0001": 2}
+    assert not _drifted(then, {"DOC-DETAIL_DESIGN-0001": 2, "DOC-TEST_IT-0001": 4})
+    assert _drifted(then, {"DOC-DETAIL_DESIGN-0001": 3, "DOC-TEST_IT-0001": 2})
