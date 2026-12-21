@@ -112,3 +112,27 @@ def test_a_long_file_rewritten_much_shorter_is_refused(tmp_path: Path) -> None:
     assert shrunk_rewrites(cast(Any, ctx), kept) == []
     new_file = FileChanges(files=[FileWrite(path="backend/src/p/new.ts", content="x\n")])
     assert shrunk_rewrites(cast(Any, ctx), new_file) == []
+
+
+def test_the_api_that_a_screen_file_calls_is_shown_with_it(tmp_path: Path) -> None:
+    """Spec 44 10.30: the client and the login controller are seen together."""
+    from masterba.team.impl_system import api_counterparts
+
+    write(
+        tmp_path,
+        "frontend/src/api/client.ts",
+        "export const login = () => fetch('/access-control/login');\n",
+    )
+    write(
+        tmp_path,
+        "backend/src/access/interface/login.controller.ts",
+        "@Controller('access-control')\nexport class C { @Post('login') login() {} }\n",
+    )
+    write(
+        tmp_path,
+        "backend/src/other/interface/other.controller.ts",
+        "@Controller('reports')\nexport class R {}\n",
+    )
+    ctx = SimpleNamespace(workspace=tmp_path, profile=load_profile(STACKS_DIR, "nestjs-react"))
+    shown = api_counterparts(cast(Any, ctx), [])
+    assert shown == ["backend/src/access/interface/login.controller.ts"]

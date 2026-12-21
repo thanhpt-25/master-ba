@@ -590,6 +590,23 @@ Finding of RUN-0025 (second round with 10.27): the coder spent all four attempts
 - The block comes with one sentence: do not undo these changes unless they are the cause of the failure.
 - With no change so far the block is left out.
 
+### 10.29 Errors are remembered across undone attempts, and a fix may not break a passing IT or ST case (PR 44.35)
+
+Finding of RUN-0025 (third round, `LOOP_STALL`): the undo of 10.26 works, but the feedback of the next attempt held only the newest error. The coder fixed A, broke B, was undone, fixed B and forgot A: a rewrite of `auth.controller.ts` dropped `@HttpCode(200)` and the 401 mapping that an earlier attempt had kept, so TC-IT-0023 went from passing to failing. Four IT cases failed because the test itself builds a token without the employee number that the design requires (DR-0130); the coder may not edit IT tests and never asked.
+
+- **Memory of the step.** Whenever an attempt is undone (it broke the unit tests or the build), the next feedback carries the diff of the undone change (`UNDONE_CHARS = 2500`) and, from then on, the distinct errors met earlier in the step (the last `EARLIER_ERRORS = 4`, each cut to 600 characters) under the heading "Earlier in this step". The named-files rule (10.21) reads them too, so the files they name stay in front of the coder.
+- **No regression of IT or ST.** A fix after which an IT or ST case that passed before the attempt does not pass is undone, like a broken unit test (10.12); the feedback names the cases and holds the undone diff. The results of the step are reset to those before the attempt.
+- **Tests that contradict the design.** The brief of the system step tells the coder that when a failing case's test itself breaks the design or an access rule (for example a token without a claim the design requires), it asks the test writer through a question that names the test id, and does not loosen the production code.
+
+Not part of this PR: the sweep of finished slices for access rules (SEC-07), and richer ST timeout feedback.
+
+### 10.30 A failing ST case shows the screen code and the API it calls together (PR 44.35)
+
+Finding of RUN-0025 (third round): eleven ST cases failed for one reason, a role name that the login API returns in lower case and `client.ts` compares in upper case. In the four coder requests of the round the client file and the login controller never appeared together, so nobody saw the mismatch.
+
+- When a failing case is an ST case, `system_brief` puts after the files the feedback names (10.21) the **API counterparts** of the frontend: the backend interface files that hold, as quoted strings, the first and the last segment of a request path found in a frontend file whose path says api, client, auth or login (or that the feedback names). At most `API_COUNTERPARTS = 6` files, the same for every stack.
+- Frontend files that make the requests stay in the brief as before.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.

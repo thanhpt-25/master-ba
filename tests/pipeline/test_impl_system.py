@@ -408,6 +408,29 @@ def test_the_second_attempt_sees_what_the_first_one_changed(chain: ProjectStore)
     assert "AccountsController" in second.split("What this step has changed so far")[1]
 
 
+def test_a_fix_that_breaks_a_passing_it_case_is_undone_and_remembered(
+    chain: ProjectStore,
+) -> None:
+    """Spec 44 10.29: no regression of IT or ST, and the next attempt sees the undone change."""
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, OK],
+        std=[*SLICE_CODE, fix("export class Broke {}\n"), fix("export class Better {}\n")],
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    sandbox.add(run(IT, passed=IT_IDS[1:], failed=IT_IDS[:1]), run(ST, passed=ST_IDS))
+    sandbox.add(*green(1, 2, 3))
+    worse = run(IT, passed=IT_IDS[2:], failed=IT_IDS[:2])
+    sandbox.add(worse, run(ST, passed=ST_IDS))
+    sandbox.add(*green(1, 2, 3), run(IT, passed=IT_IDS), run(ST, passed=ST_IDS))
+    sandbox.add(*green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    second = models.fakes["std"].calls[4]
+    text = second.user + str(second)
+    assert IT_IDS[1] in text and "was undone" in text and "Broke" in text
+
+
 def test_an_st_suite_with_a_masked_secret_is_written_again(chain: ProjectStore) -> None:
     set_config(chain, get_config(chain).model_copy(update={"impl_max_attempts": 1}))
     models = Models(
