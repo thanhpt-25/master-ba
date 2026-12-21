@@ -128,3 +128,16 @@ def test_the_routes_of_both_scaffolds_are_read() -> None:
             if file.suffix in (".ts", ".py") and "node_modules" not in file.parts:
                 found |= code_routes(file.name, file.read_text(encoding="utf-8"))
         assert ("POST", ("auth", "login")) in found and ("GET", ("health",)) in found, stack
+
+
+def test_error_codes_next_to_role_words_are_not_roles(tmp_path: Path) -> None:
+    """Spec 44 10.33: FORBIDDEN and USER_ROLE_GRANT_FORBIDDEN are answers, not roles."""
+    profile = load_profile(STACKS_DIR, "nestjs-react")
+    extra = CONTROLLER.replace(
+        "list() {}",
+        "list() { throw new ForbiddenException("
+        "{ code: 'FORBIDDEN', role: 'USER_ROLE_GRANT_FORBIDDEN' }); }",
+    )
+    _write(tmp_path, PATH, extra)
+    report = check_scope(tmp_path, profile, [PATH], {PATH: CONTROLLER}, design_scope(DESIGN))
+    assert report.passed, report.problems

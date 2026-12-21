@@ -642,3 +642,35 @@ def test_the_access_sweep_reads_the_access_code_and_its_blocker_goes_to_the_code
     calls = [c.user for c in models.fakes["strong"].calls]
     assert any("Access sweep" in c for c in calls)
     assert "admits a role" in models.fakes["std"].calls[-1].user
+
+
+def test_a_fix_that_ended_early_is_asked_again_and_proven_by_it_and_st(chain: ProjectStore) -> None:
+    """Spec 44 10.33: the step is not done until IT and ST ran on the last fix."""
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, blocker(FIX, "SEC-07", "widens a guard"), OK, OK],
+        std=[*SLICE_CODE, fix("export class Broken {}\n"), fix("export class Guarded {}\n")],
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    broken = run(UNIT, passed=ut(1, 2), failed=ut(3))
+    sandbox.add(*system_green())
+    sandbox.add(run(SandboxStep.TYPECHECK), run(SandboxStep.LINT), broken)  # the first fix: undone
+    sandbox.add(*green(1, 2, 3), *system_green(), *green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert "Guarded" in (chain.path / "code" / "workspace" / FIX).read_text()
+    assert len(models.fakes["std"].calls) == 5
+
+
+def test_the_sweep_keeps_a_blocker_about_access_whatever_its_checklist() -> None:
+    """Spec 44 10.33: a grant rule that lives in the controller is a security matter."""
+    from masterba.impl.agents import CodeIssue
+    from masterba.team.impl_system import _security
+
+    def issue(checklist: str, message: str, severity: str = "blocking") -> CodeIssue:
+        return CodeIssue(checklist_id=checklist, severity=severity, message=message)  # type: ignore[arg-type]
+
+    assert _security(issue("SEC-07", "anything"))
+    assert _security(issue("DDD-01", "the role grant rule lives in the controller"))
+    assert not _security(issue("DDD-01", "naming of the entity"))
+    assert not _security(issue("DDD-01", "the role grant rule", "advisory"))

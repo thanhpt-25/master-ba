@@ -214,6 +214,8 @@ class _SliceState:
     # spec 44 10.29: what the system step remembers across undone attempts
     earlier: list[str] = field(default_factory=list)
     undone: str = ""
+    # spec 44 10.33: False from the start of a coder attempt until IT and ST ran on its result
+    proven: bool = True
 
 
 class _Stop(Exception):

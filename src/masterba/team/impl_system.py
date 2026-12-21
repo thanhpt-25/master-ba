@@ -753,8 +753,9 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
         attempt = 0
         rounds = _Rounds()
         sweeps = _Rounds()
+        owed = False  # spec 44 10.33: a fix that ended before IT and ST ran is asked again
         while True:
-            while failing:
+            while failing or owed:
                 extra = 0 if state.compiles else COMPILE_EXTRA
                 if attempt == ctx.max_attempts + extra:
                     raise _Stop(
@@ -766,12 +767,14 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
                 failing, feedback = _fix(
                     ctx, stats, state, failing, feedback, ut_ids, it_ids, st_ids
                 )
+                owed = not state.proven
             blockers = _review_system(ctx, stats, state, rounds)
             if not blockers:  # spec 44 10.31: the access code of finished slices is read too
                 blockers = _review_system(ctx, stats, state, sweeps, sweep=True)
             if not blockers:
                 break
             failing, feedback = _fix(ctx, stats, state, [], blockers, ut_ids, it_ids, st_ids)
+            owed = not state.proven
     except _Stop as stop:
         return [str(stop)]
     except SandboxUnavailableError as error:
@@ -865,11 +868,28 @@ def _review_system(
         raise _Stop(f"system: {reason}: " + "; ".join(lines[:5]))
     rounds.previous, rounds.seen = settled.keys, now
     team.post("reviewer", "coder", MessageType.FEEDBACK, None, cut("; ".join(lines), 2000))
-    return ["The reviewer found these blocking issues; change the code:", *lines]
+    note = ""
+    if any(_ABOUT_ACCESS.search(line) for line in lines):
+        note = (
+            " For each change of who may do what, ask the test writer (a coder question) for an "
+            "IT case that shows it, for example that the forbidden role gets 403."
+        )
+    return ["The reviewer found these blocking issues; change the code:" + note, *lines]
+
+
+_ABOUT_ACCESS = re.compile(
+    r"role|permission|access|guard|authori[sz]|authenticat|privilege|admin|forbid|"
+    r"権限|ロール|認可|認証|役割",
+    re.IGNORECASE,
+)
 
 
 def _security(issue: Any) -> bool:
-    return str(issue.checklist_id).startswith("SEC-")
+    """A security check, or a blocker whose text is about who may do what (spec 44 10.33)."""
+    if str(issue.checklist_id).startswith("SEC-"):
+        return True
+    text = f"{issue.message} {issue.action_required or ''}"
+    return issue.severity == "blocking" and _ABOUT_ACCESS.search(text) is not None
 
 
 def _fix_test_types(
@@ -916,6 +936,7 @@ def _fix(
         stats.upgraded.append("coder")
         team.emit(f"{team.run_id} system: coder moved to the strong tier")
     prior = dict(stats.results)
+    state.proven = False
     feedback = _remember(state, feedback)
     red_before = set(_unit_red(ctx, ut_ids))
     unit_output = (
@@ -1012,6 +1033,7 @@ def _fix(
             ]
         stats.advise(gates.advisories)
     still, texts = _run(ctx, stats, it_ids, st_ids)
+    state.proven = True
     regressed = [tc for tc in still if tc in (*it_ids, *st_ids) and prior.get(tc) == "passed"]
     if regressed:  # spec 44 10.29: a fix may not break an IT or ST case that passed
         team.log("system-regression", ", ".join(regressed))

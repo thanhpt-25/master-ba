@@ -34,6 +34,11 @@ _ROLE_LINE = re.compile(r"role|ロール|権限|役割", re.IGNORECASE)
 _CODE = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*\b")
 _QUOTED_CODE = re.compile(r"""['"`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)['"`]""")
 MIN_CODE = 3
+# Spec 44 10.33: error and status codes are quoted next to role words too; they are not roles.
+_NOT_A_ROLE = re.compile(
+    r"^(?:FORBIDDEN|UNAUTHORIZED|CONFLICT|ERROR)$"
+    r"|_(?:FORBIDDEN|DENIED|DENY|UNAUTHORIZED|INVALID|REQUIRED|EXPIRED|NOT_FOUND|ERROR|FAILED|CONFLICT)$"
+)
 
 # NestJS: `@Controller('timesheets')`, `@Controller({ path: 'x' })`, `@Post(':id/approve')`.
 _TS_CONTROLLER = re.compile(r"@Controller\(\s*(?:\{[^}]*?path\s*:\s*)?(?:['\"`]([^'\"`]*)['\"`])?")
@@ -171,7 +176,7 @@ def check_scope(
             if not _ROLE_LINE.search(line):
                 continue
             for code in dict.fromkeys(_QUOTED_CODE.findall(line)):
-                if len(code) < MIN_CODE or code in scope.codes:
+                if len(code) < MIN_CODE or code in scope.codes or _NOT_A_ROLE.search(code):
                     continue
                 if not scope.roles:
                     unchecked_roles = True
