@@ -615,6 +615,14 @@ Finding of RUN-0025 (third round): IT and ST reached 30/30 and 45/49 but `HrAdmi
 - The sweep keeps only issues of the security checks (`SEC-*`); other findings are logged and dropped, because the code was reviewed when its slice closed.
 - Blockers go to the coder like the blockers of 10.26 and IT and ST run again; the sweep has its own rounds and stops on the same rules (4.5).
 
+### 10.32 A finished run can reopen its system step (PR 44.37)
+
+Finding of RUN-0025 (after 10.31): the run had ended `done`, so the access sweep could not run on its code; `masterba run impl --resume` accepts only stopped runs. A rule added to the system step (new review rules, a new gate) therefore never reached code that was finished before the rule existed.
+
+- `masterba run impl --resume RUN-#### --reopen-system` accepts a run that ended `done`. The slices stay done (nothing is planned or re-run); the system step starts again with IT and ST, the reviewer of the step and the access sweep (10.31), and the run ends `done` again with a new report.
+- The inputs check of a resume (same document versions) and the workspace restore still apply. A run that is not `done` refuses the flag (use plain `--resume`). The flag changes nothing else about a resume.
+- The token budget and the tokens already used continue to count for the run.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
