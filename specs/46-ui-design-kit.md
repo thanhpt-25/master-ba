@@ -1,6 +1,6 @@
 # Spec 46: UI design kit and visual gate for generated frontends
 
-Status: 46.1 built (kit and conventions); 46.2 specified in section 10; 46.3 open. Written after RUN-0025, which ended with every screen as unstyled HTML.
+Status: 46.1 built (kit and conventions); 46.2 built (section 10); 46.3 open. Written after RUN-0025, which ended with every screen as unstyled HTML.
 
 ## 1. Finding
 

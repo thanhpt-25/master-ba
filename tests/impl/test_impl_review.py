@@ -36,7 +36,7 @@ def issue(
 
 
 def test_the_checklists_and_the_system_prompt() -> None:
-    assert [c.stage for c in CHECKLISTS] == ["IMPL_DDD", "IMPL_SECURITY"]
+    assert [c.stage for c in CHECKLISTS] == ["IMPL_DDD", "IMPL_SECURITY", "IMPL_UI"]
     system = reviewer_system(CHECKLISTS, DocLanguage.JA)
     assert "submit_code_review" in system and "- SEC-03 (blocking)" in system
     assert system.endswith("Write `message` and `action_required` in Japanese (日本語).")

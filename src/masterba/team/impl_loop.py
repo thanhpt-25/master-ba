@@ -55,6 +55,7 @@ from masterba.impl.review import (
 from masterba.impl.sandbox import Limits, Sandbox, SandboxResult, SandboxStep, cut, tc_ids_in
 from masterba.impl.stack import StackProfile
 from masterba.impl.tiers import UPGRADE_AFTER, ModelPicker, Role
+from masterba.impl.ui_gate import check_ui
 from masterba.impl.workspace import (
     CODER,
     TEST_WRITER,
@@ -705,6 +706,7 @@ def _gates(ctx: ImplContext, state: _SliceState) -> GateReport:
     )
     report.extend(check_secrets(workspace, profile, touched))
     report.extend(check_size(workspace, profile, touched))
+    report.extend(check_ui(workspace, profile, touched))
     report.extend(check_scope(workspace, profile, touched, state.before, ctx.scope))
     if report.passed:
         coverage = run_step(ctx, SandboxStep.COVERAGE)

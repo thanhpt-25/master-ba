@@ -16,7 +16,7 @@ from masterba.impl.stack import StackProfile
 from masterba.models import Layer
 from masterba.models.enums import DocLanguage
 
-CHECKLISTS = ("impl-ddd", "impl-security")
+CHECKLISTS = ("impl-ddd", "impl-security", "impl-ui")
 MAX_DIFF_CHARS = 60_000
 LATE_BLOCKER_CAP = 5
 MAX_REVIEW_ROUNDS = 3
