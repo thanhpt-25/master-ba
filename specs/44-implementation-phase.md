@@ -643,6 +643,14 @@ Finding of RUN-0025 (reopened with 10.33): the access holes were closed and the 
 - **The test specs a run renders are not inputs.** The check of a resume ignores the versions of `DOC-TEST_*` documents, whatever the flags: a finished or stopped run writes new versions itself (results, 10.32). A change of the design documents still refuses the resume.
 - The initial admin that carries two role codes (a coder's own decision) is not recorded as a DR by this PR; the decision agent of spec 45 settles design gaps a run stopped on, and a change of seed roles that the design does not name stays visible in the diff and the report.
 
+### 10.35 The system step survives unit tests that are red with IT and ST green (PR 44.40)
+
+Finding of RUN-0025 (after 10.34): the system step ended with an `IndexError`. After a coder fix, IT and ST had no failing case but the unit tests were still red, so the list of cases still failing was not empty while the list of texts for the coder was. The crash left the coder's unfinished change in the working tree, and `--reopen-system` refused the run because it had ended `escalated`, not `done`.
+
+- The failing unit cases come with their output: when IT and ST give no text, the output of the unit step is the text the coder gets, and the message of the mailbox says so. Nothing indexes an empty list.
+- **An unexpected error does not leave a half change.** If the system step ends with an error that is not a stop (a bug of MasterBA), the workspace goes back to what it was when the step began (the checkpoint) before the error goes up.
+- `--reopen-system` also accepts a run that ended `escalated` or waiting for input (not only `done`): the system step starts again from the checkpoint with IT, ST, the reviewer and the access sweep. A plain `--resume` of a `done` run is still refused.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
