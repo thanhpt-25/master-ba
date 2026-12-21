@@ -89,9 +89,9 @@ context_case = "snake"
 package_marker = "__init__.py"
 unit_test_root = "backend/tests/unit/{context}"
 it_test_root = "backend/tests/it"
-protected = ["backend/requirements*.txt", "backend/constraints.txt", "backend/pyproject.toml", "*/package.json", "*/package-lock.json", "*/tsconfig*.json", "*/eslint.config.*", "*/vite.config.ts", "*/playwright.config.ts", "e2e/support/*", "compose.yaml"]
+protected = ["backend/requirements*.txt", "backend/constraints.txt", "backend/pyproject.toml", "*/package.json", "*/package-lock.json", "*/tsconfig*.json", "*/eslint.config.*", "*/vite.config.ts", "*/playwright.config.ts", "e2e/support/*", "compose.yaml", "frontend/src/ui/*"]
 red_syntax = ["SyntaxError", "IndentationError", "error TS1\\d{3}"]
-refresh = ["e2e/playwright.config.ts", "e2e/support/base.ts"]
+refresh = ["e2e/playwright.config.ts", "e2e/support/base.ts", "frontend/src/ui/tokens.css", "frontend/src/ui/base.css", "frontend/src/ui/AppShell.tsx", "frontend/src/ui/Button.tsx", "frontend/src/ui/EmptyState.tsx", "frontend/src/ui/Field.tsx", "frontend/src/ui/Notice.tsx", "frontend/src/ui/PageTitle.tsx", "frontend/src/ui/Spinner.tsx", "frontend/src/ui/Table.tsx", "frontend/src/ui/index.ts"]
 import_roots = { app = "backend/app", tests = "backend/tests" }
 import_names = { pyjwt = ["jwt"], fastapi = ["fastapi", "starlette"], pydantic = ["pydantic", "pydantic_core"] }
 
