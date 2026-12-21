@@ -520,6 +520,18 @@ def _split(
     ]
 
 
+def _drifted(then: dict[str, int], now: dict[str, int], results_only: bool) -> bool:
+    """Whether the inputs changed; a finished run wrote its results into the test specs itself
+    (spec 44 10.32), so those versions do not count when it is reopened."""
+    if not results_only:
+        return then != now
+
+    def keep(docs: dict[str, int]) -> dict[str, int]:
+        return {k: v for k, v in docs.items() if not k.startswith("DOC-TEST_")}
+
+    return keep(then) != keep(now)
+
+
 def _open(
     store: ProjectStore,
     upstream: dict[str, int],
@@ -540,11 +552,16 @@ def _open(
         team.upstream = dict(upstream)
         return team, {}
     team, checkpoint = Team.reopen(
-        store, CodeStage.CODE, resume.run_id, 10_000, config.impl_token_budget
+        store,
+        CodeStage.CODE,
+        resume.run_id,
+        10_000,
+        config.impl_token_budget,
+        allow_done=resume.reopen_system,
     )
     if adopt:
         team.upstream = dict(upstream)
-    elif checkpoint.upstream != upstream:
+    elif _drifted(checkpoint.upstream, upstream, resume.reopen_system):
         raise ResumeError(
             f"the inputs of {resume.run_id} changed since it ran "
             f"(then {checkpoint.upstream}, now {upstream}); start a new run"
@@ -689,7 +706,7 @@ def run_impl(
             change.changed_tests, change.notes, frozenset(change.affected), from_dr or ""
         )
     system = system_stats_from(saved_progress.system)
-    system_done = saved_progress.system_done
+    system_done = saved_progress.system_done and not (resume is not None and resume.reopen_system)
     replanned = tuple(saved_progress.replanned)
     if split is not None:
         if resume is None or split.slice_id in done:
