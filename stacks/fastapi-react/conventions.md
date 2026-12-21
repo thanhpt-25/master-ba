@@ -31,8 +31,18 @@ The dependencies are fixed by the sandbox image; never change `requirements*.txt
   Vitest with Testing Library, named after its `TC-UT-` case like the backend tests).
 - Call the API only through `frontend/src/api/client.ts` (`ApiClient`): add one method per endpoint there; it sends
   the bearer token. A screen takes the `ApiClient` as a prop, so its test passes a fake.
-- `frontend/src/App.tsx` shows the menu after sign-in: add a button or link per screen there.
+- `frontend/src/App.tsx` shows the application shell after sign-in: add one `{ id, label }` entry per screen to its
+  `NAV` array and show the screen when `page` is its id.
 - Labels, headings and messages are the Japanese texts of the Basic Design screens; give every input a `<label>`.
+- Look and feel (spec 46): build every screen from the kit in `frontend/src/ui/` (it is protected: use it, do not edit it):
+  `AppShell`, `PageTitle` (the one `h1`), `Field` (label, 必須 mark, error text) for every input, `Button`
+  (`primary` on the right, `secondary` next to it, `danger` for deletes), `Table` for lists, `Notice` for results,
+  `EmptyState` and `Spinner`. `main.tsx` imports `ui/tokens.css` and `ui/base.css`.
+- No inline `style`, no raw `<table>`, `<button>` or `<input>` outside the kit, no colour or font written by hand:
+  take them from the CSS variables of `tokens.css`; extra styles go in a CSS file next to the screen and use the variables.
+- Every screen that loads data shows a `Spinner` while loading, a `Notice kind="error"` when the request fails and an
+  `EmptyState` (or the `Table` empty text) when there is nothing; every action that changes data shows a
+  `Notice kind="success"` afterwards; every form field shows its error text through `Field`.
 - Every production file starts with the `@trace` header, as in the backend.
 
 ## System tests (ST)

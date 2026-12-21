@@ -1,6 +1,7 @@
 // @trace scaffold:identity
 import { FormEvent, useState } from 'react';
 import { ApiClient, ApiError } from '../api/client';
+import { Button, Field, Notice, PageTitle } from '../ui';
 
 interface Props {
   api: ApiClient;
@@ -32,26 +33,27 @@ export function LoginPage({ api, onSignedIn }: Props) {
   }
 
   return (
-    <form onSubmit={submit} aria-label="ログイン">
-      <h1>ログイン</h1>
-      <label>
-        ログインID
-        <input value={loginId} onChange={(e) => setLoginId(e.target.value)} autoComplete="username" required />
-      </label>
-      <label>
-        パスワード
-        <input
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          autoComplete="current-password"
-          required
-        />
-      </label>
-      {error && <p role="alert">{error}</p>}
-      <button type="submit" disabled={busy}>
+    <form onSubmit={submit} aria-label="ログイン" className="ui-form">
+      <PageTitle>ログイン</PageTitle>
+      <Field
+        label="ログインID"
+        value={loginId}
+        onChange={(e) => setLoginId(e.target.value)}
+        autoComplete="username"
+        required
+      />
+      <Field
+        label="パスワード"
+        type="password"
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        autoComplete="current-password"
+        required
+      />
+      {error && <Notice kind="error">{error}</Notice>}
+      <Button type="submit" busy={busy}>
         ログイン
-      </button>
+      </Button>
     </form>
   );
 }

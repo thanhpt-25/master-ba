@@ -1,6 +1,6 @@
 # Spec 46: UI design kit and visual gate for generated frontends
 
-Status: draft (written after RUN-0025, which ended with every screen as unstyled HTML).
+Status: 46.1 built (kit and conventions); 46.2 and 46.3 open. Written after RUN-0025, which ended with every screen as unstyled HTML.
 
 ## 1. Finding
 
@@ -57,3 +57,19 @@ Blocking for the coder like the other gates; the findings go back in the feedbac
 - The kit is stack-owned and generic; the coder uses it and does not invent a look (consistency across slices, and it keeps tokens down).
 - No external UI library in the first version (offline builds, stable tests).
 - Visual review by a model is phase B and optional.
+
+## 9. The kit of PR 46.1 (files and contracts)
+
+Both React scaffolds (`nestjs-react`, `fastapi-react`) get the same `frontend/src/ui/` folder; every `.ts` and `.tsx` file starts with `// @trace scaffold`.
+
+- `tokens.css` (custom properties: `--color-*`, `--space-*`, `--font-*`, `--radius`, `--shadow`, `--focus-ring`; a Japanese font stack first) and `base.css` (reset, body, headings, forms, tables, buttons, notices, shell layout). Both are imported by `main.tsx`; the tests need no import.
+- `AppShell({ user, onSignOut, nav, current, onNavigate, children })`: header with the application name slot, the user ("{user} さん") and a sign-out button, a navigation list (`nav: { id, label }[]`, `current` marked with `aria-current="page"`) and the content area as `<main>`.
+- `Button({ variant: 'primary' | 'secondary' | 'danger', busy, ...button props })`: `type` defaults to `button`; `busy` disables the button and sets `aria-busy`.
+- `Field({ label, error, hint, required, control, ...input props })`: a label bound to the control with `useId`, a visible 必須 mark when `required`, the error text linked with `aria-describedby` and `aria-invalid`; `control(props)` replaces the default `<input>` for a select or a textarea.
+- `Table({ columns, rows, rowKey, caption, empty })`: a table with a caption; no rows renders an `EmptyState` with `empty` (default text "データがありません。").
+- `Notice({ kind: 'success' | 'error' | 'info', children })`: `role="alert"` for errors, `role="status"` otherwise.
+- `EmptyState({ title, children })`, `Spinner({ label })` (`role="status"`, default label 読み込み中), `PageTitle({ children, actions })` (the one `h1` of a screen, with a slot for its buttons).
+- `index.ts` exports all parts. The scaffold's `App.tsx` and `LoginPage.tsx` use them, so a project starts with a styled login and shell; the existing login tests keep their texts and roles.
+- `conventions.md` of both stacks gets the rules of section 3 (kit parts only, no inline `style`, tokens only, loading, error and empty states, labelled fields, success notices) and says that `App.tsx` keeps a `nav` array with one entry per screen.
+- `[workspace] refresh` lists the kit files, so a resumed project that already has code receives them (the coder's own `App.tsx` and `main.tsx` are not touched; 46.2 makes the gate ask for the stylesheet import).
+- Tests: `ui/ui.test.tsx` covers every part (frontend coverage of the scaffold stays high); the stack tests check that both scaffolds have the same kit files.
