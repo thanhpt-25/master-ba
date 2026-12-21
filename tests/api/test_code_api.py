@@ -247,7 +247,7 @@ def test_an_escalated_run_is_listed_with_its_slices_and_can_be_resumed(
 
     models.fakes["light"] = FakeLLM([slice_tests(2), slice_tests(3, "order-history"), e2e_tests()])
     models.fakes["std"] = FakeLLM([code_for(2), code_for(3, "order-history")])
-    models.fakes["strong"] = FakeLLM([OK, OK])
+    models.fakes["strong"] = FakeLLM([OK, OK, OK])
     resume = {"resume": run_row["run_id"]}
     resumed = approver.post(f"{P}/stages/impl/run", json=resume)
     assert resumed.status_code == 202
@@ -281,7 +281,7 @@ def test_a_propagated_dr_is_listed_and_applied_through_the_api(
 
     nothing = approver.post(f"{P}/stages/impl/run", json={"from_dr": "DR-0009"})
     assert nothing.status_code == 404
-    models.fakes["strong"] = FakeLLM([OK])
+    models.fakes["strong"] = FakeLLM([OK, OK])
     models.fakes["light"] = FakeLLM([slice_tests(2), e2e_tests()])
     code = CodeChanges(
         files=[
