@@ -3,6 +3,8 @@
 import json
 from dataclasses import replace
 
+import pytest
+
 from implhelpers import (
     IT_IDS,
     OK,
@@ -23,6 +25,7 @@ from masterba.llm import FakeLLM
 from masterba.models import StackChoice
 from masterba.models.enums import TeamRunStatus
 from masterba.pipeline import Resume, run_impl
+from masterba.team.workspace import ResumeError
 from masterba.trace_store import ProjectStore, get_config, set_config
 from masterba.trace_store.git import commit_paths
 from pipeline.test_impl_pipeline import NEST, Models
@@ -431,6 +434,35 @@ def test_a_fix_that_breaks_a_passing_it_case_is_undone_and_remembered(
     second = models.fakes["std"].calls[4]
     text = second.user + str(second)
     assert IT_IDS[1] in text and "was undone" in text and "Broke" in text
+
+
+def test_a_finished_run_reopens_its_system_step_and_sweeps_the_access_code(
+    chain: ProjectStore,
+) -> None:
+    """Spec 44 10.32: new review rules reach the code of a run that ended done."""
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, OK, OK],
+        std=SLICE_CODE,
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    sandbox.add(*system_green())
+    first = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert first.status is TeamRunStatus.DONE, first.escalations
+    plain = FakeSandbox()
+    with pytest.raises(ResumeError, match="only stopped runs resume"):
+        run_impl(chain, models.picker(), plain, resume=Resume(first.run_id))
+    again = FakeSandbox()
+    again.add(run(SandboxStep.TYPECHECK), *system_green())
+    second = run_impl(
+        chain, models.picker(), again, resume=Resume(first.run_id, reopen_system=True)
+    )
+    assert second.status is TeamRunStatus.DONE, second.escalations
+    assert [step for _, step, _ in again.calls] == [SandboxStep.TYPECHECK, IT, ST]
+    assert "Access sweep" in models.fakes["strong"].calls[-1].user
+    stopped = FakeSandbox()
+    with pytest.raises(ResumeError, match="does not exist"):
+        run_impl(chain, models.picker(), stopped, resume=Resume("RUN-9999", reopen_system=True))
 
 
 def test_an_st_suite_with_a_masked_secret_is_written_again(chain: ProjectStore) -> None:
