@@ -520,11 +520,9 @@ def _split(
     ]
 
 
-def _drifted(then: dict[str, int], now: dict[str, int], results_only: bool) -> bool:
-    """Whether the inputs changed; a finished run wrote its results into the test specs itself
-    (spec 44 10.32), so those versions do not count when it is reopened."""
-    if not results_only:
-        return then != now
+def _drifted(then: dict[str, int], now: dict[str, int]) -> bool:
+    """Whether the inputs changed. The test specs are written by the runs themselves (results,
+    spec 44 10.32 and 10.34), so their versions do not count."""
 
     def keep(docs: dict[str, int]) -> dict[str, int]:
         return {k: v for k, v in docs.items() if not k.startswith("DOC-TEST_")}
@@ -561,7 +559,7 @@ def _open(
     )
     if adopt:
         team.upstream = dict(upstream)
-    elif _drifted(checkpoint.upstream, upstream, resume.reopen_system):
+    elif _drifted(checkpoint.upstream, upstream):
         raise ResumeError(
             f"the inputs of {resume.run_id} changed since it ran "
             f"(then {checkpoint.upstream}, now {upstream}); start a new run"

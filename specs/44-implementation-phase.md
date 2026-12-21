@@ -634,6 +634,15 @@ Finding of RUN-0025 (reopened with 10.32): the access sweep found four real bloc
 - **A security fix asks for a test.** The feedback of the sweep and of review blockers about access tells the coder to ask the test writer, with a coder question, for an IT case that shows the fixed behaviour (the forbidden role gets 403).
 - A fix that leaves no role able to do what the design gives to the first user (the initial admin locked out) is found by ST and IT now that they run; the stop reason and the decision agent of spec 45 take it from there.
 
+### 10.34 A step that cannot run is a failure, and a stop leaves compiling code (PR 44.39)
+
+Finding of RUN-0025 (reopened with 10.33): the access holes were closed and the initial admin could act again, but the run stopped with "still fail after 4 attempts" and an empty list of cases; the workspace did not compile (two unit test files still used the old signature of a service), an IT suite failed to run ("Test suite failed to run", 16 tests lost) and the results file still said IT 30/30. A resume then refused, because the test specs had new versions that the finished runs themselves had rendered.
+
+- **A step that did not pass without naming a failing case still fails.** When the IT or ST step does not pass and every wanted case is accounted for (the cases that did not run were not listed, for example a whole suite that failed to load), the step names itself in the list of failing cases (`IT step`, `ST step`) and its output goes to the coder; the system step cannot end green on it. Cases of a suite that did not run count as "did not run".
+- **A stop does not leave broken code.** The system step keeps a copy of the workspace (production and test files) taken whenever IT, ST and the unit tests were green. When the step stops and the type check of the workspace fails, the copy is put back, so the checkpoint and the next resume start from code that compiles. The stop reason says so.
+- **The test specs a run renders are not inputs.** The check of a resume ignores the versions of `DOC-TEST_*` documents, whatever the flags: a finished or stopped run writes new versions itself (results, 10.32). A change of the design documents still refuses the resume.
+- The initial admin that carries two role codes (a coder's own decision) is not recorded as a DR by this PR; the decision agent of spec 45 settles design gaps a run stopped on, and a change of seed roles that the design does not name stays visible in the diff and the report.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
