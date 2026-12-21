@@ -476,6 +476,8 @@ class DockerSandbox:
             "JWT_SECRET": secrets.token_hex(32),
             "ADMIN_LOGIN_ID": "admin",
             "ADMIN_PASSWORD": secrets.token_urlsafe(18),
+            # spec 44 10.33: the database of the step is empty and thrown away afterwards
+            "DB_SYNC": "true",
             "FRONTEND_ORIGIN": system.app_url,
             "APP_URL": system.app_url,
             "VITE_API_URL": system.api_url,

@@ -233,6 +233,7 @@ def test_it_and_st_run_on_an_internal_network_with_a_throwaway_database(
         "@db:5432/app"
     )
     assert len(env["JWT_SECRET"]) == 64 and env["ADMIN_LOGIN_ID"] == "admin"
+    assert env["DB_SYNC"] == "true"  # spec 44 10.33
     assert not any(k.startswith(("MASTERBA", "ANTHROPIC", "DOCKER")) for k in env)
     assert step["Cmd"][0].startswith("masterba-wait 60 db:5432 || exit 1\n")
     db = engine.configs[f"{network}-db"]
