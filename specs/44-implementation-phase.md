@@ -623,6 +623,17 @@ Finding of RUN-0025 (after 10.31): the run had ended `done`, so the access sweep
 - The inputs check of a resume (same document versions) and the workspace restore still apply. A run that is not `done` refuses the flag (use plain `--resume`). The flag changes nothing else about a resume.
 - The token budget and the tokens already used continue to count for the run.
 
+### 10.33 A fix of the system step is proven by IT and ST before the step is done (PR 44.38)
+
+Finding of RUN-0025 (reopened with 10.32): the access sweep found four real blockers and the coder fixed them, but IT and ST never ran again on the fixed code and the run ended `done`; measured afterwards, IT passed 46 of 97 tests and no ST case ran (the app no longer created its tables, and the initial admin lost every right). Causes: (a) a fix for a review blocker that ended early (code gates failed, the build broke, a unit test broke) returned with no failing case, so the loop went on to the next review instead of asking the coder again, and nothing re-ran IT or ST; (b) a review fix that turned `synchronize` off made the throw-away test database empty; (c) the role gate (45.3) took the error codes `FORBIDDEN` and `USER_ROLE_GRANT_FORBIDDEN` for roles; (d) the sweep dropped a DDD-01 blocker whose consequence was security (the grant rule lived in the controller); (e) no IT case covered what the fix changed.
+
+- **A fix is owed until it is proven.** `_fix` marks its attempt complete only after the last step, the run of IT and ST. When a fix for review blockers ends early, the step asks the coder again with the early feedback (it counts as an attempt, with the same limit as any other) and does not go back to the reviewer. The step cannot end while the last attempt is not complete.
+- **The throw-away test database may create its tables.** The environment of IT and ST gets `DB_SYNC=true` (the database is created empty for the step and dropped after it); the app keeps `synchronize` off by default (SEC-01).
+- **The role gate ignores error codes.** A quoted code that ends in `_FORBIDDEN`, `_DENIED`, `_DENY`, `_UNAUTHORIZED`, `_INVALID`, `_REQUIRED`, `_EXPIRED`, `_NOT_FOUND`, `_ERROR`, `_FAILED` or `_CONFLICT`, or is `FORBIDDEN`, `UNAUTHORIZED`, `CONFLICT` or `ERROR`, is not a role code.
+- **The sweep keeps what is a security matter.** Besides `SEC-*`, it keeps a blocker whose message or action names a right, role, permission, access, guard or authorisation (English or Japanese words), whatever its checklist.
+- **A security fix asks for a test.** The feedback of the sweep and of review blockers about access tells the coder to ask the test writer, with a coder question, for an IT case that shows the fixed behaviour (the forbidden role gets 403).
+- A fix that leaves no role able to do what the design gives to the first user (the initial admin locked out) is found by ST and IT now that they run; the stop reason and the decision agent of spec 45 take it from there.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
