@@ -727,3 +727,25 @@ def test_new_versions_of_the_test_specs_do_not_block_a_resume() -> None:
     then = {"DOC-DETAIL_DESIGN-0001": 2, "DOC-TEST_IT-0001": 2}
     assert not _drifted(then, {"DOC-DETAIL_DESIGN-0001": 2, "DOC-TEST_IT-0001": 4})
     assert _drifted(then, {"DOC-DETAIL_DESIGN-0001": 3, "DOC-TEST_IT-0001": 2})
+
+
+def test_a_stopped_run_can_also_reopen_its_system_step(chain: ProjectStore) -> None:
+    """Spec 44 10.35: --reopen-system takes a run that ended escalated too."""
+    set_config(chain, get_config(chain).model_copy(update={"impl_max_attempts": 1}))
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, OK, OK, OK],
+        std=[*SLICE_CODE, fix()],
+        light=[*SLICE_TESTS, e2e_tests()],
+    )
+    sandbox = slices_green()
+    failing = run(IT, passed=IT_IDS[1:], failed=IT_IDS[:1])
+    sandbox.add(failing, run(ST, passed=ST_IDS), *green(1, 2, 3), failing, run(ST, passed=ST_IDS))
+    first = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert first.status is TeamRunStatus.ESCALATED
+    models.fakes["light"] = FakeLLM([e2e_tests()])
+    again = FakeSandbox()
+    again.add(*system_green())
+    second = run_impl(
+        chain, models.picker(), again, resume=Resume(first.run_id, reopen_system=True)
+    )
+    assert second.status is TeamRunStatus.DONE, second.escalations

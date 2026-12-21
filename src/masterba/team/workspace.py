@@ -219,7 +219,7 @@ class Team:
     ) -> tuple["Team", RunCheckpoint]:
         """Reopen an escalated run from its checkpoint (spec 11 section 3.2).
 
-        `allow_done` also accepts a run that ended `done` (spec 44 10.32).
+        `allow_done` also accepts a run that ended `done` (spec 44 10.32, 10.35).
         """
         run_dir = store.path / "runs" / run_id
         if not _RUN_DIR.match(run_id) or not (run_dir / "team-summary.json").is_file():
@@ -229,10 +229,11 @@ class Team:
             raise ResumeError(f"run {run_id} belongs to the {summary.stage.value} stage")
         reopenable = {TeamRunStatus.ESCALATED, TeamRunStatus.WAITING_FOR_INPUT}
         if allow_done:
-            reopenable = {TeamRunStatus.DONE}
+            reopenable = {TeamRunStatus.DONE, *reopenable}
         if summary.status not in reopenable:
-            only = "finished" if allow_done else "stopped"
-            raise ResumeError(f"run {run_id} ended {summary.status.value}; only {only} runs resume")
+            raise ResumeError(
+                f"run {run_id} ended {summary.status.value}; only stopped runs resume"
+            )
         if not (run_dir / CHECKPOINT).is_file():
             # No draft ever passed the gate, so there is nothing to continue from.
             raise ResumeError(
