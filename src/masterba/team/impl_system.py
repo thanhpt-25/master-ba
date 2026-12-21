@@ -756,6 +756,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
         rounds = _Rounds()
         sweeps = _Rounds()
         owed = False  # spec 44 10.33: a fix that ended before IT and ST ran is asked again
+        access_lines: list[str] = []
         while True:
             while failing or owed:
                 extra = 0 if state.compiles else COMPILE_EXTRA
@@ -770,6 +771,12 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
                     ctx, stats, state, failing, feedback, ut_ids, it_ids, st_ids
                 )
                 owed = not state.proven
+            if access_lines:  # spec 44 10.36: the fixed behaviour gets its IT tests
+                lines, access_lines = access_lines, []
+                if _access_tests(ctx, stats, state, lines):
+                    failing, feedback = _run(ctx, stats, it_ids, st_ids)
+                    state.proven = True
+                    continue
             if state.compiles:
                 state.good = snapshot(ctx.workspace, workspace_files(ctx.workspace))
             blockers = _review_system(ctx, stats, state, rounds)
@@ -777,6 +784,8 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
                 blockers = _review_system(ctx, stats, state, sweeps, sweep=True)
             if not blockers:
                 break
+            if any(_ABOUT_ACCESS.search(line) for line in blockers):
+                access_lines = [line for line in blockers if _ABOUT_ACCESS.search(line)]
             failing, feedback = _fix(ctx, stats, state, [], blockers, ut_ids, it_ids, st_ids)
             owed = not state.proven
     except _Stop as stop:
@@ -915,6 +924,46 @@ _ABOUT_ACCESS = re.compile(
     r"権限|ロール|認可|認証|役割",
     re.IGNORECASE,
 )
+
+
+def _access_tests(
+    ctx: ImplContext, stats: SystemStats, state: _SliceState, lines: Sequence[str]
+) -> bool:
+    """Spec 44 10.36: the test writer adds IT tests for the access behaviour just fixed."""
+    held: dict[str, str] = {}
+    for path in sorted(_test_layer(ctx)):
+        text = (ctx.workspace / path).read_text(encoding="utf-8", errors="replace")
+        for tc in tc_ids_in(text):
+            held.setdefault(tc, path)
+    candidates = [tc for tc in level_ids(ctx, Level.IT) if tc in held]
+    if not candidates:
+        return False
+
+    def about(tc: str) -> int:
+        case = ctx.cases[tc]
+        return len(_ABOUT_ACCESS.findall(" ".join([case.input, case.expected, *case.steps])))
+
+    chosen = max(candidates, key=lambda tc: (about(tc), -candidates.index(tc)))
+    question = CoderQuestion(
+        test_id=chosen,
+        question=(
+            "The reviewer found these blocking issues about who may do what, and the code was "
+            "changed to fix them:\n"
+            + cut("\n".join(f"- {line}" for line in lines), 2500)
+            + "\nExtend the IT tests of this case with tests, each named after it, that show "
+            "every fixed behaviour with a real request: the forbidden role gets 403, the allowed "
+            "role succeeds, a role the design does not name gets 403. Do not change what the "
+            "case already checks."
+        ),
+    )
+    owners = _owners(ctx, [chosen])
+    if not owners:
+        return False
+    before = dict(state.test_hashes)
+    owner = _SliceState(before=state.before, test_files=list(before))
+    _slice_answer(ctx, owners[0], SliceStats(), owner, [question], counted=False)
+    state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
+    return state.test_hashes != before
 
 
 def _security(issue: Any) -> bool:

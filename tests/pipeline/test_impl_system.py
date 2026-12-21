@@ -235,7 +235,7 @@ def test_the_reviewer_checks_what_the_system_step_changed(chain: ProjectStore) -
     models = Models(
         strong=[demo_architecture(), OK, OK, OK, blocker(FIX, "SEC-07", "widens a guard"), OK, OK],
         std=[*SLICE_CODE, fix(), fix("export class AccountsController { guarded = true }\n")],
-        light=[*SLICE_TESTS, e2e_tests()],
+        light=[*SLICE_TESTS, e2e_tests(), FileChanges(note="KEEP: the tests are right")],
     )
     sandbox = slices_green()
     sandbox.add(run(IT, passed=IT_IDS[1:], failed=IT_IDS[:1]), run(ST, passed=ST_IDS))
@@ -638,7 +638,7 @@ def test_the_access_sweep_reads_the_access_code_and_its_blocker_goes_to_the_code
             OK,
         ],
         std=[*SLICE_CODE, fix()],
-        light=[*SLICE_TESTS, e2e_tests()],
+        light=[*SLICE_TESTS, e2e_tests(), FileChanges(note="KEEP: the tests are right")],
     )
     sandbox = slices_green()
     sandbox.add(*system_green(), *green(1, 2, 3), *system_green())
@@ -653,7 +653,7 @@ def test_a_fix_that_ended_early_is_asked_again_and_proven_by_it_and_st(chain: Pr
     models = Models(
         strong=[demo_architecture(), OK, OK, OK, blocker(FIX, "SEC-07", "widens a guard"), OK, OK],
         std=[*SLICE_CODE, fix("export class Broken {}\n"), fix("export class Guarded {}\n")],
-        light=[*SLICE_TESTS, e2e_tests()],
+        light=[*SLICE_TESTS, e2e_tests(), FileChanges(note="KEEP: the tests are right")],
     )
     sandbox = slices_green()
     broken = run(UNIT, passed=ut(1, 2), failed=ut(3))
@@ -749,3 +749,43 @@ def test_a_stopped_run_can_also_reopen_its_system_step(chain: ProjectStore) -> N
         chain, models.picker(), again, resume=Resume(first.run_id, reopen_system=True)
     )
     assert second.status is TeamRunStatus.DONE, second.escalations
+
+
+def test_a_fixed_access_blocker_comes_with_an_it_test_that_must_pass(chain: ProjectStore) -> None:
+    """Spec 44 10.36: the test writer adds IT tests; one that fails goes to the coder."""
+    new_test = FileChanges(
+        files=[
+            FileWrite(
+                path="backend/test/it/access-rights.it-spec.ts",
+                content=f"it('{IT_IDS[0]} a forbidden role gets 403', () => expect(1).toBe(2));\n",
+            )
+        ]
+    )
+    models = Models(
+        strong=[
+            demo_architecture(),
+            OK,
+            OK,
+            OK,
+            blocker(FIX, "SEC-07", "widens a guard"),
+            OK,
+            OK,
+            OK,
+            OK,
+        ],
+        std=[*SLICE_CODE, fix(), fix("export class Guarded {}\n"), fix("export class Closed {}\n")],
+        light=[*SLICE_TESTS, e2e_tests(), new_test],
+    )
+    sandbox = slices_green()
+    sandbox.add(run(IT, passed=IT_IDS[1:], failed=IT_IDS[:1]), run(ST, passed=ST_IDS))
+    sandbox.add(*green(1, 2, 3), *system_green(), *green(1, 2, 3), *system_green())
+    sandbox.add(run(IT, passed=IT_IDS[1:], failed=IT_IDS[:1]), run(ST, passed=ST_IDS))
+    sandbox.add(*green(1, 2, 3), *system_green(), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert (
+        chain.path / "code" / "workspace" / "backend/test/it/access-rights.it-spec.ts"
+    ).is_file()
+    question = models.fakes["light"].calls[-1].user
+    assert "widens a guard" in question and "forbidden role gets 403" in question
+    assert "Closed" in (chain.path / "code" / "workspace" / FIX).read_text()
