@@ -704,6 +704,14 @@ Rule: `agents/impl-e2e-writer.md` says that every value a test generates (names,
 
 Tests: the prompt carries the rule (a prompt-content test).
 
+### 10.40 An IT case keeps its test in the IT folder (PR 44.44)
+
+Finding of RUN-0025 on a copy (2026-12-23): to answer a question about two performance cases (TC-IT-0027 and 0028), the test writer deleted their IT file and wrote them again as an end-to-end test under `e2e/tests`, with environment variables nothing defines. IT then counted two cases fewer and ST gained two it could not pass: the cases were moved out of the step that owns them, not fixed.
+
+Rule: `change_problems` refuses a change of the test writer that writes a file under `WorkspaceRules.e2e_root`; those files belong to the e2e writer, and its own gate on environment variables applies to them. A test writer that thinks a case cannot be an IT case says so in its answer, and the coder or the decision agent settles it.
+
+Test: a test writer change with a file under the e2e folder is refused, the same change by the e2e writer is not.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
