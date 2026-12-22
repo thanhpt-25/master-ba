@@ -217,3 +217,15 @@ def test_an_it_test_may_not_replace_the_guard_of_the_application() -> None:
         files=[FileWrite(path="backend/test/unit/staff/a.spec.ts", content="x.overrideGuard(G)")]
     )
     assert change_problems(NEST, TEST_WRITER, unit) == []
+
+
+def test_the_test_writer_does_not_write_end_to_end_tests() -> None:
+    # spec 44 10.40: an IT case keeps its test in the IT folder
+    moved = FileChanges(
+        files=[FileWrite(path="e2e/tests/perf.e2e.ts", content="test('TC-IT-0027', () => {})")]
+    )
+    assert "end-to-end" in change_problems(NEST, TEST_WRITER, moved)[0]
+    kept = FileChanges(
+        files=[FileWrite(path="backend/test/it/perf.it-spec.ts", content="it('TC-IT-0027')")]
+    )
+    assert change_problems(NEST, TEST_WRITER, kept) == []
