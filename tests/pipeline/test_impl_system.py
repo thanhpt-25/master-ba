@@ -888,3 +888,10 @@ def test_the_contract_gate_sweeps_files_nobody_touched(tmp_path: Path) -> None:
     controller.write_text("interface R { user?: { userId?: unknown } }\n", encoding="utf-8")
     ctx = SimpleNamespace(profile=profile, workspace=tmp_path)
     assert _contract_problems(ctx)  # type: ignore[arg-type]
+
+
+def test_the_e2e_writer_prompt_asks_for_data_that_meets_the_input_rules() -> None:
+    from masterba.impl.agents import PROMPTS
+
+    text = (PROMPTS / "impl-e2e-writer.md").read_text(encoding="utf-8")
+    assert "satisfy the" in text and "input rules of the design" in text

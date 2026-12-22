@@ -167,6 +167,14 @@ def change_problems(profile: StackProfile, role: Role, changes: FileChanges) -> 
             problems.append(f"{path} is not in a test folder; the test writer writes tests only")
         if not role.tests_only and is_test:
             problems.append(f"{path} is a test file; the coder may not change tests")
+    if role.name == TEST_WRITER.name:  # spec 44 10.40: end-to-end tests are the e2e writer's
+        e2e = profile.workspace.e2e_root.rstrip("/") + "/"
+        problems += [
+            f"{path} is an end-to-end test; the test writer keeps every IT case in the IT folder "
+            "and leaves e2e files to the e2e writer"
+            for path in paths
+            if path.startswith(e2e)
+        ]
     problems += [
         f"{f.path} replaces a guard of the application ({match.group().strip()}): sign in "
         "through the real login and send the token, so the test meets the guard as a user does"
