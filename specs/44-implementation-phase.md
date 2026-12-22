@@ -678,6 +678,24 @@ Rules:
 
 Tests: the digest holds the head of each message and no more than the limit; the e2e question carries it; a file that reads an unknown variable, an IT file that overrides the guard and a controller with its own `user` type are refused, and the scaffold passes every gate.
 
+### 10.38 The e2e writer's diagnosis reaches the coder; the contract gate reads every file (PR 44.43)
+
+Finding of RUN-0025 on a copy (2026-12-22), the first run with 10.37: ST stayed at 3 of 50, and the two largest groups (15 cases with 401, 9 with a base64 error in the CSV upload) did not move. The transcript shows why:
+
+1. **The diagnosis was thrown away.** The e2e writer named the cause exactly (the controllers read `request.user.userId`, the token carries `sub`), but it was asked inside `_review_e2e`, which dropped the answer; the coder's brief never contained it, and the coder never opened the controllers.
+2. **The contract gate looked at touched files only.** The three controllers with their own `user` shape were written before the gate existed and the coder had no reason to touch them.
+3. **A writer that keeps the file keeps the bug.** The CSV helper used `new TextEncoder().encode(...)` as the upload buffer; the rule was in the brief three times and the writer answered KEEP each time.
+4. **The group digest was missing in two of five briefs** of the fix attempts.
+
+Rules:
+
+- **The answer reaches the coder.** `_review_e2e` returns the writer's answer (its note, at most 1,200 characters, and the note of a refused change). `_fix` puts it at the top of the feedback of that attempt, under the line "The e2e writer reports about the app:". An answer that only says the tests are kept still goes, so the coder sees the reason.
+- **The contract gate is a sweep.** At the start of the system step and before it may finish, `check_auth_contract` runs over every file of the workspace, not only the touched ones. Its problems are blockers: the coder gets them as feedback and the step does not end while one is left.
+- **Normalised in code.** A test file that gives `setInputFiles` a `buffer: new TextEncoder().encode(x)` is rewritten to `buffer: Buffer.from(x, 'utf8')` before the suite runs (like `use_base_test`, no model call). A change of the e2e writer that still has a `TextEncoder` or `Uint8Array` buffer in `setInputFiles` is refused.
+- **The digest is always in the brief.** The digest of the group is built from the failures of the last run for every case of the group; when none of them has an entry the brief says that the report holds no message for them.
+
+Tests: the writer's note is in the coder's feedback of the next attempt; a controller with its own `user` type that nobody touched blocks the end of the step; the CSV buffer is rewritten; an e2e change with a `Uint8Array` buffer is refused; the digest heading is present when the group has no entry.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.

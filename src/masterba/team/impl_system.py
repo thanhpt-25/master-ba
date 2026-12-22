@@ -21,7 +21,7 @@ from masterba.impl.agents import (
     write_code,
     write_e2e_tests,
 )
-from masterba.impl.code_gates import hashes, snapshot
+from masterba.impl.code_gates import check_auth_contract, hashes, snapshot
 from masterba.impl.docker_sandbox import SandboxUnavailableError
 from masterba.impl.paths import is_junk, layer_of
 from masterba.impl.review import (
@@ -464,6 +464,28 @@ def _rewrite_import(match: re.Match[str], *, base: str) -> str:
     return "\n".join(lines)
 
 
+_BAD_UPLOAD = re.compile(
+    r"buffer:\s*new\s+(?:TextEncoder\(\)\.encode|Uint8Array)\b|buffer:\s*Uint8Array\."
+)
+_TEXT_UPLOAD = re.compile(r"buffer:\s*new\s+TextEncoder\(\)\.encode\(([^()]*)\)")
+
+
+def use_buffer_uploads(ctx: ImplContext) -> list[str]:
+    """Spec 44 10.38: `setInputFiles` reads a Uint8Array as base64; a text buffer is made with
+    `Buffer.from`. Done in code, like `use_base_test`."""
+    changed: list[str] = []
+    for rel in _e2e_files(ctx):
+        if not rel.endswith(".ts"):
+            continue
+        path = ctx.workspace / rel
+        text = path.read_text(encoding="utf-8", errors="replace")
+        fixed = _TEXT_UPLOAD.sub(lambda m: f"buffer: Buffer.from({m.group(1)}, 'utf8')", text)
+        if fixed != text:
+            path.write_text(fixed, encoding="utf-8")
+            changed.append(rel)
+    return changed
+
+
 def use_base_test(ctx: ImplContext) -> list[str]:
     """Spec 45 section 6: every test file takes `test` and `expect` from `support/base`, which
     gives the page the runner's time. Done in code, so no model call is needed for it."""
@@ -487,7 +509,7 @@ def use_base_test(ctx: ImplContext) -> list[str]:
 def _apply_e2e(ctx: ImplContext, changes: FileChanges) -> tuple[list[str], list[str]]:
     touched, problems = _apply(ctx, E2E_WRITER, changes)
     if not problems:
-        touched = list(dict.fromkeys([*touched, *use_base_test(ctx)]))
+        touched = list(dict.fromkeys([*touched, *use_base_test(ctx), *use_buffer_uploads(ctx)]))
     return touched, problems
 
 
@@ -499,6 +521,11 @@ def _e2e_problems(ctx: ImplContext, changes: FileChanges) -> list[str]:
             problems.append(f"{path}: write only {root}/*.ts files")
     allowed = set(ctx.profile.workspace.e2e_env)
     for f in changes.files:
+        if _BAD_UPLOAD.search(f.content):
+            problems.append(
+                f"{f.path}: give setInputFiles a buffer made with Buffer.from(text, 'utf8'), "
+                "never a Uint8Array or TextEncoder (the runner reads it as base64)"
+            )
         names = {a or b for a, b in _ENV_READ.findall(f.content)}
         unknown = sorted(names - allowed)
         if unknown:
@@ -658,13 +685,14 @@ def _review_e2e(
     failing: Sequence[str],
     st_ids: Sequence[str],
     feedback: Sequence[str],
-) -> None:
-    """Spec 44 10.19: the e2e writer sees the app's code for a failing ST group, first."""
+) -> str:
+    """Spec 44 10.19: the e2e writer sees the app's code for a failing ST group, first.
+    Returns its answer, which the coder reads (spec 44 10.38)."""
     groups = _groups(ctx, failing)
     group = groups[stats.rotation % len(groups)] if groups else []
     cases = [tc for tc in group if tc in st_ids]
     if not cases:
-        return
+        return ""
     focus = _ranked_owners(ctx, cases)[:SYSTEM_FOCUS]
     names = list(dict.fromkeys(n for s in focus for n in _contexts_of(ctx.architecture.model, s)))
     seen = "\n".join(stats.digest(cases[:5])) or cut("\n".join(feedback), 1500)
@@ -678,7 +706,7 @@ def _review_e2e(
     saved = stats.questions
     stats.questions = 0  # not counted in the quota of the coder's questions
     try:
-        _answer(ctx, stats, state, asked, st_ids, extra=_budgeted(ctx, names))
+        return cut(_answer(ctx, stats, state, asked, st_ids, extra=_budgeted(ctx, names)), 1200)
     finally:
         stats.questions = saved
 
@@ -779,6 +807,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
         if e2e_task is not None:
             team.set_status(e2e_task, TaskStatus.IN_PROGRESS)
             use_base_test(ctx)  # a suite written before support/base.ts existed is fixed here
+            use_buffer_uploads(ctx)  # spec 44 10.38
             kept = _e2e_files(ctx)
             if kept and not _unnamed(ctx, st_ids) and not _holds_secret_token(ctx, kept):
                 state.test_files = kept  # spec 44 10.13: a valid suite is not rewritten
@@ -794,6 +823,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
         if broken:  # spec 44 10.26: the first feedback is the compile error
             feedback = [failure_text(start), *feedback]
         failing = [*_unit_red(ctx, ut_ids), *failing]
+        feedback = [*_contract_problems(ctx), *feedback]  # spec 44 10.38
         attempt = 0
         rounds = _Rounds()
         sweeps = _Rounds()
@@ -819,6 +849,10 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
                     failing, feedback = _run(ctx, stats, it_ids, st_ids)
                     state.proven = True
                     continue
+            contract = _contract_problems(ctx)
+            if contract:  # spec 44 10.38: no token claim the token does not carry, in any file
+                failing, feedback, owed = [], contract, True
+                continue
             if state.compiles:
                 state.good = snapshot(ctx.workspace, workspace_files(ctx.workspace))
             blockers = _review_system(ctx, stats, state, rounds)
@@ -848,6 +882,11 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     )
     team.emit(f"{team.run_id} system: IT and ST green")
     return []
+
+
+def _contract_problems(ctx: ImplContext) -> list[str]:
+    """Spec 44 10.38: the auth contract gate over every file of the workspace."""
+    return check_auth_contract(ctx.workspace, ctx.profile, workspace_files(ctx.workspace)).problems
 
 
 def _put_back(ctx: ImplContext, files: dict[str, str]) -> None:
@@ -1072,13 +1111,15 @@ def _fix(
         if history:
             brief += "\n\n" + history
     else:
-        if ctx.frontend:
-            _review_e2e(ctx, stats, state, failing, st_ids, feedback)
+        reported = _review_e2e(ctx, stats, state, failing, st_ids, feedback) if ctx.frontend else ""
+        if reported:  # spec 44 10.38: the writer's diagnosis of the app is read by the coder
+            feedback = [f"The e2e writer reports about the app: {reported}", *feedback]
         group = _groups(ctx, failing)
         named = group[stats.rotation % len(group)] if group else list(failing)
-        brief = system_brief(
-            ctx, failing, stats.rotation, unit_output, feedback, stats.digest(named)
-        )
+        digest = stats.digest(named)
+        if named and not digest:
+            digest = ["(the report holds no message for these cases)"]
+        brief = system_brief(ctx, failing, stats.rotation, unit_output, feedback, digest)
         history = history_block(ctx, state.before)
         if history:
             brief += "\n\n" + history

@@ -49,5 +49,6 @@ Return your result only by calling the tool you are given (`submit_tests` for te
 8. When the coder asks about a test, check it against the design, the test case and the screens.
    If the test is wrong (a label that the screen does not have, a step the case does not ask
    for), return the corrected files and say what you changed in `note`. If it is right, return
-   no files and explain in `note` what the system must do to pass it. Every system test case must
+   no files and explain in `note` what the system must do to pass it. Name the file and the line of the app that must change and what it must read or return
+   instead (the coder reads your `note`); "keep" alone is not an answer. Every system test case must
    keep a test named after it.
