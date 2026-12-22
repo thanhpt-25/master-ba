@@ -11,14 +11,12 @@ from masterba.models import Document, Payload, payload_items, payload_sections
 from masterba.models.enums import DocLanguage, DocType, ItemStatus, QuestionStatus, SrsKind
 from masterba.models.payloads import SECTIONS_BY_TYPE, SrsItem, TestSpecContent
 from masterba.quality.lint import RULES, Finding, lint_document
-from masterba.quality.ut_gate import acceptance_targets, lint_acceptance_targets
+from masterba.quality.ut_gate import lint_acceptance_targets, traced_targets
 from masterba.trace_store import (
     ProjectStore,
     get_config,
-    get_intake,
     get_trace_links,
     latest_documents,
-    list_intakes,
     list_questions,
 )
 
@@ -80,14 +78,14 @@ def _figures(content: Payload) -> dict[str, str]:
     return figures
 
 
-def _ut_gate(store: ProjectStore, doc: Document, content: Payload) -> list[Finding]:
-    """Gate 1 of spec 45 on a UT test specification, against every intake of the project."""
-    if doc.type is not DocType.TEST_UT:
+def _ut_gate(
+    store: ProjectStore, doc: Document, content: Payload, language: DocLanguage
+) -> list[Finding]:
+    """Gate 1 of spec 47 on a UT test specification. It compares English words, so a document in
+    another language is skipped: every case would be reported, right or wrong."""
+    if doc.type is not DocType.TEST_UT or language is not DocLanguage.EN:
         return []
-    targets = [
-        t for name in list_intakes(store) for t in acceptance_targets(get_intake(store, name))
-    ]
-    return lint_acceptance_targets(content, targets)
+    return lint_acceptance_targets(content, traced_targets(store, content))
 
 
 def assess(store: ProjectStore, doc: Document, content: Payload) -> DocumentQuality:
@@ -111,7 +109,7 @@ def assess(store: ProjectStore, doc: Document, content: Payload) -> DocumentQual
         traced_upstream=sum(1 for i in active if _keys(i) & sources),
         traced_downstream=sum(1 for i in active if _keys(i) & targets),
         figures=_figures(content),
-        findings=(*lint_document(content, language), *_ut_gate(store, doc, content)),
+        findings=(*lint_document(content, language), *_ut_gate(store, doc, content, language)),
         open_questions=open_count,
     )
 
