@@ -1,6 +1,6 @@
 # Spec 46: UI design kit and visual gate for generated frontends
 
-Status: 46.1 built (kit and conventions); 46.2 built (section 10); 46.3 open. Written after RUN-0025, which ended with every screen as unstyled HTML.
+Status: 46.1 built (kit and conventions); 46.2 built (section 10); 46.2.1 (section 11, kit in the brief); 46.3 open. Written after RUN-0025, which ended with every screen as unstyled HTML.
 
 ## 1. Finding
 
@@ -90,3 +90,11 @@ Both React scaffolds (`nestjs-react`, `fastapi-react`) get the same `frontend/sr
 **Checklist `impl-ui`** (`skills/qa-review/checklists/impl-ui.toml`, stage `IMPL_UI`, added to the review checklists next to `impl-ddd` and `impl-security`; every check says it applies to frontend files only, so a backend diff raises none): `UI-01` the screen uses the kit parts and tokens and invents no look (blocking); `UI-02` every request shows a loading, an error and an empty state, and every action that changes data shows a success notice (blocking); `UI-03` one `PageTitle` per screen and a visual hierarchy of title, actions and content (advisory); `UI-04` accessibility basics: labelled fields, error text tied to its field, focus order, no information by colour alone (advisory); `UI-05` the texts are natural Japanese in the design's wording and the same term is used for the same thing (advisory). The blocking ones reach the coder's first brief through `review_rules`, like the other blocking checks.
 
 **Tests.** Gate unit tests per rule with a tmp workspace (a clean kit-using screen passes; each violation fails with its message; a stack without a kit and a backend-only change are never blocked); a loop test that a blocking `ui` problem goes back to the coder; the checklist loads and its blocking checks appear in `review_rules`.
+
+## 11. The kit is in the brief (PR 46.2.1)
+
+**Finding (live run, RUN-0025 on a copy, 2026-12-22).** SL-16 stopped a run three rounds in a row: the coder passed children to `Input`, nested `Notice` wrongly and left out the required `title` prop of `EmptyState`. The design was complete; the coder never saw the signatures of the kit parts, because the brief showed only the context's own files, the shared `api` folder and the root files of `frontend/src`.
+
+**Rule.** For a slice with screens, the brief of the coder and of the test writer shows the production sources of the kit (`<frontend_root>/<frontend_kit>/*.ts` and `*.tsx`, no tests, no stylesheets) with the same priority as the shared `api` folder, so the prop signatures are always in view. `WorkspaceRules.frontend_kit` names the folder (default `ui`); a stack without that folder shows nothing extra. The slice's own dependency view and the system step use the same file list, so a fix of a type error at a place that uses a kit part sees the part's definition too.
+
+**Tests.** The brief of a frontend slice lists the kit sources and not `ui.test.tsx` or the stylesheets; a backend-only slice and a workspace without the folder list no kit files; the kit files come before the context's own files in the brief.
