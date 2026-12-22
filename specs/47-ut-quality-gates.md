@@ -1,6 +1,6 @@
-# Spec 45 — UT quality gates
+# Spec 47 — UT quality gates
 
-Status: v0.2 (2026-12-15). Part 1 (gate 1) implemented. Part 2 records the confirmation run of gates 2 and 4 (section 5), keeps gate 1 advisory (section 6) and says where gates 2 to 4 would sit in the implementation phase of spec 44 (section 7); gates 2 to 4 have no code here. Numbered 44 until 2026-12-15; renumbered because spec 44 is the implementation phase. Sources: [06-detail-design-and-ut.md](06-detail-design-and-ut.md), [19-deliverable-fit.md](19-deliverable-fit.md) (quality report), [44-implementation-phase.md](44-implementation-phase.md) (the TDD loop that writes tests from UT cases). Evidence: the study of group M3, course IT5440 (program analysis), Hanoi University of Science and Technology, 2026, which measured UT specifications produced by this tool on open-source projects (section "Evidence").
+Status: v0.3 (2026-12-22). Part 1 (gate 1) implemented. Part 2 records the confirmation run of gates 2 and 4 (section 5), keeps gate 1 advisory (section 6) and leaves gates 2 to 4 in the backlog (section 7); they have no code here. v0.3 follows the review of 2026-12-20: gate 1 compares a case only with the scenarios it traces to, skips documents that are not in English, and matches words and steps better (section 1). Numbered 44, then 45, before those numbers were taken by other specs. Sources: [06-detail-design-and-ut.md](06-detail-design-and-ut.md), [19-deliverable-fit.md](19-deliverable-fit.md) (quality report), [44-implementation-phase.md](44-implementation-phase.md) (the TDD loop that writes tests from UT cases). Evidence: the study of group M3, course IT5440 (program analysis), Hanoi University of Science and Technology, 2026, which measured UT specifications produced by this tool on open-source projects (section "Evidence").
 
 ## Goal
 
@@ -24,17 +24,30 @@ The study ran the tool on 14 Gherkin features of two open-source projects of the
 
 `quality/ut_gate.py`, rule **UTQ-01**, advisory:
 
-- `acceptance_targets(intake)` reads every line that starts with `Then` in an intake, removes quoted values and `<placeholders>`, and keeps the content words (lower case, three letters or more, without a short stop list, crudely stemmed). One word set per step.
-- `lint_acceptance_targets(content, targets)` reports each **active UT** case whose expected result and steps share no word with any target set. The message names up to three targets.
-- The quality report (`masterba quality`) runs the rule on each `TEST_UT` document, against every intake of the project, and lists UTQ-01 with the style findings. No model is called; nothing is blocked.
+- `acceptance_targets(intake, cited)` reads the `Then` steps of an intake, and each `And` or `But` that continues one; a step may be a list item (`- Then`, `* Then`, `1. Then`). It removes quoted values and `<placeholders>` and keeps the content words: lower case, three letters or more, without a short stop list, and stemmed so that *submit*, *submits* and *submitted* are one word while *status* keeps its ending. One word set per step.
+- `traced_targets(store, content)` gives each case its own targets: it walks the trace links up from the case to its active requirements and reads the intake lines they cite (`intake/<file>#L<a>-L<b>`). A requirement often cites the `When` line only (section "Evidence", 1), so the citation is widened to the scenarios it touches. In an intake without scenarios, or with a citation outside them, every `Then` step of that file counts. Other intakes never count.
+- `lint_acceptance_targets(content, targets_by_case)` reports each **active UT** case whose expected result and steps share no word with any of its targets. The message names up to three targets. A case that traces to no intake is not reported: the missing link shows in the "Upstream traced" figure of the report.
+- The quality report (`masterba quality`) runs the rule on each `TEST_UT` document when the project's `document_language` is `en`, and lists UTQ-01 with the style findings. No model is called; nothing is blocked.
 
-Measured on the 415 labelled cases (rule chosen after reading the labels, so this is fit, not validation): UTQ-01 reports 102 of the 107 cases labelled untestable, and 51 cases with other labels in four features. Treat a finding as a question to the reviewer, not as a verdict.
+Measured on the 415 labelled cases. The rule was chosen, and in v0.3 changed, after reading the labels, so this is fit, not validation.
 
-Limits: English Gherkin `Then` steps only. An intake without them (free text, Japanese) gives no target and no finding. Word overlap does not judge meaning: a case can name the target and still test something else.
+| Rule | Untestable cases reported | Cases with other labels reported |
+|---|---:|---:|
+| v0.2 (commit `eeb6b36`) | 102 of 107 | 51 |
+| v0.3 | 102 of 107 | 31 |
+| v0.3 without the trace (every step of the intake) | 102 of 107 | 25 |
+
+The drop comes mainly from reading the `And` steps. The trace costs 6 more reports on this data, where each project has one intake; it is kept because without it a step of an unrelated scenario or intake can hide a real loss. Treat a finding as a question to the reviewer, not as a verdict.
+
+Limits:
+
+- **English documents and English Gherkin steps only.** The rule compares words, so it cannot compare a Japanese specification (the default `document_language`) with an English intake: every case would be reported. It is skipped for documents in another language. An intake without English `Then` steps (free text, Japanese) gives no target and no finding. In both situations the report has no UTQ-01 line, which does not mean that the cases were checked.
+- Word overlap does not judge meaning: a case can name the target and still test something else.
+- The stemming covers regular endings only: *sent* and *send* stay two words.
 
 ## 2. Gate 2: wiring (interface)
 
-Input: one generated test file per UT specification and the product code it targets. The gate runs the test in a sandbox on the correct code and applies static rules for traps seen in the study (for example a step binding that never runs, a test that patches the code under test). Rules may be expressed as configuration of an open-source static analyser rather than as code here. Output: pass, fail with log, or a static warning with the rule id. One repair request per warning. Measured in section 5; where it sits in spec 44, section 7.
+Input: one generated test file per UT specification and the product code it targets. The gate runs the test in a sandbox on the correct code and applies static rules for traps seen in the study (for example a step binding that never runs, a test that patches the code under test). Rules may be expressed as configuration of an open-source static analyser rather than as code here. Output: pass, fail with log, or a static warning with the rule id. One repair request per warning. Measured in section 5; backlog in section 7.
 
 ## 3. Gate 3: assertions against the specification (interface)
 
@@ -75,27 +88,27 @@ The tool did not finish the feature `v2algodclient_responses` within the 20 mode
 - Model tokens for writing and repairing tests were about 63% higher in the gates arm (9.03 M against 5.54 M observed; one gates session has no token count), and agent session time 60.3 against 34.0 minutes. Running the gates (sandbox and mutant sample) took 6,814 s of machine time.
 - The effect belongs to the whole loop (gates, repair and the mutant feedback), not to one gate. The feedback shows the agent part of the code, and the mutants outside the sample sit in the same code.
 - Whether a gate 4 warning is a real fault of the test against the scenario (the business contract) was not labelled; its false-alarm rate against the contract is unknown.
-- One model, two projects, 13 features, tests written against code that already existed. This is not yet evidence for the TDD loop of spec 44, where the code is written after the tests (section 7).
+- One model, two projects, 13 features, tests written against code that already existed. This is not yet evidence for the TDD loop of spec 44, where the code is written after the tests.
 
 ## 6. Decision: gate 1 stays advisory
 
-Gate 1 does not move into the UT writer loop: UTQ-01 stays a finding of the quality report for the reviewer. Reasons: the rule was chosen after reading the labels (section 1), it flags 51 cases that have other labels, and the confirmation run did not include gate 1, so nothing shows that feeding it back to the writer helps.
+Gate 1 does not move into the UT writer loop: UTQ-01 stays a finding of the quality report for the reviewer. Reasons: the rule was chosen after reading the labels (section 1), it flags 31 cases that have other labels (51 before v0.3), and the confirmation run did not include gate 1, so nothing shows that feeding it back to the writer helps.
 
-## 7. Where gates 2 to 4 would sit in spec 44
+## 7. Backlog: gates 2 to 4 in the implementation phase
 
-Spec 44 writes a test for every UT case of a slice before the code (red), then has the coder make it pass (green). Proposals only; no code in this spec.
+Not planned here, and no code in this spec. Notes for whoever takes it up, checked against the code on 2026-12-22:
 
-- **Gate 2.** Green already runs the slice's tests in the sandbox and sends failures back with the runner output. What the study adds is a short list of static rules for known traps in test files (in the study: assigning to `context.table` or `context.text` in a behave step; a client URL that already holds `/v2`, or the request URL read before the request runs; a default value `false` or `0` passed to a setter without a guard). They could be advisory code gates (spec 44 section 7) on test files. Since they found 2 of 6 runtime failures, they should not block.
-- **Gate 3.** The *tests untouched* gate of spec 44 already stops the coder from editing a test after red. The test writer may still change a test when it answers a coder question (spec 44 sections 4.5, 10.4 and 10.8). Gate 3 would show the reviewer every test whose assertions changed after red, with the question that led to the change.
-- **Gate 4.** The missing gate. After green and the code gates of a slice: mutate the production files the slice touched, run a fixed sample (at most 10 mutants, chosen by a hash of the slice and mutant ids, never by their outcome) against the slice's tests, send the surviving mutants with their location and diff to the test writer for one round that may add assertions but not remove them, and score the same sample again. Report the kill rate on mutants outside the sample per slice. Open points for the owner: a mutation tool per stack (for example mutmut for Python, StrykerJS for TypeScript), its sandbox time, and the token cost (about +63% for test writing in the study).
+- **Gate 2** would be an advisory check in `impl/code_gates.py` on the test files of a slice. The loop already runs those tests in the sandbox, so only the static rules for known traps are new, and they found just 2 of 6 runtime failures in the study.
+- **Gate 3** has its base in `check_tests_untouched`: the coder cannot change a test after red. What is missing is to show the reviewer each test the test writer itself changed after red while answering the coder (`_answer` in `team/impl_loop.py`).
+- **Gate 4** has no counterpart. It would run in `team/impl_loop.py` after the code gates of a slice pass, and it needs a mutation tool per stack, sandbox time, and about 63% more tokens for test writing (section 5).
 
 ## Non-goals
 
-No blocking gate. No change to the UT writer prompt, the QA checklists or the review gates of spec 15. No change to the implementation phase of spec 44: section 7 is a proposal for its owner.
+No blocking gate. No change to the UT writer prompt, the QA checklists or the review gates of spec 15. No change to the implementation phase of spec 44: section 7 is a backlog note. No check of Japanese documents: that needs a comparison across languages and a spec of its own.
 
 ## Acceptance criteria
 
-1. A UT case whose expected result and steps share no content word with any `Then` step of the intake gets UTQ-01; a case that names the target does not; removed cases and IT/ST cases are not checked; an intake without `Then` steps gives no finding.
-2. `masterba quality` lists UTQ-01 for a `TEST_UT` document with such a case.
+1. A UT case whose expected result and steps share no content word with any acceptance step of the scenarios it traces to gets UTQ-01; a case that names the target does not; removed cases and IT/ST cases are not checked; an intake without `Then` steps gives no finding.
+2. `masterba quality` lists UTQ-01 for a `TEST_UT` document with such a case; adding an unrelated intake does not change the finding; a Japanese document gets no UTQ-01.
 3. `uv run pytest`, `ruff`, `mypy` pass; `docs/architecture/11-code-map.md` describes the rule.
 4. Part 2 (after the confirmation run): this spec records the measured effect of gates 2 and 4 with its source, and states whether gate 1 moves into the UT writer loop. Done in v0.2: sections 5 and 6.
