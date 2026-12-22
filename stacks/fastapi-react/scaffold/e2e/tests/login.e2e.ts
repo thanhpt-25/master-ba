@@ -1,5 +1,5 @@
 // @trace scaffold:identity
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/base';
 
 test('SCAFFOLD an administrator signs in and out', async ({ page }) => {
   await page.goto('/');

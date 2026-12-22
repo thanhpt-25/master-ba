@@ -24,6 +24,18 @@ severity = "blocking"
 text = "Passwords are hashed with the scaffold's hasher and never returned, logged or compared in plain text; error responses and logs carry no stack trace, password, token or personal data."
 
 [[checks]]
+id = "SEC-06"
+severity = "blocking"
+keeps_blocking = true
+text = "An authorisation or scope lookup uses only the identity the design names and returns an empty result when it is missing; it never falls back to the login name or to guessed fields, never widens access to make a test pass, and never swallows an error with an empty catch."
+
+[[checks]]
+id = "SEC-07"
+severity = "blocking"
+keeps_blocking = true
+text = "A guard or permission list admits only the roles the design names for the functions it protects: a role is never added to a guard that also protects other functions (split the guard per function). An operation that creates or changes accounts or roles never lets a caller grant a role above its own and never creates the top administrator role."
+
+[[checks]]
 id = "SEC-05"
 severity = "advisory"
 text = "The code runs no shell command, eval or dynamic import, and reads or writes no file the design does not need."

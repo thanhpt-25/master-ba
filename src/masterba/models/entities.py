@@ -3,7 +3,7 @@
 import datetime as dt
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from masterba.models.base import FrozenModel
 from masterba.models.enums import (
@@ -35,6 +35,7 @@ from masterba.models.ids import (
     TeamTrigger,
     doc_type_of,
 )
+from masterba.models.sandbox_clock import check_policy, check_time_zone
 
 
 class RequirementItem(FrozenModel):
@@ -96,6 +97,8 @@ class DecisionRecord(FrozenModel):
     affected_documents: list[DocId]
     status: DrStatus
     approver: str | None = None
+    # Spec 45: where an autonomous DR came from (the run and the escalation that exposed the gap).
+    source: str | None = None
 
     @model_validator(mode="after")
     def _approval_fields(self) -> Self:
@@ -187,6 +190,24 @@ class ProjectConfig(FrozenModel):
     masking_terms: list[Annotated[str, Field(min_length=2, max_length=80)]] = Field(
         default_factory=list, max_length=200
     )
+    # Spec 45 section 6: the project's time zone (IANA name) and the clock of the IT and ST
+    # steps: "auto" moves it into the working hours of that zone when the real time is outside
+    # them, "real" keeps it, an ISO time with its offset fixes where it starts.
+    time_zone: str = "Asia/Tokyo"
+    sandbox_clock: str = "auto"
+    # Spec 45 section 2: Decision Records the decision agent may make in one implementation run
+    # (0 turns it off: an escalation then stops the run as before).
+    autonomous_dr_limit: int = Field(default=10, ge=0, le=50)
+
+    @field_validator("time_zone")
+    @classmethod
+    def _known_zone(cls, value: str) -> str:
+        return check_time_zone(value)
+
+    @field_validator("sandbox_clock")
+    @classmethod
+    def _clock_policy(cls, value: str) -> str:
+        return check_policy(value)
 
     @model_validator(mode="before")
     @classmethod

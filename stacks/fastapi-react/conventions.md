@@ -31,17 +31,34 @@ The dependencies are fixed by the sandbox image; never change `requirements*.txt
   Vitest with Testing Library, named after its `TC-UT-` case like the backend tests).
 - Call the API only through `frontend/src/api/client.ts` (`ApiClient`): add one method per endpoint there; it sends
   the bearer token. A screen takes the `ApiClient` as a prop, so its test passes a fake.
-- `frontend/src/App.tsx` shows the menu after sign-in: add a button or link per screen there.
+- `frontend/src/App.tsx` shows the application shell after sign-in: add one `{ id, label }` entry per screen to its
+  `NAV` array and show the screen when `page` is its id.
 - Labels, headings and messages are the Japanese texts of the Basic Design screens; give every input a `<label>`.
+- Look and feel (spec 46): build every screen from the kit in `frontend/src/ui/` (it is protected: use it, do not edit it):
+  `AppShell`, `PageTitle` (the one `h1`), `Field` (label, 必須 mark, error text) for every input, `Button`
+  (`primary` on the right, `secondary` next to it, `danger` for deletes), `Table` for lists, `Notice` for results,
+  `EmptyState` and `Spinner`. `main.tsx` imports `ui/tokens.css` and `ui/base.css`.
+- No inline `style`, no raw `<table>`, `<button>` or `<input>` outside the kit, no colour or font written by hand:
+  take them from the CSS variables of `tokens.css`; extra styles go in a CSS file next to the screen and use the variables.
+- Every screen that loads data shows a `Spinner` while loading, a `Notice kind="error"` when the request fails and an
+  `EmptyState` (or the `Table` empty text) when there is nothing; every action that changes data shows a
+  `Notice kind="success"` afterwards; every form field shows its error text through `Field`.
 - Every production file starts with the `@trace` header, as in the backend.
 
 ## System tests (ST)
 
 - After the last slice the end-to-end writer adds Playwright tests in `e2e/tests/*.e2e.ts`, one or more per `TC-ST-`
   case, named after it: `test('TC-ST-0003 an administrator registers an order', ...)`.
+  Code the tests share lives in a helper such as `e2e/tests/support.ts`, never in a `*.e2e.ts` file
+  (Playwright refuses a test that imports a test file).
 - They run against the whole system: the backend on port 3000 with a fresh PostgreSQL, the frontend on port 5173.
   Sign in through the login screen with `ADMIN_LOGIN_ID` and `ADMIN_PASSWORD` from the environment.
 
 ## Trace header
 
 Every production file starts with `# @trace DOC-DETAIL_DESIGN-0001#item.3, DOC-BASIC_DESIGN-0001#item.2`.
+
+## Authorisation
+
+- A scope or role lookup uses only the identity the design names (the account row or the token claim it lists). When that identity is missing the result is empty: no fallback to the login name or to a guessed column, and no empty `catch` that lets the request through.
+- A guard or permission list admits only the roles the design names for the functions it protects. Never add a role to a guard that also protects other functions to make a test pass: split the guard per function. An operation that creates or changes accounts or roles never lets the caller grant a role above its own and never creates the top administrator role.

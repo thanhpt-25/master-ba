@@ -7,8 +7,9 @@ ask the test writer about a test through the mailbox. After the last slice, `imp
 the integration and system tests.
 """
 
+import posixpath
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -39,6 +40,7 @@ from masterba.impl.code_gates import (
     is_test_file,
     snapshot,
 )
+from masterba.impl.design_scope import DesignScope, check_scope
 from masterba.impl.paths import layer_of
 from masterba.impl.review import (
     MAX_REVIEW_ROUNDS,
@@ -53,6 +55,7 @@ from masterba.impl.review import (
 from masterba.impl.sandbox import Limits, Sandbox, SandboxResult, SandboxStep, cut, tc_ids_in
 from masterba.impl.stack import StackProfile
 from masterba.impl.tiers import UPGRADE_AFTER, ModelPicker, Role
+from masterba.impl.ui_gate import check_ui
 from masterba.impl.workspace import (
     CODER,
     TEST_WRITER,
@@ -76,7 +79,9 @@ CASE_OUTPUT_CHARS = 4_000  # runner output per failing test shown to the coder
 RUN_OUTPUT_CHARS = 8_000  # tail of a step's stdout and stderr
 GREEN_STEPS = (SandboxStep.TYPECHECK, SandboxStep.LINT, SandboxStep.TEST_UNIT)
 DEFAULT_MAX_ATTEMPTS = 4
-MAX_QUESTIONS = 2  # questions of the coder to the test writer per slice
+MAX_QUESTIONS = 2
+# Spec 44 10.16: the decisions block of a brief is cut here (characters).
+DECISION_LIMIT = 30_000  # questions of the coder to the test writer per slice
 MAX_TEST_FIXES = 3  # test-only type or lint failures sent to the test writer per slice
 MAX_ADVISORIES = 20  # advisories kept per slice in the checkpoint
 _T = TypeVar("_T", bound=BaseModel)
@@ -167,6 +172,33 @@ class ImplContext:
     tokens_by_role: dict[str, int] = field(default_factory=dict)
     # Set when the run applies a DR: only changed test cases are red, the brief shows the change.
     change: ChangeBrief | None = None
+    # Approved decisions, one line each (spec 44 10.16): they win over the Basic Design.
+    decisions: tuple[str, ...] = ()
+    # Trace links of the design items: item to what it realizes or refines (spec 44 10.18).
+    links: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # The routes and role codes the documents name (spec 45 section 5): the scope gate.
+    scope: DesignScope = field(default_factory=DesignScope)
+    # The slices the run split after a stall (spec 45 section 4.1): at most one re-plan a run.
+    replanned: tuple[str, ...] = ()
+
+
+def decision_lines(ctx: ImplContext) -> list[str]:
+    """The block of decisions in force for a brief (spec 44 10.16); empty without any."""
+    if not ctx.decisions:
+        return []
+    out = [
+        "## Decisions in force",
+        "",
+        "A decision wins over the Basic Design when the two differ. Keep what it says.",
+        "",
+    ]
+    used = 0
+    for line in ctx.decisions:
+        if used + len(line) > DECISION_LIMIT:
+            break
+        used += len(line)
+        out.append(f"- {line}")
+    return [*out, ""]
 
 
 @dataclass
@@ -178,6 +210,15 @@ class _SliceState:
     test_hashes: dict[str, str] = field(default_factory=dict)
     gate_counts: list[int] = field(default_factory=list)
     test_fixes: int = 0
+    # spec 44 10.26: False while the code is known not to compile (no undo for the type check)
+    compiles: bool = True
+    # spec 44 10.29: what the system step remembers across undone attempts
+    earlier: list[str] = field(default_factory=list)
+    undone: str = ""
+    # spec 44 10.33: False from the start of a coder attempt until IT and ST ran on its result
+    proven: bool = True
+    # spec 44 10.34: the workspace when IT, ST and the unit tests were last green
+    good: dict[str, str] | None = None
 
 
 class _Stop(Exception):
@@ -268,6 +309,21 @@ def _context_files(ctx: ImplContext, names: Sequence[str], *, tests: bool) -> li
     ]
 
 
+def _show_rank(ctx: ImplContext, path: str, extra_files: Sequence[str]) -> int:
+    """Spec 44 10.10: what the size limit of the brief drops last comes first."""
+    if path in extra_files:
+        return 0
+    rules = ctx.profile.workspace
+    if ctx.frontend:
+        root = rules.frontend_root + "/"
+        shared = [f"{root}{folder}/" for folder in rules.frontend_shared]
+        if (path.startswith(root) and "/" not in path[len(root) :]) or path.startswith(
+            tuple(shared)
+        ):
+            return 1
+    return 3 if layer_of(ctx.profile, path) is Layer.TEST else 2
+
+
 def _dependency_files(ctx: ImplContext, item: Slice) -> list[str]:
     """Production files of the slices `item` builds on, transitively (spec 44 10.5)."""
     slices = {s.id: s for s in ctx.architecture.plan.slices}
@@ -317,10 +373,12 @@ def slice_brief(ctx: ImplContext, item: Slice, extra_files: Sequence[str] = ()) 
     lines += [_case_line(ctx.cases[tc]) for tc in item.test_ids if tc in ctx.cases]
     lines += ["</test_cases>", ""]
     lines += _change_lines(ctx, item)
+    lines += decision_lines(ctx)
     lines += ["## Stack conventions", "", ctx.conventions, ""]
     lines += ["## Workspace files", "", *workspace_files(ctx.workspace), ""]
     shown = list(dict.fromkeys([*extra_files, *_relevant_files(ctx, item)]))
     shown += [f for f in _dependency_files(ctx, item) if f not in shown]
+    shown.sort(key=lambda f: _show_rank(ctx, f, extra_files))
     if item.depends_on:
         lines += [
             "## File contents",
@@ -335,14 +393,23 @@ def slice_brief(ctx: ImplContext, item: Slice, extra_files: Sequence[str] = ()) 
     return "\n".join(lines)
 
 
+SCOPE_RULE = (
+    "SCOPE (gate): add no HTTP route and no role code that the Detail Design, a test case or "
+    "a decision in force does not name, and never widen who may call a route to make a test pass"
+)
+
+
 def review_rules(ctx: ImplContext) -> str:
     """The blocking checks of the review, shown to the coder before its first answer (10.6)."""
-    return "\n".join(
+    rules = [
         f"- {c.id}: {c.text}"
         for checklist in ctx.checklists
         for c in checklist.checks
         if c.severity == "blocking"
-    )
+    ]
+    # Spec 45 section 5: a gate, not a review check, but the coder must know it first.
+    rules.append(f"- {SCOPE_RULE}")
+    return "\n".join(rules)
 
 
 def _screen_lines(ctx: ImplContext, item: Slice) -> list[str]:
@@ -385,20 +452,38 @@ def _ut_ids(item: Slice, cases: dict[str, TestCaseItem]) -> list[str]:
     return [tc for tc in item.test_ids if tc in cases and cases[tc].level is Level.UT]
 
 
+_LOAD_FAILURE = re.compile(
+    r"error TS\d+|Cannot find module|ModuleNotFoundError|ImportError|Test suite failed to run"
+)
+
+
 def red_problems(
-    profile: StackProfile, result: SandboxResult, ut_ids: Sequence[str], test_files: Sequence[str]
+    profile: StackProfile,
+    result: SandboxResult,
+    ut_ids: Sequence[str],
+    test_files: Sequence[str],
+    ids_by_file: Mapping[str, Collection[str]] | None = None,
 ) -> list[str]:
-    """Why a red run is not a valid red; empty when every new test fails for a good reason."""
+    """Why a red run is not a valid red; empty when every new test fails for a good reason.
+
+    `ids_by_file` maps each new test file to the test case ids it names (spec 44 section 10.22):
+    a file that failed to load has no per-case results, so a pass for its ids is an older test's.
+    """
     if result.timed_out:
         return ["the tests timed out; keep unit tests fast and free of waits"]
     by_tc = result.results_by_tc()
+    output = "\n".join([result.stdout, result.stderr, *(c.message for c in result.cases)])
+    names = {Path(p).name for p in test_files}
+    unloaded: set[str] = set()
+    for path, ids in (ids_by_file or {}).items():
+        name = Path(path).name
+        if any(name in line and _LOAD_FAILURE.search(line) for line in output.splitlines()):
+            unloaded.update(ids)
     problems = [
         f"{tc} already passes; a test must fail before the code exists"
         for tc in ut_ids
-        if by_tc.get(tc) is TestResult.PASSED
+        if by_tc.get(tc) is TestResult.PASSED and tc not in unloaded
     ]
-    output = "\n".join([result.stdout, result.stderr, *(c.message for c in result.cases)])
-    names = {Path(p).name for p in test_files}
     for pattern in profile.workspace.red_syntax:
         for line in output.splitlines():
             if re.search(pattern, line) and any(name in line for name in names):
@@ -492,7 +577,8 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
         if not problems:
             result = run_step(ctx, SandboxStep.TEST_UNIT)
             team.log("red-run", failure_text(result))
-            problems = red_problems(ctx.profile, result, ut_ids, written)
+            ids_by_file = {p: tests_naming(ctx.workspace, [p]) for p in written}
+            problems = red_problems(ctx.profile, result, ut_ids, written, ids_by_file)
         if not problems:
             team.post(
                 "test-writer",
@@ -543,7 +629,11 @@ def _answer(
         stats.questions += 1
     asked = "; ".join(f"{q.test_id}: {q.question}" for q in questions)
     team.post("coder", "test-writer", MessageType.QUESTION, None, f"{item.id}: {cut(asked, 1000)}")
-    brief = slice_brief(ctx, item, state.test_files)
+    asked_ids = {q.test_id for q in questions}
+    asked_files = [
+        p for p in _test_layer(ctx) if asked_ids & tests_naming(ctx.workspace, [p])
+    ] + sorted(_failing_files(ctx, " ".join(q.question for q in questions)))
+    brief = slice_brief(ctx, item, list(dict.fromkeys([*asked_files, *state.test_files])))
     answer = _call(
         ctx,
         Role.TEST_WRITER,
@@ -582,7 +672,7 @@ def _answer(
         changed = {f.path for f in answer.files}
         for f in answer.files:
             names.update(tc_ids_in(f.content))
-        others = [p for p in state.test_files if p not in changed and p not in answer.delete]
+        others = [p for p in _test_layer(ctx) if p not in changed and p not in answer.delete]
         names |= tests_naming(ctx.workspace, others)
         problems = [f"{tc} would have no test" for tc in item.test_ids if tc not in names]
     if problems:
@@ -616,6 +706,8 @@ def _gates(ctx: ImplContext, state: _SliceState) -> GateReport:
     )
     report.extend(check_secrets(workspace, profile, touched))
     report.extend(check_size(workspace, profile, touched))
+    report.extend(check_ui(workspace, profile, touched))
+    report.extend(check_scope(workspace, profile, touched, state.before, ctx.scope))
     if report.passed:
         coverage = run_step(ctx, SandboxStep.COVERAGE)
         report.extend(check_coverage(profile, coverage, touched, failure_text(coverage)))
@@ -635,6 +727,126 @@ def _failing_files(ctx: ImplContext, output: str) -> set[str]:
         if len(hits) == 1:
             found.add(hits[0])
     return found
+
+
+_IMPORT_SPEC = re.compile(r"""(?:from|import)\s+['"](\.[^'"]*)['"]|from\s+(\.[\w.]*)\s+import""")
+NEIGHBOURS = 8  # spec 44 10.21: files next to a named file that are shown with it
+DECLARED = 6  # spec 44 10.23: files declaring a class the feedback names
+_TYPE_NAME = re.compile(r"\b[A-Z][A-Za-z0-9]{5,}\b")
+_DECLARATION = re.compile(
+    r"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?"
+    r"(?:class|interface|type|enum)\s+([A-Z]\w+)",
+    re.MULTILINE,
+)
+
+
+def _resolve(files: set[str], base: str, spec: str) -> str | None:
+    """The workspace file a relative import of `base` names, when there is one."""
+    if spec.startswith("./") or spec.startswith("../"):
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(base), spec))
+    else:  # a Python relative import such as `.module` or `..pkg.module`
+        dots = len(spec) - len(spec.lstrip("."))
+        parts = [p for p in spec.lstrip(".").split(".") if p]
+        target = posixpath.normpath(
+            posixpath.join(posixpath.dirname(base), *([".."] * (dots - 1)), *parts)
+        )
+    for tail in ("", ".ts", ".tsx", ".py", "/index.ts", "/index.tsx", "/__init__.py"):
+        if target + tail in files:
+            return target + tail
+    return None
+
+
+def named_files(ctx: ImplContext, texts: Sequence[str]) -> list[str]:
+    """Spec 44 10.21: the files an error or a review names, then the ones that import them
+    and the ones they import, so the coder sees the code it has to change."""
+    output = "\n".join(texts)
+    named = sorted(_failing_files(ctx, output))
+    files = set(workspace_files(ctx.workspace))
+    wanted = set(_TYPE_NAME.findall(output))
+    declared: list[str] = []
+    for rel in sorted(files):
+        if rel in named or layer_of(ctx.profile, rel) is Layer.TEST or len(declared) >= DECLARED:
+            continue
+        if wanted & set(_DECLARATION.findall((ctx.workspace / rel).read_text(errors="replace"))):
+            declared.append(rel)
+    shown = [*named, *declared]
+    near = _neighbours(ctx, files, named, shown)
+    near += [n for n in _neighbours(ctx, files, declared, shown) if n not in near]
+    return [*shown, *near[:NEIGHBOURS]]
+
+
+def _neighbours(
+    ctx: ImplContext, files: set[str], roots: Sequence[str], skip: Sequence[str]
+) -> list[str]:
+    """Production files that import one of `roots`, then the files the roots import."""
+    near: list[str] = []
+    for rel in sorted(files):
+        if rel in skip or layer_of(ctx.profile, rel) is Layer.TEST:
+            continue
+        text = (ctx.workspace / rel).read_text(encoding="utf-8", errors="replace")
+        imports = {
+            _resolve(files, rel, m.group(1) or m.group(2)) for m in _IMPORT_SPEC.finditer(text)
+        }
+        if imports & set(roots):
+            near.append(rel)
+    for rel in roots:
+        text = (ctx.workspace / rel).read_text(encoding="utf-8", errors="replace")
+        for m in _IMPORT_SPEC.finditer(text):
+            target = _resolve(files, rel, m.group(1) or m.group(2))
+            if target and target not in skip and target not in near:
+                near.append(target)
+    return near
+
+
+SHRINK_FROM = 80  # spec 44 10.26: files at least this long are not rewritten much shorter
+SHRINK_TO = 0.4
+
+
+def shrunk_rewrites(ctx: ImplContext, changes: FileChanges) -> list[str]:
+    """Spec 44 10.26: production files an answer rewrites to under 40 % of their length."""
+    problems: list[str] = []
+    for f in changes.files:
+        path = ctx.workspace / f.path
+        if layer_of(ctx.profile, f.path) is Layer.TEST or not path.is_file():
+            continue
+        old = len(path.read_text(encoding="utf-8", errors="replace").splitlines())
+        new = len(f.content.splitlines())
+        if old >= SHRINK_FROM and new < old * SHRINK_TO:
+            problems.append(
+                f"{f.path} would shrink from {old} to {new} lines; change only what the "
+                "failure needs and keep the rest of the file"
+            )
+    return problems
+
+
+def dangling_deletes(ctx: ImplContext, changes: FileChanges) -> list[str]:
+    """Spec 44 10.24: deleted production files that a file still imports after the answer."""
+    gone = {p for p in changes.delete if layer_of(ctx.profile, p) is not Layer.TEST}
+    if not gone:
+        return []
+    written = {f.path: f.content for f in changes.files}
+    files = {*workspace_files(ctx.workspace), *written} - set(changes.delete)
+    problems: list[str] = []
+    for rel in sorted(files):
+        if layer_of(ctx.profile, rel) is Layer.TEST and rel not in written:
+            continue
+        text = written.get(rel)
+        if text is None:
+            text = (ctx.workspace / rel).read_text(encoding="utf-8", errors="replace")
+        every = {*files, *gone}
+        found = {
+            _resolve(every, rel, m.group(1) or m.group(2)) for m in _IMPORT_SPEC.finditer(text)
+        }
+        hit = sorted(g for g in gone if g in found)
+        problems += [
+            f"{rel} still imports {g}, which you delete; change {rel} in the same answer"
+            for g in hit
+        ]
+    return problems
+
+
+def _only_coverage(problems: Sequence[str]) -> bool:
+    return bool(problems) and all(": line coverage " in p for p in problems)
 
 
 def _only_in_tests(ctx: ImplContext, result: SandboxResult) -> bool:
@@ -661,7 +873,8 @@ def _green(
         if upgraded and "coder" not in stats.upgraded:
             stats.upgraded.append("coder")
             team.emit(f"{team.run_id} {item.id}: coder moved to the strong tier")
-        brief = slice_brief(ctx, item, state.test_files)
+        shown = [*named_files(ctx, feedback), *state.test_files]
+        brief = slice_brief(ctx, item, list(dict.fromkeys(shown)))
         changes = _call(
             ctx,
             Role.CODER,
@@ -672,7 +885,9 @@ def _green(
             feedback = ["your answer could not be read; call the tool with files and paths"]
             continue
         team.log("coder-files", changes.model_dump_json(indent=2))
-        _, problems = _apply(ctx, CODER, changes)
+        problems = [*dangling_deletes(ctx, changes), *shrunk_rewrites(ctx, changes)]
+        if not problems:
+            _, problems = _apply(ctx, CODER, changes)
         answer = _answer(ctx, item, stats, state, changes.questions) if changes.questions else ""
         if problems:
             feedback = [*problems, answer] if answer else problems
@@ -723,6 +938,21 @@ def _green(
                 stats.gate_failures += 1
                 team.log("code-gates", "\n".join(gates.problems))
                 feedback = ["The tests pass, but the code gates failed:", *gates.problems]
+                if _only_coverage(gates.problems) and state.test_fixes < MAX_TEST_FIXES:
+                    # spec 44 section 10.10: a test is missing, and only the test writer adds one
+                    state.test_fixes += 1
+                    asked = CoderQuestion(
+                        test_id=item.test_ids[0],
+                        question=(
+                            "The coverage gate fails: "
+                            + "; ".join(gates.problems)
+                            + ". Add unit tests for the uncovered paths of the code as it is "
+                            "(keep the existing test cases)."
+                        ),
+                    )
+                    note = _answer(ctx, item, stats, state, [asked], counted=False)
+                    if note:
+                        feedback.append(note)
                 state.gate_counts.append(len(gates.problems))
                 recent = state.gate_counts[-GATE_STALL:]
                 if len(recent) == GATE_STALL and recent[-1] >= recent[0]:
@@ -894,6 +1124,8 @@ class ImplProgress(FrozenModel):
     tokens_by_role: dict[str, int] = Field(default_factory=dict)
     # A DR applied to this run (spec 44 section 10.3): `ChangeBrief.to_json`, or empty.
     change: dict[str, Any] = Field(default_factory=dict)
+    # Spec 45 section 4.1: the slices this run split after a stall (a run re-plans once).
+    replanned: list[SliceId] = Field(default_factory=list)
 
 
 def progress_of(
@@ -912,6 +1144,7 @@ def progress_of(
         coverage=dict(ctx.coverage) if ctx else {},
         tokens_by_role=dict(ctx.tokens_by_role) if ctx else {},
         change=ctx.change.to_json() if ctx and ctx.change else {},
+        replanned=list(ctx.replanned) if ctx else [],
     )
 
 
@@ -931,6 +1164,8 @@ __all__ = [
     "failure_text",
     "ImplProgress",
     "progress_of",
+    "dangling_deletes",
+    "shrunk_rewrites",
     "red_problems",
     "review_rules",
     "run_slices",

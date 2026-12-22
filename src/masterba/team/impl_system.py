@@ -6,9 +6,12 @@ against the started system. Failures go to the coder, whose fixes must keep the 
 and pass the code gates before IT and ST run again.
 """
 
+import posixpath
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import PurePosixPath
 from typing import Any
 
 from masterba.impl.agents import (
@@ -20,29 +23,54 @@ from masterba.impl.agents import (
 )
 from masterba.impl.code_gates import hashes, snapshot
 from masterba.impl.docker_sandbox import SandboxUnavailableError
-from masterba.impl.paths import layer_of
-from masterba.impl.sandbox import SandboxStep, cut, tc_ids_in
+from masterba.impl.paths import is_junk, layer_of
+from masterba.impl.review import (
+    MAX_REVIEW_ROUNDS,
+    diff_text,
+    issue_line,
+    normalise,
+    reviewer_system,
+    settle,
+    stalled,
+)
+from masterba.impl.sandbox import SandboxResult, SandboxStep, cut, tc_ids_in
 from masterba.impl.tiers import UPGRADE_AFTER, Role
-from masterba.impl.workspace import CODER, change_problems, files_view, workspace_files
+from masterba.impl.workspace import (
+    CODER,
+    SECRET_TOKEN,
+    change_problems,
+    files_view,
+    workspace_files,
+)
 from masterba.impl.workspace import Role as WriteRole
-from masterba.models import Layer
+from masterba.models import Layer, Slice
 from masterba.models.enums import Level, TestResult
 from masterba.team.impl_loop import (
     GREEN_STEPS,
     MAX_ADVISORIES,
     MAX_QUESTIONS,
+    MAX_TEST_FIXES,
     ImplContext,
     SliceStats,
     _apply,
     _call,
     _case_line,
+    _context_files,
+    _contexts_of,
+    _failing_files,
     _gates,
-    _relevant_files,
+    _only_in_tests,
+    _review,
     _SliceState,
     _Stop,
     _test_layer,
+    dangling_deletes,
+    decision_lines,
     failure_text,
+    named_files,
+    review_rules,
     run_step,
+    shrunk_rewrites,
 )
 from masterba.team.impl_loop import (
     _answer as _slice_answer,
@@ -52,28 +80,42 @@ from masterba.team.models import MessageType, TaskStatus
 E2E_WRITER = WriteRole("e2e-writer", tests_only=True)
 BASIC_PREFIX = "DOC-BASIC_DESIGN-"
 E2E_SUFFIX = ".e2e.ts"
+# Slices whose failing cases one fix attempt names (spec 44 10.13).
+SYSTEM_FOCUS = 2
+# Attempts beyond the limit while the code does not compile (spec 44 10.27).
+COMPILE_EXTRA = 2
+# Production characters one context may take of the system brief (spec 44 10.16).
+CONTEXT_BUDGET = 40_000
+# Production characters one of the other contexts may take (spec 44 10.18).
+OTHER_BUDGET = 15_000
 
 
 @dataclass
 class SystemStats:
     e2e_attempts: int = 0
     fix_attempts: int = 0
+    # Fix attempts of the whole step, across resumes: the group of 10.19 (spec 44).
+    rotation: int = 0
     upgraded: list[str] = field(default_factory=list)
     questions: int = 0
     gate_failures: int = 0
     # The last IT and ST runs: case id -> result.
     results: dict[str, str] = field(default_factory=dict)
     advisories: list[str] = field(default_factory=list)
+    # The UTC time the last IT or ST step's clock started at, when it was moved (spec 45 s. 6).
+    clock: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "e2e_attempts": self.e2e_attempts,
             "fix_attempts": self.fix_attempts,
+            "rotation": self.rotation,
             "upgraded": list(self.upgraded),
             "questions": self.questions,
             "gate_failures": self.gate_failures,
             "results": dict(self.results),
             "advisories": list(self.advisories),
+            "clock": self.clock,
         }
 
     def advise(self, lines: Sequence[str]) -> None:
@@ -104,6 +146,40 @@ def _frontend_files(ctx: ImplContext) -> list[str]:
     ]
 
 
+API_COUNTERPARTS = 6
+_REQUEST_PATH = re.compile(r"""["'`](/[A-Za-z0-9_\-]+(?:/[A-Za-z0-9_\-:]+)*)""")
+_CLIENT_NAME = re.compile(r"api|client|auth|login", re.IGNORECASE)
+
+
+def _quoted(text: str, word: str) -> bool:
+    return f"'{word}" in text or f'"{word}' in text
+
+
+def api_counterparts(ctx: ImplContext, feedback: Sequence[str]) -> list[str]:
+    """Spec 44 10.30: backend files that serve the requests the screen code makes."""
+    front = _frontend_files(ctx)
+    named = set(named_files(ctx, feedback))
+    paths: list[tuple[str, str]] = []
+    for rel in front:
+        if rel not in named and not _CLIENT_NAME.search(rel):
+            continue
+        text = (ctx.workspace / rel).read_text(encoding="utf-8", errors="replace")
+        for hit in _REQUEST_PATH.findall(text):
+            parts = [x for x in hit.split("/") if x and not x.startswith(":")]
+            if parts:
+                paths.append((parts[0], parts[-1]))
+    if not paths:
+        return []
+    found: list[str] = []
+    for rel in workspace_files(ctx.workspace):
+        if rel in front or layer_of(ctx.profile, rel) is not Layer.INTERFACE:
+            continue
+        text = (ctx.workspace / rel).read_text(encoding="utf-8", errors="replace")
+        if any(_quoted(text, first) and _quoted(text, last) for first, last in paths):
+            found.append(rel)
+    return found[:API_COUNTERPARTS]
+
+
 def _screens(ctx: ImplContext) -> list[str]:
     return [line for ref, line in ctx.design_lines.items() if ref.startswith(BASIC_PREFIX)]
 
@@ -112,52 +188,309 @@ def _view(ctx: ImplContext, title: str, cases: Sequence[str], design: Sequence[s
     lines = [title, "", "<test_cases>"]
     lines += [_case_line(ctx.cases[tc]) for tc in cases if tc in ctx.cases]
     lines += ["</test_cases>", "", "<design>", *design, "</design>", ""]
+    lines += decision_lines(ctx)
     lines += ["## Stack conventions", "", ctx.conventions, ""]
     lines += ["## Workspace files", "", *workspace_files(ctx.workspace), ""]
     return lines
 
 
-def e2e_brief(ctx: ImplContext) -> str:
+def e2e_brief(ctx: ImplContext, extra: Sequence[str] = ()) -> str:
     """What the end-to-end writer sees: the ST cases, the screens and the frontend."""
     lines = _view(ctx, "## System test cases (ST)", level_ids(ctx, Level.ST), _screens(ctx))
     config = [
         p for p in workspace_files(ctx.workspace) if p.startswith("e2e/") and "/" not in p[4:]
     ]
-    shown = [*_e2e_files(ctx), *config, *_frontend_files(ctx)]
+    shown = [*_e2e_files(ctx), *config, *extra, *_frontend_files(ctx)]
     lines += ["## File contents", "", files_view(ctx.workspace, shown)]
     return "\n".join(lines)
 
 
-def system_brief(ctx: ImplContext, failing: Sequence[str]) -> str:
+def _reached(ctx: ImplContext, verified: set[str]) -> set[str]:
+    """The design items that realize or refine what a case verifies, up to three links away."""
+    found = set(verified)
+    for _ in range(3):
+        more = {item for item, refs in ctx.links.items() if set(refs) & found} - found
+        if not more:
+            break
+        found |= more
+    return found
+
+
+def _owners(ctx: ImplContext, failing: Sequence[str]) -> list[Slice]:
+    """The slices of the failing cases: by test id, else through the trace links (10.18)."""
+    verified = {v for tc in failing if tc in ctx.cases for v in ctx.cases[tc].verifies}
+    reached = _reached(ctx, verified)
+    out: list[Slice] = []
+    for s in ctx.architecture.plan.slices:
+        if set(s.test_ids) & set(failing) or reached & set(s.design_refs):
+            out.append(s)
+            continue
+        texts = [ctx.design_lines.get(ref, "") for ref in s.design_refs]
+        if any(v in t for v in verified for t in texts):
+            out.append(s)
+    return out
+
+
+def _groups(ctx: ImplContext, failing: Sequence[str]) -> list[list[str]]:
+    """The failing cases grouped by the test file that holds them; the rest form the last group."""
+    groups: list[list[str]] = []
+    placed: set[str] = set()
+    for path in sorted(_test_layer(ctx)):
+        text = (ctx.workspace / path).read_text(encoding="utf-8", errors="replace")
+        ids = set(tc_ids_in(text)) & set(failing)
+        if ids:
+            groups.append([tc for tc in failing if tc in ids])
+            placed |= ids
+    rest = [tc for tc in failing if tc not in placed]
+    return [*groups, rest] if rest else groups
+
+
+def _ranked_owners(ctx: ImplContext, cases: Sequence[str]) -> list[Slice]:
+    """The slices that own most of the cases first; a tie keeps the plan order."""
+    plan = ctx.architecture.plan.slices
+    score = {s.id: 0 for s in plan}
+    for tc in cases:
+        for s in _owners(ctx, [tc]):
+            score[s.id] += 1
+    return sorted((s for s in plan if score[s.id]), key=lambda s: -score[s.id])
+
+
+HISTORY_CHARS = 4000
+
+
+def history_block(ctx: ImplContext, before: dict[str, str]) -> str:
+    """Spec 44 10.28: what the system step has changed so far in production files."""
+    now = snapshot(ctx.workspace, workspace_files(ctx.workspace))
+    keep = {
+        p
+        for p in set(before) | set(now)
+        if before.get(p) != now.get(p) and layer_of(ctx.profile, p) is not Layer.TEST
+    }
+    if not keep:
+        return ""
+    diff, _ = diff_text(
+        {p: before[p] for p in keep if p in before},
+        {p: now[p] for p in keep if p in now},
+        HISTORY_CHARS,
+    )
+    return "\n".join(
+        [
+            "## What this step has changed so far",
+            "",
+            "Do not undo these changes unless they are the cause of the failure.",
+            "",
+            cut(diff, HISTORY_CHARS),
+        ]
+    )
+
+
+UNDONE_CHARS = 2500
+EARLIER_ERRORS = 4
+ERROR_CHARS = 600
+
+
+def _production_diff(ctx: ImplContext, before: dict[str, str], limit: int) -> str:
+    now = snapshot(ctx.workspace, workspace_files(ctx.workspace))
+    keep = {
+        p
+        for p in set(before) | set(now)
+        if before.get(p) != now.get(p) and layer_of(ctx.profile, p) is not Layer.TEST
+    }
+    diff, _ = diff_text(
+        {p: before[p] for p in keep if p in before}, {p: now[p] for p in keep if p in now}, limit
+    )
+    return cut(diff, limit)
+
+
+def _remember(state: _SliceState, feedback: Sequence[str]) -> list[str]:
+    """Spec 44 10.29: the feedback plus the errors and undone change of earlier attempts."""
+    seen = [cut(f, ERROR_CHARS) for f in feedback if f.strip()]
+    memory = [e for e in state.earlier if e not in seen]
+    state.earlier = [*memory, *seen][-EARLIER_ERRORS:]
+    extra: list[str] = []
+    if state.undone:
+        extra += [
+            "The change that was undone (do not repeat its mistake, keep its good parts):",
+            state.undone,
+        ]
+        state.undone = ""
+    if memory:
+        extra += ["Earlier in this step (all of these must stay fixed):", *memory]
+    return [*feedback, *extra]
+
+
+def compile_brief(ctx: ImplContext, feedback: Sequence[str]) -> str:
+    """Spec 44 10.27: what the coder sees while the code does not compile."""
+    lines = [
+        "## System step: the code does not compile",
+        "",
+        "Fix the compile errors below and nothing else. Do not rewrite a file that is not named;",
+        "call the functions and exports of the other files as they are.",
+        "",
+        *feedback,
+        "",
+        "## Stack conventions",
+        "",
+        ctx.conventions,
+        "",
+        "## Workspace files",
+        "",
+        *workspace_files(ctx.workspace),
+        "",
+        "## File contents",
+        "",
+    ]
+    shown = named_files(ctx, feedback) or _budgeted(
+        ctx,
+        [n for s in ctx.architecture.plan.slices for n in _contexts_of(ctx.architecture.model, s)],
+    )
+    return "\n".join([*lines, files_view(ctx.workspace, list(dict.fromkeys(shown)))])
+
+
+def system_brief(
+    ctx: ImplContext,
+    failing: Sequence[str],
+    attempt: int = 0,
+    unit_output: str = "",
+    feedback: Sequence[str] = (),
+) -> str:
     """What the coder sees to fix failing IT or ST cases: their slices, tests and screens."""
-    owners = [s for s in ctx.architecture.plan.slices if set(s.test_ids) & set(failing)]
-    design = [ctx.design_lines.get(ref, ref) for s in owners for ref in s.design_refs]
-    if any(tc.startswith("TC-ST-") for tc in failing):
+    # spec 44 10.19: one group of failing cases (one test file) per attempt, then the next
+    groups = _groups(ctx, failing)
+    named = groups[attempt % len(groups)] if groups else list(failing)
+    focus = _ranked_owners(ctx, named)[:SYSTEM_FOCUS]
+    design = [ctx.design_lines.get(ref, ref) for s in focus for ref in s.design_refs]
+    if any(tc.startswith("TC-ST-") for tc in named):
         design += _screens(ctx)
     title = (
         "## System step\n\nEvery slice is green, but these integration (IT) or system (ST) "
         "cases fail against the running system. Change the production code until they pass; "
-        "the unit tests must stay green."
+        "the unit tests must stay green. If the test of a failing case itself breaks the design "
+        "or an access rule (for example a token without a claim the design requires), do not "
+        "loosen the production code: ask the test writer through a question that names the test id."
     )
-    lines = _view(ctx, title, failing, list(dict.fromkeys(design)))
+    if unit_output:
+        title += f"\n\nUnit cases that already fail, with the runner output:\n{unit_output}"
+    lines = _view(ctx, title, named, list(dict.fromkeys(design)))
     tests = [
         p
         for p in _test_layer(ctx)
         if set(tc_ids_in((ctx.workspace / p).read_text(encoding="utf-8", errors="replace")))
-        & set(failing)
+        & set(named)
     ]
-    shown = [*tests, *(f for s in owners for f in _relevant_files(ctx, s)), *_frontend_files(ctx)]
+    names = list(dict.fromkeys(n for s in focus for n in _contexts_of(ctx.architecture.model, s)))
+    production = _budgeted(ctx, names)
+    others = [
+        n
+        for s in ctx.architecture.plan.slices
+        for n in _contexts_of(ctx.architecture.model, s)
+        if n not in names
+    ]
+    rest = _budgeted(ctx, list(dict.fromkeys(others)), OTHER_BUDGET)
+    counterparts = (
+        api_counterparts(ctx, feedback) if any(tc.startswith("TC-ST-") for tc in named) else []
+    )
+    shown = [
+        *named_files(ctx, feedback),
+        *counterparts,
+        *production,
+        *tests,
+        *rest,
+        *_frontend_files(ctx),
+    ]
     lines += ["## File contents", "", files_view(ctx.workspace, list(dict.fromkeys(shown)))]
     return "\n".join(lines)
+
+
+_LAYER_ORDER = (Layer.INTERFACE, Layer.INFRASTRUCTURE, Layer.APPLICATION, Layer.DOMAIN)
+
+
+def _layer_rank(ctx: ImplContext, path: str) -> int:
+    """Spec 44 10.17: interface and infrastructure first, where system failures live."""
+    layer = layer_of(ctx.profile, path)
+    return _LAYER_ORDER.index(layer) if layer in _LAYER_ORDER else len(_LAYER_ORDER)
+
+
+def _budgeted(ctx: ImplContext, names: Sequence[str], budget: int = CONTEXT_BUDGET) -> list[str]:
+    """Production files of each context in turn, each within CONTEXT_BUDGET (spec 44 10.16)."""
+    taken: dict[str, None] = {}
+    for name in names:
+        used = 0
+        files = sorted(_context_files(ctx, [name], tests=False), key=lambda p: _layer_rank(ctx, p))
+        for path in files:
+            if path in taken or is_junk(path) or PurePosixPath(path).name.startswith("."):
+                continue
+            size = len((ctx.workspace / path).read_text(encoding="utf-8", errors="replace"))
+            if used + size > budget:
+                continue
+            used += size
+            taken[path] = None
+    return list(taken)
+
+
+_RAW_TEST_IMPORT = re.compile(r"import\s*\{([^}]*)\}\s*from\s*['\"]@playwright/test['\"];?")
+
+
+def _base_import(path: str, root: str) -> str:
+    """The import path of `<e2e folder>/support/base` from a test file."""
+    relative = posixpath.relpath(f"{root}/support/base", posixpath.dirname(path))
+    return relative if relative.startswith(".") else f"./{relative}"
+
+
+def _rewrite_import(match: re.Match[str], *, base: str) -> str:
+    names = [n.strip() for n in match.group(1).split(",") if n.strip()]
+    ours = [n for n in names if n.split(" as ")[0].strip() in ("test", "expect")]
+    if not any(n.split(" as ")[0].strip() == "test" for n in ours):
+        return match.group(0)
+    rest = [n for n in names if n not in ours]
+    lines = [f"import {{ {', '.join(ours)} }} from '{base}';"]
+    if rest:
+        lines.append(f"import {{ {', '.join(rest)} }} from '@playwright/test';")
+    return "\n".join(lines)
+
+
+def use_base_test(ctx: ImplContext) -> list[str]:
+    """Spec 45 section 6: every test file takes `test` and `expect` from `support/base`, which
+    gives the page the runner's time. Done in code, so no model call is needed for it."""
+    root = posixpath.dirname(ctx.profile.workspace.e2e_root.rstrip("/")) or "."
+    if not (ctx.workspace / root / "support" / "base.ts").is_file():
+        return []
+    changed: list[str] = []
+    for rel in _e2e_files(ctx):
+        if not rel.endswith(".e2e.ts"):
+            continue
+        path = ctx.workspace / rel
+        text = path.read_text(encoding="utf-8")
+        base = _base_import(rel, root)
+        fixed = _RAW_TEST_IMPORT.sub(partial(_rewrite_import, base=base), text)
+        if fixed != text:
+            path.write_text(fixed, encoding="utf-8")
+            changed.append(rel)
+    return changed
+
+
+def _apply_e2e(ctx: ImplContext, changes: FileChanges) -> tuple[list[str], list[str]]:
+    touched, problems = _apply(ctx, E2E_WRITER, changes)
+    if not problems:
+        touched = list(dict.fromkeys([*touched, *use_base_test(ctx)]))
+    return touched, problems
 
 
 def _e2e_problems(ctx: ImplContext, changes: FileChanges) -> list[str]:
     root = ctx.profile.workspace.e2e_root
     problems = change_problems(ctx.profile, E2E_WRITER, changes)
     for path in [f.path for f in changes.files] + list(changes.delete):
-        if not _under(root, path) or not path.endswith(E2E_SUFFIX):
-            problems.append(f"{path}: write only {root}/*{E2E_SUFFIX} files")
+        if not _under(root, path) or not path.endswith(".ts"):
+            problems.append(f"{path}: write only {root}/*.ts files")
     return problems
+
+
+def _holds_secret_token(ctx: ImplContext, paths: Sequence[str]) -> bool:
+    """True when a file holds a masked-secret placeholder (10.14): the suite is rewritten."""
+    return any(
+        SECRET_TOKEN.search((ctx.workspace / p).read_text(encoding="utf-8", errors="replace"))
+        for p in paths
+    )
 
 
 def _unnamed(ctx: ImplContext, wanted: Sequence[str]) -> list[str]:
@@ -190,7 +523,7 @@ def _write_e2e(ctx: ImplContext, stats: SystemStats, st_ids: Sequence[str]) -> l
         team.log("e2e-writer-files", changes.model_dump_json(indent=2))
         problems = _e2e_problems(ctx, changes)
         if not problems:
-            touched, problems = _apply(ctx, E2E_WRITER, changes)
+            touched, problems = _apply_e2e(ctx, changes)
             written = list(dict.fromkeys([*written, *touched]))
             problems += _unnamed(ctx, st_ids)
         if not problems:
@@ -236,6 +569,7 @@ def _answer(
     questions: Sequence[CoderQuestion],
     st_ids: Sequence[str],
     it_ids: Sequence[str] = (),
+    extra: Sequence[str] = (),
 ) -> str:
     """ST questions go to the e2e writer, IT questions to the test writer (10.8); UT are fixed."""
     team = ctx.team
@@ -261,7 +595,7 @@ def _answer(
         False,
         partial(
             answer_questions,
-            brief=e2e_brief(ctx),
+            brief=e2e_brief(ctx, extra),
             questions=tuple(asked),
             prompt="impl-e2e-writer.md",
         ),
@@ -273,7 +607,7 @@ def _answer(
     problems = _e2e_problems(ctx, answer)
     if not problems:
         saved = snapshot(ctx.workspace, _e2e_files(ctx))
-        touched, problems = _apply(ctx, E2E_WRITER, answer)
+        touched, problems = _apply_e2e(ctx, answer)
         problems += _unnamed(ctx, st_ids)
         if problems:  # put the tests back: every ST case keeps its test
             for rel in touched:
@@ -292,6 +626,38 @@ def _answer(
     return " ".join([*notes, f"Answer of the e2e writer: {note}"])
 
 
+def _review_e2e(
+    ctx: ImplContext,
+    stats: SystemStats,
+    state: _SliceState,
+    failing: Sequence[str],
+    st_ids: Sequence[str],
+    feedback: Sequence[str],
+) -> None:
+    """Spec 44 10.19: the e2e writer sees the app's code for a failing ST group, first."""
+    groups = _groups(ctx, failing)
+    group = groups[stats.rotation % len(groups)] if groups else []
+    cases = [tc for tc in group if tc in st_ids]
+    if not cases:
+        return
+    focus = _ranked_owners(ctx, cases)[:SYSTEM_FOCUS]
+    names = list(dict.fromkeys(n for s in focus for n in _contexts_of(ctx.architecture.model, s)))
+    seen = cut("\n".join(feedback), 1500)
+    text = (
+        "This system test fails against the running app. When the test and the app disagree "
+        "on a title, a format or a value the design does not fix, the app is right: correct "
+        "the test to match the app (its code is in the file contents). Keep what the case "
+        f"checks.\n{seen}"
+    )
+    asked = [CoderQuestion(test_id=tc, question=text) for tc in cases[:5]]
+    saved = stats.questions
+    stats.questions = 0  # not counted in the quota of the coder's questions
+    try:
+        _answer(ctx, stats, state, asked, st_ids, extra=_budgeted(ctx, names))
+    finally:
+        stats.questions = saved
+
+
 def _run(
     ctx: ImplContext, stats: SystemStats, it_ids: Sequence[str], st_ids: Sequence[str]
 ) -> tuple[list[str], list[str]]:
@@ -302,20 +668,51 @@ def _run(
         if not wanted:
             continue
         result = run_step(ctx, step)
+        if result.timed_out:
+            # Spec 45 section 6: a step that ran out of time says nothing about the code; it is
+            # a sandbox problem and is not given to the coder or the e2e writer.
+            raise SandboxUnavailableError(
+                f"the {step.value} step ran out of time after {result.seconds:.0f} s"
+            )
+        if result.clock is not None:
+            stats.clock = result.clock
         by_tc = result.results_by_tc()
         stats.results.update({tc: str(by_tc.get(tc) or "not run") for tc in wanted})
-        missing = [tc for tc in wanted if by_tc.get(tc) is not TestResult.PASSED]
+        # Spec 45 section 6: a skipped case is reported, it is not a failure for the coder.
+        missing = [
+            tc for tc in wanted if by_tc.get(tc) not in (TestResult.PASSED, TestResult.SKIPPED)
+        ]
         if result.passed and not missing:
             continue
-        failing += missing
+        # spec 44 10.34: a step that did not pass and names no case (a suite that failed to load)
+        # is a failure of its own
+        failing += missing or [f"{step.value} step"]
         text = failure_text(result)
+        if result.clock is not None:
+            text = (
+                f"The system under test ran with its clock started at {result.clock} (UTC), "
+                "inside the project's working hours; do not change code for the time.\n" + text
+            )
         ctx.team.log(f"system-{step.value}", text)
         if missing:
-            text += "\nCases not passing: " + ", ".join(
-                f"{tc} ({by_tc.get(tc) or 'not run'})" for tc in missing
-            )
+            ran = [tc for tc in missing if by_tc.get(tc)]
+            idle = [tc for tc in missing if not by_tc.get(tc)]
+            if ran:
+                text += "\nCases failed: " + ", ".join(f"{tc} ({by_tc[tc]})" for tc in ran)
+            if idle:
+                text += f"\nCases that did not run: {', '.join(idle)}"
+                if len(idle) * 2 >= len(wanted):
+                    text += (
+                        "\nHalf or more of the cases did not run at all: the system probably "
+                        "did not start; fix the build or start error first."
+                    )
         texts.append(text)
     return failing, texts
+
+
+def _unit_red(ctx: ImplContext, ut_ids: Sequence[str]) -> list[str]:
+    """The unit cases that do not pass in the latest results (spec 44 10.13)."""
+    return [tc for tc in ut_ids if ctx.results.get(tc, {}).get("result") != "passed"]
 
 
 def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
@@ -325,6 +722,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     st_ids = level_ids(ctx, Level.ST) if ctx.frontend else []
     if not it_ids and not st_ids:
         return []
+    stats.questions = 0  # spec 44 10.12: the quota is per resume, not for the whole run
     ut_ids = sorted(
         tc
         for s in ctx.architecture.plan.slices
@@ -338,25 +736,65 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     try:
         if e2e_task is not None:
             team.set_status(e2e_task, TaskStatus.IN_PROGRESS)
-            state.test_files = _write_e2e(ctx, stats, st_ids)
+            use_base_test(ctx)  # a suite written before support/base.ts existed is fixed here
+            kept = _e2e_files(ctx)
+            if kept and not _unnamed(ctx, st_ids) and not _holds_secret_token(ctx, kept):
+                state.test_files = kept  # spec 44 10.13: a valid suite is not rewritten
+            else:
+                state.test_files = _write_e2e(ctx, stats, st_ids)
             team.set_status(e2e_task, TaskStatus.DONE)
         state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
         team.set_status(run_task, TaskStatus.IN_PROGRESS)
+        start = run_step(ctx, SandboxStep.TYPECHECK)
+        broken = not start.passed and start.result_error is None
+        state.compiles = not broken
         failing, feedback = _run(ctx, stats, it_ids, st_ids)
+        if broken:  # spec 44 10.26: the first feedback is the compile error
+            feedback = [failure_text(start), *feedback]
+        failing = [*_unit_red(ctx, ut_ids), *failing]
         attempt = 0
-        while failing:
-            if attempt == ctx.max_attempts:
-                raise _Stop(
-                    f"system: {', '.join(failing[:10])} still fail after {attempt} attempts "
-                    "of the coder"
+        rounds = _Rounds()
+        sweeps = _Rounds()
+        owed = False  # spec 44 10.33: a fix that ended before IT and ST ran is asked again
+        access_lines: list[str] = []
+        while True:
+            while failing or owed:
+                extra = 0 if state.compiles else COMPILE_EXTRA
+                if attempt == ctx.max_attempts + extra:
+                    raise _Stop(
+                        f"system: {', '.join(failing[:10])} still fail after {attempt} attempts "
+                        "of the coder"
+                    )
+                attempt += 1
+                stats.fix_attempts = attempt
+                failing, feedback = _fix(
+                    ctx, stats, state, failing, feedback, ut_ids, it_ids, st_ids
                 )
-            attempt += 1
-            stats.fix_attempts = attempt
-            failing, feedback = _fix(ctx, stats, state, failing, feedback, ut_ids, it_ids, st_ids)
+                owed = not state.proven
+            if access_lines:  # spec 44 10.36: the fixed behaviour gets its IT tests
+                lines, access_lines = access_lines, []
+                if _access_tests(ctx, stats, state, lines):
+                    failing, feedback = _run(ctx, stats, it_ids, st_ids)
+                    state.proven = True
+                    continue
+            if state.compiles:
+                state.good = snapshot(ctx.workspace, workspace_files(ctx.workspace))
+            blockers = _review_system(ctx, stats, state, rounds)
+            if not blockers:  # spec 44 10.31: the access code of finished slices is read too
+                blockers = _review_system(ctx, stats, state, sweeps, sweep=True)
+            if not blockers:
+                break
+            if any(_ABOUT_ACCESS.search(line) for line in blockers):
+                access_lines = [line for line in blockers if _ABOUT_ACCESS.search(line)]
+            failing, feedback = _fix(ctx, stats, state, [], blockers, ut_ids, it_ids, st_ids)
+            owed = not state.proven
     except _Stop as stop:
-        return [str(stop)]
+        return [str(stop) + _restored(ctx, state)]
     except SandboxUnavailableError as error:
         return [f"system: the sandbox was lost: {error}"]
+    except Exception:
+        _put_back(ctx, state.before)  # spec 44 10.35: a bug does not leave a half change
+        raise
     team.set_status(run_task, TaskStatus.DONE)
     team.post(
         "coder",
@@ -368,6 +806,199 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     )
     team.emit(f"{team.run_id} system: IT and ST green")
     return []
+
+
+def _put_back(ctx: ImplContext, files: dict[str, str]) -> None:
+    """Make the workspace hold exactly these files (spec 44 10.34)."""
+    for rel in workspace_files(ctx.workspace):
+        if rel not in files:
+            (ctx.workspace / rel).unlink()
+    for rel, text in files.items():
+        path = ctx.workspace / rel
+        if not path.is_file() or path.read_text(encoding="utf-8", errors="replace") != text:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+
+def _restored(ctx: ImplContext, state: _SliceState) -> str:
+    """Spec 44 10.34: a stop leaves code that compiles; returns a note for the stop reason."""
+    if state.good is None:
+        return ""
+    try:
+        if run_step(ctx, SandboxStep.TYPECHECK).passed:
+            return ""
+    except SandboxUnavailableError:
+        return ""
+    _put_back(ctx, state.good)
+    ctx.team.log("system-restore", "the workspace did not compile; the last green copy is back")
+    return " (the workspace did not compile, so the last green copy was put back)"
+
+
+@dataclass
+class _Rounds:
+    """The reviews of the system step so far (spec 44 10.26)."""
+
+    counts: list[int] = field(default_factory=list)
+    previous: frozenset[tuple[str, str | None]] = frozenset()
+    seen: dict[str, str] = field(default_factory=dict)
+
+
+_ACCESS_NAME = re.compile(r"auth|guard|role|permission|access", re.IGNORECASE)
+
+
+def access_files(ctx: ImplContext) -> list[str]:
+    """Spec 44 10.31: the production files that decide who may do what."""
+    return [
+        p
+        for p in workspace_files(ctx.workspace)
+        if layer_of(ctx.profile, p) is not Layer.TEST
+        and (layer_of(ctx.profile, p) is Layer.INTERFACE or _ACCESS_NAME.search(p))
+        and not _under(ctx.profile.workspace.frontend_root, p)
+        and not is_junk(p)
+    ]
+
+
+def _review_system(
+    ctx: ImplContext,
+    stats: SystemStats,
+    state: _SliceState,
+    rounds: _Rounds,
+    sweep: bool = False,
+) -> list[str]:
+    """Review what the system step changed (or sweep the access code); blockers, [] when clean."""
+    team = ctx.team
+    now = snapshot(ctx.workspace, workspace_files(ctx.workspace))
+    if sweep:
+        keep = set(access_files(ctx))
+        diff, paths = diff_text({}, {p: t for p, t in now.items() if p in keep})
+        if not paths:
+            return []
+    else:
+        diff, paths = diff_text(state.before, now)
+        if not any(layer_of(ctx.profile, p) is not Layer.TEST for p in paths):
+            return []
+    round_no = len(rounds.counts) + 1
+    plan = ctx.architecture.plan.slices
+    pseudo = Slice(
+        id="SL-99",
+        title="Access sweep" if sweep else "System step (IT and ST fixes)",
+        design_refs=list(dict.fromkeys(ref for s in plan for ref in s.design_refs)),
+    )
+    system = reviewer_system(ctx.checklists, ctx.language)
+    review = _review(ctx, pseudo, system, diff, [])
+    team.log("system-review", review.model_dump_json(indent=2))
+    issues, notes = normalise(review, ctx.checklists, ctx.profile, paths)
+    if sweep:  # the code was reviewed when its slice closed; only the security checks count
+        notes += [f"[{i.checklist_id}] dropped (access sweep)" for i in issues if not _security(i)]
+        issues = [i for i in issues if _security(i)]
+    changed = [p for p in paths if round_no == 1 or rounds.seen.get(p) != now.get(p)]
+    settled = settle(
+        issues, ctx.checklists, first=round_no == 1, previous=rounds.previous, changed=changed
+    )
+    for note in [*notes, *settled.notes]:
+        team.log("review-note", note)
+    stats.advise([issue_line(i) for i in settled.advisories])
+    if not settled.blockers:
+        team.post("reviewer", "team", MessageType.DONE, None, "system: no blockers")
+        return []
+    lines = [issue_line(i) for i in settled.blockers]
+    rounds.counts.append(len(lines))
+    reason = stalled(rounds.counts, round_no > 1 and settled.keys == rounds.previous)
+    if reason is None and round_no == MAX_REVIEW_ROUNDS:
+        reason = f"blockers remain after {MAX_REVIEW_ROUNDS} reviews"
+    if reason is not None:
+        raise _Stop(f"system: {reason}: " + "; ".join(lines[:5]))
+    rounds.previous, rounds.seen = settled.keys, now
+    team.post("reviewer", "coder", MessageType.FEEDBACK, None, cut("; ".join(lines), 2000))
+    note = ""
+    if any(_ABOUT_ACCESS.search(line) for line in lines):
+        note = (
+            " For each change of who may do what, ask the test writer (a coder question) for an "
+            "IT case that shows it, for example that the forbidden role gets 403."
+        )
+    return ["The reviewer found these blocking issues; change the code:" + note, *lines]
+
+
+_ABOUT_ACCESS = re.compile(
+    r"role|permission|access|guard|authori[sz]|authenticat|privilege|admin|forbid|"
+    r"権限|ロール|認可|認証|役割",
+    re.IGNORECASE,
+)
+
+
+def _access_tests(
+    ctx: ImplContext, stats: SystemStats, state: _SliceState, lines: Sequence[str]
+) -> bool:
+    """Spec 44 10.36: the test writer adds IT tests for the access behaviour just fixed."""
+    held: dict[str, str] = {}
+    for path in sorted(_test_layer(ctx)):
+        text = (ctx.workspace / path).read_text(encoding="utf-8", errors="replace")
+        for tc in tc_ids_in(text):
+            held.setdefault(tc, path)
+    candidates = [tc for tc in level_ids(ctx, Level.IT) if tc in held]
+    if not candidates:
+        return False
+
+    def about(tc: str) -> int:
+        case = ctx.cases[tc]
+        return len(_ABOUT_ACCESS.findall(" ".join([case.input, case.expected, *case.steps])))
+
+    chosen = max(candidates, key=lambda tc: (about(tc), -candidates.index(tc)))
+    question = CoderQuestion(
+        test_id=chosen,
+        question=(
+            "The reviewer found these blocking issues about who may do what, and the code was "
+            "changed to fix them:\n"
+            + cut("\n".join(f"- {line}" for line in lines), 2500)
+            + "\nExtend the IT tests of this case with tests, each named after it, that show "
+            "every fixed behaviour with a real request: the forbidden role gets 403, the allowed "
+            "role succeeds, a role the design does not name gets 403. Do not change what the "
+            "case already checks."
+        ),
+    )
+    owners = _owners(ctx, [chosen])
+    if not owners:
+        return False
+    before = dict(state.test_hashes)
+    owner = _SliceState(before=state.before, test_files=list(before))
+    _slice_answer(ctx, owners[0], SliceStats(), owner, [question], counted=False)
+    state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
+    return state.test_hashes != before
+
+
+def _security(issue: Any) -> bool:
+    """A security check, or a blocker whose text is about who may do what (spec 44 10.33)."""
+    if str(issue.checklist_id).startswith("SEC-"):
+        return True
+    text = f"{issue.message} {issue.action_required or ''}"
+    return issue.severity == "blocking" and _ABOUT_ACCESS.search(text) is not None
+
+
+def _fix_test_types(
+    ctx: ImplContext, stats: SystemStats, state: _SliceState, result: SandboxResult
+) -> bool:
+    """Ask the test writer to correct the test files a type check or lint names (10.15)."""
+    named = _failing_files(ctx, f"{result.stdout}\n{result.stderr}")
+    for item in ctx.architecture.plan.slices:
+        for path in sorted(named):
+            text = (ctx.workspace / path).read_text(encoding="utf-8", errors="replace")
+            ids = [tc for tc in item.test_ids if tc in set(tc_ids_in(text))]
+            if not ids:
+                continue
+            asked = CoderQuestion(
+                test_id=ids[0],
+                question=(
+                    f"The {result.step.value} step fails inside the test files, not in the "
+                    "code. Correct them so they compile and lint against the code as it is "
+                    f"(do not change what they check):\n{cut(failure_text(result), 3000)}"
+                ),
+            )
+            before = dict(state.test_hashes)
+            owner = _SliceState(before=state.before, test_files=list(before))
+            _slice_answer(ctx, item, SliceStats(), owner, [asked], counted=False)
+            state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
+            return state.test_hashes != before
+    return False
 
 
 def _fix(
@@ -386,14 +1017,39 @@ def _fix(
     if upgraded and "coder" not in stats.upgraded:
         stats.upgraded.append("coder")
         team.emit(f"{team.run_id} system: coder moved to the strong tier")
-    brief = system_brief(ctx, failing)
+    prior = dict(stats.results)
+    state.proven = False
+    feedback = _remember(state, feedback)
+    red_before = set(_unit_red(ctx, ut_ids))
+    unit_output = (
+        cut(failure_text(run_step(ctx, SandboxStep.TEST_UNIT)), 3000) if red_before else ""
+    )
+    if not state.compiles:  # spec 44 10.27: the build first, with the files the errors name
+        brief = compile_brief(ctx, feedback)
+        history = history_block(ctx, state.before)
+        if history:
+            brief += "\n\n" + history
+    else:
+        if ctx.frontend:
+            _review_e2e(ctx, stats, state, failing, st_ids, feedback)
+        brief = system_brief(ctx, failing, stats.rotation, unit_output, feedback)
+        history = history_block(ctx, state.before)
+        if history:
+            brief += "\n\n" + history
+        stats.rotation += 1
     changes = _call(
-        ctx, Role.CODER, upgraded, partial(write_code, brief=brief, feedback=tuple(feedback))
+        ctx,
+        Role.CODER,
+        upgraded,
+        partial(write_code, brief=brief, feedback=tuple(feedback), rules=review_rules(ctx)),
     )
     if changes is None:
         return failing, ["your answer could not be read; call the tool with files and paths"]
     team.log("coder-files", changes.model_dump_json(indent=2))
-    _, problems = _apply(ctx, CODER, changes)
+    before = snapshot(ctx.workspace, workspace_files(ctx.workspace))
+    problems = [*dangling_deletes(ctx, changes), *shrunk_rewrites(ctx, changes)]
+    if not problems:
+        _, problems = _apply(ctx, CODER, changes)
     answer = (
         _answer(ctx, stats, state, changes.questions, st_ids, it_ids) if changes.questions else ""
     )
@@ -401,29 +1057,109 @@ def _fix(
     if problems:
         team.post("sandbox", "coder", MessageType.FEEDBACK, None, "system: " + "; ".join(problems))
         return failing, [*problems, *extra]
+    red_now: list[str] = []
     for step in GREEN_STEPS:
         result = run_step(ctx, step)
-        if not result.passed:
-            team.log("green-run", failure_text(result))
-            return failing, [failure_text(result), *extra]
+        if (
+            not result.passed
+            and step in (SandboxStep.TYPECHECK, SandboxStep.LINT)
+            and state.test_fixes < MAX_TEST_FIXES
+            and _only_in_tests(ctx, result)
+        ):
+            state.test_fixes += 1  # spec 44 10.15: the test writer corrects its own files
+            if _fix_test_types(ctx, stats, state, result):
+                result = run_step(ctx, step)
         if step is SandboxStep.TEST_UNIT:
             by_tc = result.results_by_tc()
-            missing = [tc for tc in ut_ids if by_tc.get(tc) is not TestResult.PASSED]
-            if missing:
-                return failing, [
-                    *(f"{tc} did not pass ({by_tc.get(tc) or 'not run'})" for tc in missing),
-                    *extra,
-                ]
-    gates = _gates(ctx, state)
-    if not gates.passed:
-        stats.gate_failures += 1
-        team.log("code-gates", "\n".join(gates.problems))
-        return failing, ["The unit tests pass, but the code gates failed:", *gates.problems, *extra]
-    stats.advise(gates.advisories)
+            red_now = [tc for tc in ut_ids if by_tc.get(tc) is not TestResult.PASSED]
+            worse = [tc for tc in red_now if tc not in red_before]
+            if (not result.passed and not red_now) or worse:
+                # spec 44 10.12: a fix that breaks a unit test that passed is not kept
+                team.log("green-run", failure_text(result))
+                notes = [failure_text(result)] if not worse else []
+                notes += [f"{tc} did not pass ({by_tc.get(tc) or 'not run'})" for tc in worse]
+                state.undone = _production_diff(ctx, before, UNDONE_CHARS)
+                if _undo(ctx, before):
+                    notes.append(
+                        "Your change was undone because it broke unit tests; make it again "
+                        "without breaking them."
+                    )
+                return failing, [*notes, *extra]
+            continue
+        if step is SandboxStep.TYPECHECK and result.passed:
+            state.compiles = True
+        if not result.passed:
+            team.log("green-run", failure_text(result))
+            notes = [failure_text(result)]
+            if (
+                step is SandboxStep.TYPECHECK
+                and state.compiles
+                and not _only_in_tests(ctx, result)
+                and _undo_noting(ctx, state, before)
+            ):
+                # spec 44 10.26: the workspace stays compilable between attempts
+                notes.append(
+                    "Your change was undone because the code no longer compiles; make it "
+                    "again so that it compiles."
+                )
+            return failing, [*notes, *extra]
+    if not red_now:  # the coverage gate needs a passing unit run (10.13)
+        gates = _gates(ctx, state)
+        if not gates.passed:
+            stats.gate_failures += 1
+            team.log("code-gates", "\n".join(gates.problems))
+            return failing, [
+                "The unit tests pass, but the code gates failed:",
+                *gates.problems,
+                *extra,
+            ]
+        stats.advise(gates.advisories)
     still, texts = _run(ctx, stats, it_ids, st_ids)
+    state.proven = True
+    regressed = [tc for tc in still if tc in (*it_ids, *st_ids) and prior.get(tc) == "passed"]
+    if regressed:  # spec 44 10.29: a fix may not break an IT or ST case that passed
+        team.log("system-regression", ", ".join(regressed))
+        if _undo_noting(ctx, state, before):
+            stats.results.update({tc: prior[tc] for tc in (*it_ids, *st_ids) if tc in prior})
+            return failing, [
+                f"Your change was undone because {', '.join(regressed)} passed before it and "
+                "fail with it; make it again without breaking them.",
+                *extra,
+            ]
+    still = [*red_now, *still]
+    if not texts and red_now:  # spec 44 10.35: IT and ST are green, the unit tests are not
+        texts = [
+            unit_output or "The unit tests still fail: " + ", ".join(red_now),
+        ]
     if still:
         team.post("sandbox", "coder", MessageType.FEEDBACK, None, f"system: {cut(texts[0], 500)}")
     return still, [*texts, *extra]
+
+
+def _undo_noting(ctx: ImplContext, state: _SliceState, before: dict[str, str]) -> bool:
+    state.undone = _production_diff(ctx, before, UNDONE_CHARS)
+    return _undo(ctx, before)
+
+
+def _undo(ctx: ImplContext, before: dict[str, str]) -> bool:
+    """Put the production files back as they were before the coder's change (spec 44 10.12).
+
+    Test files stay as they are: the test writer's answer of the same attempt is kept.
+    """
+    restored = False
+    for rel in workspace_files(ctx.workspace):
+        if rel not in before and layer_of(ctx.profile, rel) is not Layer.TEST:
+            (ctx.workspace / rel).unlink()
+            restored = True
+    for rel, text in before.items():
+        if layer_of(ctx.profile, rel) is Layer.TEST:
+            continue
+        path = ctx.workspace / rel
+        if not path.is_file() or path.read_text(encoding="utf-8", errors="replace") != text:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+            restored = True
+    return restored
 
 
 def system_stats_from(data: dict[str, Any] | None) -> SystemStats:

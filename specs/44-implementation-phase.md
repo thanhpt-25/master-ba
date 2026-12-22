@@ -433,6 +433,232 @@ The system step of the third live attempt ran 49 ST cases against a frontend of 
 - **The brief says what to build.** A slice whose design items include a screen gets a line in its brief: build the screen as a React component in the context's frontend folder, register it in `App`, add its API client method, and write the unit test of the screen in red like any other (Vitest, section 4.6). The screen's labels are the Japanese texts of the design item.
 - **Existing runs.** A project that already has code is not re-planned (section 10.1): a screen added to the gate afterwards is uncovered there and needs a new project run. The change affects new runs only.
 
+### 10.10 The brief shows the files the slice must change, and a missing test goes to the test writer (PR 44.18)
+
+The fourth live attempt (a new copy of PRJ-001, with screens in the plan) stopped at SL-09, the first slice that adds a screen to a frontend of several contexts. The coder could not see `App.tsx` and `api/client.ts` because `files_view` fills its 120,000 characters in path order and the backend files of the context came first (the answer said "not shown, over the size limit"); it patched the client through the prototype and the reviewer rightly refused. A second loop came from two rules pulling in opposite directions: the reviewer asked for the view scope in the domain layer, the coverage gate then found it uncovered (the tests used a fake), and the coder, who may not edit tests, moved the class back to infrastructure.
+
+- **Order of the file contents.** The brief lists, first, the files named by the caller (the slice's own test files), then the frontend files at the root of `frontend_root` and the shared folders (`App`, the API client, `main`), then the production files of the slice's contexts and of the slices it builds on, and the test files of the contexts last. The size limit therefore drops old test files before it drops the files the coder must edit.
+- **Coverage goes to the test writer.** When the only problems of the code gates are line coverage under the minimum, the test writer is asked (a counted-free question, bounded by `MAX_TEST_FIXES`) to add unit tests for the uncovered paths; the coder then gets the gate text and the answer. The coder still may not edit tests (section 4.4).
+- **Existing runs.** A resume uses the new briefs and the new routing at once; nothing in the stored plan changes.
+
+### 10.11 Shared helpers in the end-to-end tests, and the Playwright output comes last (PR 44.19)
+
+The system step of the fourth live attempt (15 of 15 slices built) ran no ST case at all. The end-to-end writer put the code several tests share in `e2e/tests/support.e2e.ts` because it was only allowed to write `*.e2e.ts` files; Playwright's `testMatch` is `**/*.e2e.ts`, so it treated the helper as a test file and refused every test that imports it ("should not import test file", 0 tests). The agents could not see why: the step prints the Playwright output first and then the tail of the server logs, and the cut of section 6 keeps the end of the output.
+
+- **Helpers are allowed.** The end-to-end writer may write any `.ts` file under the end-to-end folder. A file whose name ends in `.e2e.ts` is a test (the scaffold's `testMatch`); any other name, such as `support.ts`, is a helper that tests import. The rule is in its prompt and in the conventions of both stacks.
+- **The runner output comes last.** In the IT and ST steps the command's own output is written to a file and printed after the server logs, so the cut keeps the runner's message (a missing test, a refused import) and drops the old server log lines.
+- **Not covered.** Data the tests need that no screen or API can create (an employee or a department head account, when the Basic Design has no screen for it) is a design gap, not a harness one; it is a DR or a seed on the project, and the writer's `fixme` reasons name it.
+
+### 10.12 Integration tests that do not share a database, a question quota per resume, and fixes that break unit tests are undone (PR 44.19)
+
+After the helper fix of section 10.11 the same run showed three more causes for the integration tests that stayed red (15 of 30):
+
+- **Each IT file starts on an empty database.** The IT files run in one process against one throw-away PostgreSQL; a file that fills a table to its limit (500 departments, for a limit test) made every later file fail with a 409. The scaffold of `nestjs-react` gains a Jest `setupFilesAfterEnv` file for the `it` project (`backend/test/support/reset-database.ts`) that drops and re-creates the `public` schema before each test file; the app's own `synchronize` creates the tables again when the file starts the application, and each file seeds what it needs (the scaffold's login test does). `[workspace] refresh` in the profile lists scaffold files that a resume copies over the workspace's (the Jest config and this file), so a project that already has code gets them too. The `fastapi-react` stack is not changed in this PR.
+- **The question quota is per resume.** `MAX_QUESTIONS` of the system step is counted from the start of every `run_system`, not carried across resumes: a stopped run asks the test writer again when it is resumed.
+- **A fix that breaks a unit test is undone.** In the system step, when the coder's change leaves a unit test of a finished slice not passing, the files it changed are restored before the next attempt (the coder gets the failing cases and a note that the change was undone). A stopped run therefore never keeps a fix that is worse for the unit tests than the one before.
+
+### 10.13 The coder of the system step sees the code to change (PR 44.20)
+
+After the fixes of 10.11 and 10.12 the system step ran (IT 20 of 30, ST 12 of 49) but the coder left no change in four attempts. Its brief listed the test files of every failing case first and `files_view` stopped at 120,000 characters, so only 23 backend source files were shown and 93, among them the controllers and modules to change, were dropped; the coder refused to change code it could not see. The ST files also ran in parallel against one database, which made departments with the same code collide.
+
+- **Production code first.** The brief of a fix attempt lists the production files of the slices that own the failing cases (backend and frontend) before the test files of the failing cases; the size limit drops test files first.
+- **A small group per attempt.** A fix attempt names the failing cases of at most `SYSTEM_FOCUS` (2) slices, in plan order, plus the failing cases no slice owns; the others come in later attempts. The attempt counter and the end condition are unchanged.
+- **One worker for ST.** The scaffold's Playwright configuration sets `workers: 1` and `fullyParallel: false` (the tests share one database), and the profiles' `[workspace] refresh` copies it onto an existing workspace on resume.
+- **Unit tests that already fail.** The undo rule of 10.12 compares with the unit tests that passed before the attempt, not with all of them: a run that was stopped with unit tests red (a coder fix of an earlier resume was kept) would otherwise undo every later fix, because the unit step could never pass. At the start of a fix attempt the unit cases that do not pass in the latest results are named to the coder first (their slices' files come first in the brief) and stay in the list of failing cases, so the step ends only when they pass too. A change is undone only when it makes a unit case fail that passed before (or the step fails with no case result, such as a compile error), and the coder is told "your change was undone" only when files were restored.
+- **The ST tests are kept on a resume.** The end-to-end writer runs again only when an ST case has no test named after it or there are no end-to-end files; a resume no longer rewrites a suite that is still valid (the number of passing cases no longer changes because the tests changed).
+- **Not covered.** Cases that need what the Basic Design does not give (an API to create accounts, a key the environment does not set) stay failing: they are a DR or a seed on the project.
+
+### 10.14 A masked secret is never written into the code (PR 44.21)
+
+Spec 30 hides secrets from the model: a password in a file the brief shows becomes `⟦SECRET-1⟧`, and the answer is not unmasked for secrets (only personal data and terms come back). An agent that returns a whole file therefore wrote the placeholder to disk: in the fifth live attempt `e2e/tests/support.ts` held `USER_PASSWORD = '⟦SECRET-1⟧'` after a rewrite, the account API answered 400 and the ST cases that need an account kept failing.
+
+- **The change is refused.** `change_problems` (all write roles) refuses a file whose content contains a masking token of the form `⟦SECRET-n⟧`, with a message that says the placeholder stands for a secret the agent cannot see, that it must not write it, and that a test uses a value of its own or `process.env.<NAME>`. The agent gets this as feedback like any other refused change, so the file is not written.
+- **A suite that holds a token is rewritten.** The system step keeps a valid ST suite on a resume (10.13), but not one with a placeholder in it: the end-to-end writer runs again.
+- **Not covered.** Tokens for personal data and terms (`⟦PII-n⟧`, `⟦TERM-n⟧`) come back through the unmask step as before.
+
+### 10.15 Placeholders come back, the fix attempts rotate, and a red unit case comes with its output (PR 44.21)
+
+Findings of the sixth live attempt:
+
+- **A placeholder with a digit in its label was never restored.** `Masker.unmask` matched `⟦LABEL-n⟧` with `[A-Z_]+`, but the labels of `ipv4` and `ipv6` contain a digit, so `http://127.0.0.1` came back as `http://⟦IPV4-5⟧` in a test file and three IT cases failed on a host name. The pattern accepts digits in the label (`[A-Z0-9_]+`). Spec 30 section 2 is unchanged: only secrets stay as placeholders.
+- **The fix attempts rotate over the slices.** The group of at most `SYSTEM_FOCUS` slices of 10.13 starts at the first slice with a failing case, and each later attempt of the same resume takes the next group, wrapping at the end, so the slices of the last contexts (organisation, migration) are reached before the attempts run out.
+- **A red unit case comes with its output.** When unit cases are not passing at the start of a fix attempt, the unit step is run once and its failure text (cut) goes into the brief with the cases, so the coder sees what is wrong, not only the case names.
+- **Type errors inside the test files go back to the test writer.** In a fix attempt of the system step, when the type check or the lint fails and names only test files (as in 10.4), the test writer of the slice that owns the case is asked to correct the file, outside the question quota (`MAX_TEST_FIXES` per run of the step), and the step is run again once. A test file with a wrong type no longer blocks every later attempt of the coder, who may not edit tests.
+
+### 10.16 The system step sees every context and the decisions in force (PR 44.22)
+
+Findings of the seventh live attempt (RUN-0025 after PR 44.21: UT green, IT 30/30, ST 26/49):
+
+- **The rotation of 10.15 had nothing to rotate over.** `owners` holds only the slices that own a failing case; when the last red IT case belongs to one slice, every attempt shows that slice, and its context (60 files) fills the 120,000 characters of the brief. The coder reported "the files I need are not shown" in three attempts of four, and the causes in `organization/`, `migration/`, `self-service/` and `access-control/` stayed out of sight. The system brief now gives each context a share of the size limit (`CONTEXT_BUDGET`, 25,000 characters of production files; the largest files of a context that do not fit are left out first and named) and, after the focus contexts, the frontend and the tests, adds the production files of every other context of the plan within the same shares.
+- **The decisions in force reach every agent.** The coder and the e2e writer wanted to drop the duplicate-name check of DR-0055 because the brief carried no text of it. The briefs of the slice, the system step and the e2e writer gain a block "Decisions in force": every approved or propagated Decision Record with its decision text (each cut to 400 characters, at most 8,000 in all), under the line that a decision wins over the Basic Design when the two differ.
+- **A scope lookup that finds no account data returns nothing.** The coder made TC-IT-0018 pass by falling back to the login name and to any six-digit value of the account row as the employee number, so a department head without an employee id saw other people's records. SEC-06 (blocking) in `impl-security.toml` and the conventions of both stacks say that an authorisation or scope lookup uses only the identity the design names, returns an empty result when it is missing, never widens access to make a test pass, and never swallows an error with an empty `catch`.
+
+### 10.17 The coder is shown the code of the failing cases (PR 44.23)
+
+Findings of the eighth live attempt (RUN-0025 after PR 44.22: IT went back to 28/30, ST stayed 26/49):
+
+- **An ST case had no owner slice, so no production file was shown.** Only unit and integration cases are listed in the `test_ids` of a slice, so a failing ST case gave an empty focus and the brief opened with the frontend. A failing case without an owner takes the slices whose design items it verifies (a design reference of the slice, or an item the slice's detail items refine).
+- **The order of the brief follows where system failures live.** Production files of the focus contexts (interface, then infrastructure, then application, then domain; `.gitkeep` and other junk left out), then the failing tests, then the production files of the other contexts, and the whole frontend last. The size limit now drops the least useful files first.
+- **The decisions block keeps the latest decisions.** The block lists the newest decision first, each cut to 240 characters, up to 30,000 characters, so DR-0129 is not left out by an older one.
+
+### 10.18 The owners of a case follow the trace links (PR 44.24)
+
+Findings of the dry run of the PR 44.23 brief on the copy (no model call):
+
+- **An ST case verifies a requirement, not a design item.** `TC-ST-0016` verifies an SRS item, while slices point to Basic Design and Detail Design items, so the match of 10.17 found nothing and a run with only ST cases red got an empty focus again. The owners of a case are found through the trace links the documents carry: a Basic Design item `realizes` requirements, a Detail Design item `refines` Basic Design items. A slice owns a case when one of its design items is reached from what the case verifies, up to three links away. `ImplContext.links` holds those links (item to the references it realizes or refines).
+- **Placeholder files do not take room.** Any file named `.gitkeep` or another dot file is left out of the system brief.
+- **The shares of the contexts differ.** A focus context takes 40,000 characters of the brief and every other context 15,000, so the file that holds the CSV headings of a context is not cut by an earlier large file.
+
+### 10.19 One group of failing cases per attempt, kept across resumes (PR 44.25)
+
+Findings of the second dry run (the PR 44.24 brief, 26 cases not passing):
+
+- **The rotation walked the slices of all failing cases at once.** Each case now reached its slice, but together they reached all 15 slices, and two slices per attempt took four attempts to get to the eighth. The slices of the last contexts (self-service, migration) were never shown, and the counter started again at 1 on every resume.
+- **The rotation follows the failing cases, grouped by the test file that holds them.** An attempt takes one group of failing cases (all the cases of one test file; cases in no file form the last group), names them, and shows the slices that own most of them (at most `SYSTEM_FOCUS`, found through the trace links of 10.18; a tie keeps the plan order). The next attempt takes the next group, wrapping at the end.
+- **The position is part of the saved progress.** `SystemStats.rotation` counts the fix attempts of the whole system step, is written with the checkpoint and read on a resume, so a new resume goes on with the next group instead of the first.
+- **A failing ST group goes to the e2e writer first.** The e2e writer built the CSV files of the migration cases from the Basic Design, with other column titles than the app, and the coder may ask only two questions per resume. When the group of an attempt holds ST cases, the e2e writer is asked once, before the coder, outside the question quota. Its brief carries the production files of the focus contexts and the failure of the case. The question says that when the test and the app disagree on a title, a format or a value the design does not fix, the app is right and the test is corrected. The coder then works from the same failure.
+
+
+### 10.20 A guard is not widened and an account operation cannot grant a higher role (PR 44.26)
+
+Finding of the Kiro round of RUN-0025 after the first autonomous decision (DR-0130 tied accounts to employees and the coder removed the login-name fallback): to make the tests that now sent no employee number pass, the coder let the guard of the HR administrator functions accept the HR staff role as well. That guard also protects `POST /access-control/users`, which accepts any role, so an HR staff account could create a system administrator. No design item, test or gate named it.
+
+- **SEC-07 (blocking, keeps blocking).** The roles a guard or permission list admits are the ones the design names for the functions it protects; a change that adds a role to a guard that protects other functions too is refused unless the design names it for all of them (split the guard per function instead). An operation that creates or changes accounts or roles never lets a caller grant a role above its own, and never creates the top administrator role through the API. `impl-security.toml` and the Authorisation section of both stacks' conventions say so; the reviewer sweeps every file for the same kind of break (10.6).
+- This is general: it names no project, role or route.
+
+
+### 10.21 The coder sees the files an error names, and their neighbours (PR 44.27)
+
+Finding of the Kiro round of RUN-0025 (slice SL-18): the type error was in a 9 KB module that every one of four coder requests listed as "not shown, over the size limit". `files_view` shows at most 120,000 characters and drops the files that rank last in `_show_rank`; 147 files were cut. Without the file the coder wrote two new modules around it and guessed the factory's types, and the reviewer blocked that twice.
+
+- In every coder attempt of a slice, the files that the feedback names (a type check, a lint or test output, a gate problem, a review blocker; `_failing_files`) go first in the brief, ahead of the slice's own test files. After them come at most eight production files next to those: the files that import a named file and the files a named file imports (relative imports of TypeScript and Python, resolved in the workspace, tests left out).
+- General: it reads paths and imports only, so it needs no knowledge of a project or a stack.
+
+### 10.22 A red that fails to load the new tests is a red (PR 44.28)
+
+Finding of RUN-0025 (slice SL-18): the test writer's new file imported a module that does not exist yet, so it did not compile and produced no per-case results. The same `TC-UT` ids also appear in older test files of the project, which passed, so the red check said "already passes" four times and the slice stopped.
+
+- A new test file counts as **failed to load** when a line of the runner output names it and matches a load failure (`error TS\d+`, `Cannot find module`, `ModuleNotFoundError`, `ImportError`, `Test suite failed to run`).
+- A `TC-UT` id named in a file that failed to load is not checked for "already passes": a pass for that id comes from an older file. A syntax error stays a refusal, as before.
+- General: it reads runner output and file names only, so it needs no knowledge of a project or a stack.
+
+### 10.23 The coder also sees the files that declare the classes an error names (PR 44.29)
+
+Finding of RUN-0025 (SL-18, second round): a review blocker named `DepartmentOrmEntity`, but the file that declares it is not named by any path, so the coder guessed its fields with a double cast (SEC-06) in two attempts.
+
+- `named_files` also lists the production files that declare a class, interface, type or enum whose CamelCase name appears in the feedback (`class Name`, `interface Name`, `type Name`, `enum Name`), after the files named by path and before their neighbours; at most `DECLARED = 6` files.
+- General: it reads names and declarations only, so it needs no knowledge of a project or a stack.
+
+### 10.24 Neighbours of a path-named file come first; a delete that leaves an importer is refused (PR 44.30)
+
+Finding of RUN-0025 (SL-18, third round): the coverage gate named `role-based-claims-view-scope.ts` (0 %), and the coder deleted it but not `personnel.module.ts`, which imports it (TS2307), then re-created and deleted it four times. `personnel.module.ts` was never shown: the eight neighbour places went to files that import a class the feedback names (`EmployeeRepository`), listed before the importers of the file named by path.
+
+- In `named_files` the order is: files named by path, files declaring a named class, the neighbours of the path-named files, then the neighbours of the declaring files; the cap `NEIGHBOURS` applies to the neighbours of the path-named files first and the rest share what is left (`NEIGHBOURS` in total).
+- A coder answer that deletes a production file that another file still imports (after the answer's own writes and deletes) is refused before the sandbox runs, naming the files that import it. This is a code gate on the answer, with no knowledge of a project or a stack.
+
+### 10.25 A test fix is judged against every test file, and the test writer sees the files it is asked about (PR 44.31)
+
+Finding of RUN-0025 (SL-12): the coder asked, rightly, for a stale test to follow DR-0130; the test writer agreed twice, and the harness refused both answers with "TC-UT-0055 would have no test" for 12 ids, although every one of them had a test in another file. The check looked at the slice's own test files of this run only. The test writer also did not see the old file, so it rewrote it from memory.
+
+- The "would have no test" check of a test writer's answer counts every test file in the workspace after the change (the answer's own files replace the old ones), not only the files this run of the slice wrote.
+- The brief of the test writer for a coder question includes the test files that name the asked test ids and the files the question names by path, first among the shown files.
+
+### 10.26 The system step keeps the code compilable and in scope (PR 44.32)
+
+Finding of RUN-0025 (IT/ST fix rounds): the coder's fixes of the system step rewrote files outside the failure (`jwt-auth.guard.ts` lost an export that two files need, `client.ts` went from about 530 to 128 lines and a role comparison broke the menu), the run ended on code that did not compile, and the coder of that step never saw the review rules (SEC-06, SEC-07) that the slice coder sees.
+
+- The coder of the system step gets the same review rules as the slice coder (`review_rules`).
+- A coder answer (slice or system step) that rewrites an existing production file of 80 lines or more to less than 40 % of its length is refused before the sandbox runs, naming the file and the two sizes; the coder changes what the failure needs and keeps the rest.
+- In the system step, a coder change that makes the type check fail is undone like one that breaks a unit test (10.12): the workspace is always compilable between attempts, because the system step starts from green slices and only a change that passes the type check is kept.
+- The system step starts by running the type check once. If the code already does not compile (an earlier run ended that way), the errors go to the coder as the first feedback and no change is undone for a failing type check until the code has compiled once; a result that carries no verdict (a lost result file) counts as compiling.
+- When IT and ST are green and the system step changed production files, a **reviewer pass** runs over the diff of the step against the start of the step, with the same checklists as the slices (including SEC-06 and SEC-07). Blockers go back to the coder, which runs the same fix attempt with the blockers as feedback; IT and ST run again after it. The pass stops on the rules of 4.5 (same blockers twice, no decrease in three reviews, `MAX_REVIEW_ROUNDS`) and then escalates like a slice.
+
+### 10.27 The system step shows the files an error names, and starts with the build (PR 44.33)
+
+Finding of RUN-0025 (first round with 10.26): four coder requests of the system step left out the four files the compile errors named, so the coder rewrote `jwt-auth.guard.ts` three times from guesses and `auth.controller.ts` called a method that does not exist. The brief of the system step chose files by the slices that own the failing cases and never used the feedback.
+
+- `system_brief` lists the files the feedback names (`named_files`, 10.21 to 10.24) first, before the production code of the owning slices.
+- While the code is known not to compile (10.26), the coder gets a **compile brief** instead: the compile errors, the named files and their neighbours, the conventions and nothing about failing cases; the e2e writer is not asked.
+- While the code does not compile, the coder gets `COMPILE_EXTRA = 2` attempts beyond the limit, because each attempt can only remove errors (RUN-0025: 2, 2, 2, 1 errors, out of attempts at the last one).
+- The list of cases not passing groups failed cases apart from cases that did not run; when at least half did not run, the text says that the system probably did not start and the build error comes first.
+
+### 10.28 The coder sees what earlier attempts of the system step changed (PR 44.34)
+
+Finding of RUN-0025 (second round with 10.27): the coder spent all four attempts on `auth.controller.ts`; each attempt saw the file only as it stood, so attempt 3 undid the `headers` that attempt 1 had added and attempt 4 added them again.
+
+- From the second attempt of the system step on, both briefs (the system brief and the compile brief) carry a block **"What this step has changed so far"**: the unified diff of the production files against the start of the step (the same `before` snapshot the reviewer of 10.26 uses), cut to `HISTORY_CHARS = 4000` characters, test files left out.
+- The block comes with one sentence: do not undo these changes unless they are the cause of the failure.
+- With no change so far the block is left out.
+
+### 10.29 Errors are remembered across undone attempts, and a fix may not break a passing IT or ST case (PR 44.35)
+
+Finding of RUN-0025 (third round, `LOOP_STALL`): the undo of 10.26 works, but the feedback of the next attempt held only the newest error. The coder fixed A, broke B, was undone, fixed B and forgot A: a rewrite of `auth.controller.ts` dropped `@HttpCode(200)` and the 401 mapping that an earlier attempt had kept, so TC-IT-0023 went from passing to failing. Four IT cases failed because the test itself builds a token without the employee number that the design requires (DR-0130); the coder may not edit IT tests and never asked.
+
+- **Memory of the step.** Whenever an attempt is undone (it broke the unit tests or the build), the next feedback carries the diff of the undone change (`UNDONE_CHARS = 2500`) and, from then on, the distinct errors met earlier in the step (the last `EARLIER_ERRORS = 4`, each cut to 600 characters) under the heading "Earlier in this step". The named-files rule (10.21) reads them too, so the files they name stay in front of the coder.
+- **No regression of IT or ST.** A fix after which an IT or ST case that passed before the attempt does not pass is undone, like a broken unit test (10.12); the feedback names the cases and holds the undone diff. The results of the step are reset to those before the attempt.
+- **Tests that contradict the design.** The brief of the system step tells the coder that when a failing case's test itself breaks the design or an access rule (for example a token without a claim the design requires), it asks the test writer through a question that names the test id, and does not loosen the production code.
+
+Not part of this PR: the sweep of finished slices for access rules (SEC-07), and richer ST timeout feedback.
+
+### 10.30 A failing ST case shows the screen code and the API it calls together (PR 44.35)
+
+Finding of RUN-0025 (third round): eleven ST cases failed for one reason, a role name that the login API returns in lower case and `client.ts` compares in upper case. In the four coder requests of the round the client file and the login controller never appeared together, so nobody saw the mismatch.
+
+- When a failing case is an ST case, `system_brief` puts after the files the feedback names (10.21) the **API counterparts** of the frontend: the backend interface files that hold, as quoted strings, the first and the last segment of a request path found in a frontend file whose path says api, client, auth or login (or that the feedback names). At most `API_COUNTERPARTS = 6` files, the same for every stack.
+- Frontend files that make the requests stay in the brief as before.
+
+### 10.31 A sweep of the access code before the system step is done (PR 44.36)
+
+Finding of RUN-0025 (third round): IT and ST reached 30/30 and 45/49 but `HrAdminGuard` still admits `HR_STAFF` and `POST /access-control/users` still creates `SYSTEM_ADMIN`. The slices that wrote them were closed before SEC-07 existed, and the reviewer of the system step (10.26) only reads what the step changed, so the hole never reaches a reviewer.
+
+- When the review of the system step is clean, one more review, the **access sweep**, reads the whole current access code: the production files of the interface layer plus the production files whose path says auth, guard, role, permission or access, as a diff against nothing, cut to `MAX_DIFF_CHARS`.
+- The sweep keeps only issues of the security checks (`SEC-*`); other findings are logged and dropped, because the code was reviewed when its slice closed.
+- Blockers go to the coder like the blockers of 10.26 and IT and ST run again; the sweep has its own rounds and stops on the same rules (4.5).
+
+### 10.32 A finished run can reopen its system step (PR 44.37)
+
+Finding of RUN-0025 (after 10.31): the run had ended `done`, so the access sweep could not run on its code; `masterba run impl --resume` accepts only stopped runs. A rule added to the system step (new review rules, a new gate) therefore never reached code that was finished before the rule existed.
+
+- `masterba run impl --resume RUN-#### --reopen-system` accepts a run that ended `done`. The slices stay done (nothing is planned or re-run); the system step starts again with IT and ST, the reviewer of the step and the access sweep (10.31), and the run ends `done` again with a new report.
+- The inputs check of a resume (same document versions) and the workspace restore still apply. A run that is not `done` refuses the flag (use plain `--resume`). The flag changes nothing else about a resume.
+- The token budget and the tokens already used continue to count for the run.
+
+### 10.33 A fix of the system step is proven by IT and ST before the step is done (PR 44.38)
+
+Finding of RUN-0025 (reopened with 10.32): the access sweep found four real blockers and the coder fixed them, but IT and ST never ran again on the fixed code and the run ended `done`; measured afterwards, IT passed 46 of 97 tests and no ST case ran (the app no longer created its tables, and the initial admin lost every right). Causes: (a) a fix for a review blocker that ended early (code gates failed, the build broke, a unit test broke) returned with no failing case, so the loop went on to the next review instead of asking the coder again, and nothing re-ran IT or ST; (b) a review fix that turned `synchronize` off made the throw-away test database empty; (c) the role gate (45.3) took the error codes `FORBIDDEN` and `USER_ROLE_GRANT_FORBIDDEN` for roles; (d) the sweep dropped a DDD-01 blocker whose consequence was security (the grant rule lived in the controller); (e) no IT case covered what the fix changed.
+
+- **A fix is owed until it is proven.** `_fix` marks its attempt complete only after the last step, the run of IT and ST. When a fix for review blockers ends early, the step asks the coder again with the early feedback (it counts as an attempt, with the same limit as any other) and does not go back to the reviewer. The step cannot end while the last attempt is not complete.
+- **The throw-away test database may create its tables.** The environment of IT and ST gets `DB_SYNC=true` (the database is created empty for the step and dropped after it); the app keeps `synchronize` off by default (SEC-01).
+- **The role gate ignores error codes.** A quoted code that ends in `_FORBIDDEN`, `_DENIED`, `_DENY`, `_UNAUTHORIZED`, `_INVALID`, `_REQUIRED`, `_EXPIRED`, `_NOT_FOUND`, `_ERROR`, `_FAILED` or `_CONFLICT`, or is `FORBIDDEN`, `UNAUTHORIZED`, `CONFLICT` or `ERROR`, is not a role code.
+- **The sweep keeps what is a security matter.** Besides `SEC-*`, it keeps a blocker whose message or action names a right, role, permission, access, guard or authorisation (English or Japanese words), whatever its checklist.
+- **A security fix asks for a test.** The feedback of the sweep and of review blockers about access tells the coder to ask the test writer, with a coder question, for an IT case that shows the fixed behaviour (the forbidden role gets 403).
+- A fix that leaves no role able to do what the design gives to the first user (the initial admin locked out) is found by ST and IT now that they run; the stop reason and the decision agent of spec 45 take it from there.
+
+### 10.34 A step that cannot run is a failure, and a stop leaves compiling code (PR 44.39)
+
+Finding of RUN-0025 (reopened with 10.33): the access holes were closed and the initial admin could act again, but the run stopped with "still fail after 4 attempts" and an empty list of cases; the workspace did not compile (two unit test files still used the old signature of a service), an IT suite failed to run ("Test suite failed to run", 16 tests lost) and the results file still said IT 30/30. A resume then refused, because the test specs had new versions that the finished runs themselves had rendered.
+
+- **A step that did not pass without naming a failing case still fails.** When the IT or ST step does not pass and every wanted case is accounted for (the cases that did not run were not listed, for example a whole suite that failed to load), the step names itself in the list of failing cases (`IT step`, `ST step`) and its output goes to the coder; the system step cannot end green on it. Cases of a suite that did not run count as "did not run".
+- **A stop does not leave broken code.** The system step keeps a copy of the workspace (production and test files) taken whenever IT, ST and the unit tests were green. When the step stops and the type check of the workspace fails, the copy is put back, so the checkpoint and the next resume start from code that compiles. The stop reason says so.
+- **The test specs a run renders are not inputs.** The check of a resume ignores the versions of `DOC-TEST_*` documents, whatever the flags: a finished or stopped run writes new versions itself (results, 10.32). A change of the design documents still refuses the resume.
+- The initial admin that carries two role codes (a coder's own decision) is not recorded as a DR by this PR; the decision agent of spec 45 settles design gaps a run stopped on, and a change of seed roles that the design does not name stays visible in the diff and the report.
+
+### 10.35 The system step survives unit tests that are red with IT and ST green (PR 44.40)
+
+Finding of RUN-0025 (after 10.34): the system step ended with an `IndexError`. After a coder fix, IT and ST had no failing case but the unit tests were still red, so the list of cases still failing was not empty while the list of texts for the coder was. The crash left the coder's unfinished change in the working tree, and `--reopen-system` refused the run because it had ended `escalated`, not `done`.
+
+- The failing unit cases come with their output: when IT and ST give no text, the output of the unit step is the text the coder gets, and the message of the mailbox says so. Nothing indexes an empty list.
+- **An unexpected error does not leave a half change.** If the system step ends with an error that is not a stop (a bug of MasterBA), the workspace goes back to what it was when the step began (the checkpoint) before the error goes up.
+- `--reopen-system` also accepts a run that ended `escalated` or waiting for input (not only `done`): the system step starts again from the checkpoint with IT, ST, the reviewer and the access sweep. A plain `--resume` of a `done` run is still refused.
+
+### 10.36 A fix of an access blocker comes with an IT test (PR 44.41)
+
+Decision of the owner (2026-12-21): the test writer must add IT cases whenever the review or the access sweep makes the coder fix who may do what. In RUN-0025 the sweep closed two holes, yet no IT case said "HR_STAFF cannot create an account" or "the roles `admin` and `hr_admin` do not pass `HrAdminGuard`", so the next change could open them again.
+
+- When blockers about rights (the words of 10.33: role, permission, access, guard, authorisation, 権限, ロール and the like) were fixed by the coder and IT and ST are green again, the system step asks the **test writer** for tests of the fixed behaviour before it goes on. The question goes through the same path as a coder question (10.8): it names one IT case, the one whose text speaks most of rights (else the first IT case that has a test file), and says: extend the IT tests of that case with tests, named after it, that show each fixed behaviour with a real request (the forbidden role gets 403, the allowed role succeeds, a role the design does not name gets 403), without changing what the case already checks.
+- IT then runs again. A new test that fails goes to the coder like any failing case, so a test that finds a hole that is still open makes the coder close it; the step cannot end before IT is green.
+- The question is asked once for each round of blockers and does not count in the quota of the coder's questions.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.

@@ -11,7 +11,13 @@ const common = {
 module.exports = {
   projects: [
     { ...common, displayName: 'unit', testMatch: ['<rootDir>/test/unit/**/*.spec.ts'] },
-    { ...common, displayName: 'it', testMatch: ['<rootDir>/test/it/**/*.it-spec.ts'] },
+    {
+      ...common,
+      displayName: 'it',
+      testMatch: ['<rootDir>/test/it/**/*.it-spec.ts'],
+      // Every IT file starts on an empty database (see test/support/reset-database.ts).
+      setupFilesAfterEnv: ['<rootDir>/test/support/reset-database.ts'],
+    },
   ],
   collectCoverageFrom: ['src/**/*.ts', '!src/main.ts'],
   coverageDirectory: 'reports/coverage',

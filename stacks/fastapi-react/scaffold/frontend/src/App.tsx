@@ -2,26 +2,29 @@
 import { useState } from 'react';
 import { ApiClient } from './api/client';
 import { LoginPage } from './auth/LoginPage';
+import { AppShell, PageTitle, type NavItem } from './ui';
+
+// One entry per screen: add { id, label } here and show the screen below when `page` is its id.
+const NAV: NavItem[] = [{ id: 'menu', label: 'メニュー' }];
 
 export function App({ api }: { api: ApiClient }) {
   const [user, setUser] = useState<string | null>(null);
+  const [page, setPage] = useState('menu');
   if (!user) {
     return <LoginPage api={api} onSignedIn={setUser} />;
   }
   return (
-    <main>
-      <header>
-        <span>{user} さん</span>
-        <button
-          onClick={() => {
-            api.signOut();
-            setUser(null);
-          }}
-        >
-          ログアウト
-        </button>
-      </header>
-      <h1>メニュー</h1>
-    </main>
+    <AppShell
+      user={user}
+      nav={NAV}
+      current={page}
+      onNavigate={setPage}
+      onSignOut={() => {
+        api.signOut();
+        setUser(null);
+      }}
+    >
+      {page === 'menu' && <PageTitle>メニュー</PageTitle>}
+    </AppShell>
   );
 }

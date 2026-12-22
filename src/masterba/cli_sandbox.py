@@ -20,7 +20,13 @@ from masterba.impl.tiers import ModelPicker
 from masterba.llm import LLM
 from masterba.models import StackChoice
 from masterba.models.enums import TeamRunStatus
-from masterba.pipeline.impl import NothingToRerunError, impl_summary, run_impl, stack_of
+from masterba.pipeline.impl import (
+    NothingToRerunError,
+    impl_summary,
+    propagator,
+    run_impl_autonomously,
+    stack_of,
+)
 from masterba.pipeline.stage import Resume
 from masterba.trace_store import ProjectStore
 
@@ -93,6 +99,12 @@ def add_impl_parser(stages: Any, project_id: Callable[[str], str]) -> None:
         "--resume", default=None, metavar="RUN-####", help="continue an escalated run"
     )
     impl.add_argument(
+        "--reopen-system",
+        action="store_true",
+        help="with --resume: reopen the system step of a run that ended done or escalated "
+        "(runs IT, ST, the review and the access sweep again)",
+    )
+    impl.add_argument(
         "--resume-from-dr",
         default=None,
         metavar="DR-####",
@@ -110,6 +122,8 @@ def run_impl_cli(
 ) -> int:
     """`masterba run impl`: build the stack's image if needed, then run the team."""
     choice = StackChoice(profile=args.stack, options=dict(args.option)) if args.stack else None
+    if args.reopen_system and not args.resume:
+        raise ValueError("--reopen-system needs --resume RUN-####")
     if choice is None and args.option:
         raise ValueError("--option needs --stack")
     profile_id = choice.profile if choice else stack_of(store)
@@ -122,13 +136,20 @@ def run_impl_cli(
         sys.stderr.write(f"masterba: error: {error}\n")
         return 1
     try:
-        result = run_impl(
+        picker = ModelPicker(llm_factory)
+        propagate = (
+            propagator(store, templates_root, picker)
+            if templates_root is not None
+            else (lambda _dr: False)
+        )
+        result = run_impl_autonomously(
             store,
-            ModelPicker(llm_factory),
+            picker,
             DockerSandbox(profile, tag, docker),
+            propagate,
             stack=choice,
             stacks_dir=stacks_dir,
-            resume=Resume(args.resume) if args.resume else None,
+            resume=(Resume(args.resume, reopen_system=args.reopen_system) if args.resume else None),
             templates_root=templates_root,
             from_dr=args.resume_from_dr,
         )

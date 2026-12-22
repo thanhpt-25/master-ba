@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Protocol
 
 from masterba.models.enums import TestResult
+from masterba.models.sandbox_clock import SandboxClock
 
 MAX_JUNIT_BYTES = 5_000_000
 MAX_TRANSCRIPT_CHARS = 200_000
@@ -46,6 +47,8 @@ class Limits:
     pids: int = 512
     wall_seconds: int = 600
     network: Network = Network.NONE
+    # The clock of the IT and ST steps (spec 45 section 6); the real clock by default.
+    clock: SandboxClock = field(default_factory=SandboxClock)
 
     def __post_init__(self) -> None:
         if self.cpus <= 0 or self.memory_mb <= 0 or self.pids <= 0 or self.wall_seconds <= 0:
@@ -76,6 +79,8 @@ class SandboxResult:
     coverage: Mapping[str, float] = field(default_factory=dict)
     stdout: str = ""
     stderr: str = ""
+    # The UTC time the step's clock started at, when it was moved (spec 45 section 6).
+    clock: str | None = None
 
     @property
     def passed(self) -> bool:

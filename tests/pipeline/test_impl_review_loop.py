@@ -54,7 +54,7 @@ def test_review_blockers_go_back_to_the_coder_until_a_review_has_none(
 ) -> None:
     code, tests = rest()
     models = Models(
-        strong=[demo_architecture(), blocker(SERVICE), OK, OK, OK],
+        strong=[demo_architecture(), blocker(SERVICE), OK, OK, OK, OK],
         std=[code_for(1), code_for(1), *code],
         light=[slice_tests(1), *tests],
     )
@@ -97,7 +97,7 @@ def test_the_same_blockers_twice_stop_the_run(chain: ProjectStore) -> None:
 def test_a_gate_failure_goes_back_to_the_coder(chain: ProjectStore) -> None:
     code, tests = rest()
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK],
         std=[without_trace(), code_for(1), *code],
         light=[slice_tests(1), *tests],
     )
@@ -112,12 +112,16 @@ def test_a_gate_failure_goes_back_to_the_coder(chain: ProjectStore) -> None:
     assert f"{SERVICE}: no @trace header in the first 5 lines" in feedback
 
 
-def test_coverage_under_the_minimum_goes_back_to_the_coder(chain: ProjectStore) -> None:
+def test_coverage_under_the_minimum_goes_to_the_test_writer_then_the_coder(
+    chain: ProjectStore,
+) -> None:
     code, tests = rest()
+    note = "Added unit tests for the uncovered branches."
+    added = slice_tests(1).model_copy(update={"note": note})
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK],
         std=[code_for(1), code_for(1), *code],
-        light=[slice_tests(1), *tests],
+        light=[slice_tests(1), added, *tests],
     )
     low = SandboxResult(step=SandboxStep.COVERAGE, exit_code=0, coverage={SERVICE: 50.0})
     sandbox = FakeSandbox()
@@ -126,6 +130,9 @@ def test_coverage_under_the_minimum_goes_back_to_the_coder(chain: ProjectStore) 
     result = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert result.status is TeamRunStatus.DONE, result.escalations
     assert f"{SERVICE}: line coverage 50% is under 80%" in models.fakes["std"].calls[1].user
+    asked = models.fakes["light"].calls[1].user
+    assert "The coverage gate fails" in asked and "line coverage 50%" in asked
+    assert "Added unit tests for the uncovered branches." in models.fakes["std"].calls[1].user
 
 
 def test_three_gate_failures_without_progress_stop_the_run(chain: ProjectStore) -> None:
@@ -164,7 +171,7 @@ def test_the_coder_asks_the_test_writer_through_the_mailbox(chain: ProjectStore)
         note="Rewrote it.",
     )
     models = Models(
-        strong=[demo_architecture(), asking("Third?"), OK, OK, OK],
+        strong=[demo_architecture(), asking("Third?"), OK, OK, OK, OK],
         std=[asking("Why locked?"), asking("Again?"), *code],
         light=[slice_tests(1), answer, dropped, *tests],
     )
@@ -205,7 +212,7 @@ def test_a_type_error_in_a_test_file_goes_to_the_test_writer(chain: ProjectStore
         note="Used the real signature.",
     )
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK],
         std=[code_for(1), *code],
         light=[first, fixed, *tests],
     )
@@ -229,7 +236,7 @@ def test_a_type_error_in_a_test_file_goes_to_the_test_writer(chain: ProjectStore
 def test_an_error_in_the_code_still_goes_to_the_coder(chain: ProjectStore) -> None:
     code, tests = rest()
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK],
         std=[code_for(1), code_for(1), *code],
         light=[slice_tests(1), *tests],
     )
@@ -250,7 +257,7 @@ def test_an_error_in_the_code_still_goes_to_the_coder(chain: ProjectStore) -> No
 def test_a_third_question_is_refused(chain: ProjectStore) -> None:
     code, tests = rest()
     models = Models(
-        strong=[demo_architecture(), asking("Three?"), OK, OK, OK],
+        strong=[demo_architecture(), asking("Three?"), OK, OK, OK, OK],
         std=[asking("One?"), asking("Two?"), *code],
         light=[
             slice_tests(1),
@@ -277,7 +284,7 @@ def test_an_answer_with_only_words_is_asked_again(chain: ProjectStore) -> None:
     code, tests = rest()
     words = FileChanges(note="Use `as unknown as X` in the test.")
     models = Models(
-        strong=[demo_architecture(), asking("Three?"), OK, OK, OK],
+        strong=[demo_architecture(), asking("Three?"), OK, OK, OK, OK],
         std=[asking("One?"), asking("Two?"), *code],
         light=[slice_tests(1), words, FileChanges(note="KEEP"), FileChanges(note="KEEP"), *tests],
     )
@@ -298,7 +305,7 @@ def test_a_call_that_would_exceed_the_budget_is_not_made(chain: ProjectStore) ->
     set_config(chain, get_config(chain).model_copy(update={"impl_token_budget": 700}))
     code, tests = rest()
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK],
         std=[code_for(1), *code],
         light=[slice_tests(1), *tests],
     )
@@ -318,7 +325,7 @@ def test_a_slice_sees_the_code_of_the_slice_it_builds_on_in_another_context(
     slices = list(draft.slices)
     slices[2] = slices[2].model_copy(update={"depends_on": [1]})
     models = Models(
-        strong=[draft.model_copy(update={"slices": slices}), OK, OK, OK],
+        strong=[draft.model_copy(update={"slices": slices}), OK, OK, OK, OK],
         std=[code_for(1), code_for(2), code_for(3, "order-history")],
         light=[slice_tests(1), slice_tests(2), slice_tests(3, "order-history"), e2e_tests()],
     )
@@ -359,7 +366,7 @@ def happy_models_and_sandbox() -> tuple[Models, FakeSandbox]:
     sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3))
     sandbox.add(*system_green())
     models = Models(
-        strong=[demo_architecture(), OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK],
         std=[code_for(1), code_for(2), code_for(3, "order-history")],
         light=[slice_tests(1), slice_tests(2), slice_tests(3, "order-history"), e2e_tests()],
     )
@@ -420,3 +427,70 @@ def test_the_brief_of_a_slice_with_a_screen_says_to_build_it(chain: ProjectStore
     assert result.status is TeamRunStatus.DONE, result.escalations
     first, second = (c.user for c in models.fakes["std"].calls[:2])
     assert "## Screens to build" in first and "## Screens to build" not in second
+
+
+def test_the_app_and_the_api_client_come_before_the_files_of_the_contexts(
+    chain: ProjectStore,
+) -> None:
+    models, sandbox = happy_models_and_sandbox()
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    app, service = '<file path="frontend/src/App.tsx">', '<file path="backend/src/access/'
+    both = [c.user for c in models.fakes["std"].calls if app in c.user and service in c.user]
+    assert both, "no brief shows both the app and a service"
+    assert all(c.index(app) < c.index(service) for c in both)
+
+
+def test_a_route_the_documents_do_not_name_goes_back_to_the_coder(chain: ProjectStore) -> None:
+    """Spec 45 section 5: the scope gate refuses an extra route; the coder knows the rule first."""
+    import datetime as dt
+
+    from masterba.models import DecisionRecord
+    from masterba.models.enums import DrStatus, DrTrigger
+    from masterba.trace_store import add_decision_record
+
+    add_decision_record(
+        chain,
+        DecisionRecord(
+            id="DR-0056",
+            date=dt.date(2026, 12, 19),
+            trigger=DrTrigger.DESIGN_CHANGE,
+            description="The account API.",
+            decision="Accounts are read with GET /api/accounts/{id}.",
+            impacted_items=[],
+            affected_documents=[],
+            status=DrStatus.PROPAGATED,
+            approver="Neo",
+        ),
+    )
+    controller = "backend/src/access/interface/accounts.controller.ts"
+    body = (
+        "// @trace DOC-DETAIL_DESIGN-0001#item.1\n@Controller('accounts')\n"
+        "export class AccountsController {\n  @Get(':id')\n  one() {}\n"
+    )
+    extra = code_for(1).model_copy(
+        update={
+            "files": [
+                *code_for(1).files,
+                FileWrite(path=controller, content=body + "  @Delete(':id')\n  drop() {}\n}\n"),
+            ]
+        }
+    )
+    fixed = code_for(1).model_copy(
+        update={"files": [*code_for(1).files, FileWrite(path=controller, content=body + "}\n")]}
+    )
+    code, tests = rest()
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, OK],
+        std=[extra, fixed, *code],
+        light=[slice_tests(1), *tests],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *passing(1), *green(1))
+    later_slices(sandbox)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.stats["SL-01"]["gate_failures"] == 1
+    assert "SCOPE (gate): add no HTTP route" in models.fakes["std"].calls[0].system
+    feedback = models.fakes["std"].calls[1].user
+    assert f"{controller}: the route DELETE /accounts/{{}} is not named" in feedback

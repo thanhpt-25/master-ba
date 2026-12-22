@@ -89,6 +89,23 @@ def refresh_lint_configs(stack_dir: Path, workspace: Path) -> list[str]:
     return changed
 
 
+def refresh_scaffold_files(stack_dir: Path, workspace: Path, paths: Iterable[str]) -> list[str]:
+    """Copy the scaffold's version of the listed files into the workspace (spec 44 10.12).
+
+    Returns the paths whose content changed or that were added.
+    """
+    changed: list[str] = []
+    scaffold = stack_dir / "scaffold"
+    for rel in paths:
+        source = scaffold / rel
+        target = workspace / rel
+        if source.is_file() and (not target.exists() or target.read_bytes() != source.read_bytes()):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+            changed.append(rel)
+    return changed
+
+
 def add_context_folders(workspace: Path, profile: StackProfile, model: DomainModel) -> list[str]:
     """One package per context and layer, and its unit test folder; returns the files made."""
     rules = profile.workspace
@@ -122,6 +139,10 @@ TEST_WRITER = Role("test-writer", tests_only=True)
 CODER = Role("coder", tests_only=False)
 
 
+# The placeholder of a secret hidden from the model (spec 30 and spec 44 10.14).
+SECRET_TOKEN = re.compile(r"⟦SECRET-\d+⟧")
+
+
 def change_problems(profile: StackProfile, role: Role, changes: FileChanges) -> list[str]:
     problems: list[str] = []
     paths = [f.path for f in changes.files] + list(changes.delete)
@@ -143,6 +164,12 @@ def change_problems(profile: StackProfile, role: Role, changes: FileChanges) -> 
         f"{f.path} is longer than {MAX_FILE_CHARS} characters"
         for f in changes.files
         if len(f.content) > MAX_FILE_CHARS
+    ]
+    problems += [
+        f"{f.path} contains {match.group()}: that placeholder stands for a secret you cannot see; "
+        "do not write it. Use a value of your own, or process.env.<NAME> for a real secret"
+        for f in changes.files
+        if (match := SECRET_TOKEN.search(f.content))
     ]
     return problems
 

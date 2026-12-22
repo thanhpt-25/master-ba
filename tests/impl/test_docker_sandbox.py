@@ -1,5 +1,6 @@
 """DockerSandbox against a fake Engine: the container config, the copy-in, the results."""
 
+import datetime as dt
 import io
 import json
 import tarfile
@@ -12,6 +13,7 @@ import pytest
 from masterba.impl import Limits, SandboxStep, load_profile
 from masterba.impl.docker_sandbox import (
     DockerSandbox,
+    app_secret_names,
     build_context,
     coverage_lines,
     demux,
@@ -22,6 +24,7 @@ from masterba.impl.docker_sandbox import (
 )
 from masterba.impl.stack import STACKS_DIR
 from masterba.models.enums import TestResult
+from masterba.models.sandbox_clock import FAKETIME_LIBRARY, SandboxClock
 
 JUNIT = (
     '<testsuites><testsuite name="s">'
@@ -230,6 +233,7 @@ def test_it_and_st_run_on_an_internal_network_with_a_throwaway_database(
         "@db:5432/app"
     )
     assert len(env["JWT_SECRET"]) == 64 and env["ADMIN_LOGIN_ID"] == "admin"
+    assert env["DB_SYNC"] == "true"  # spec 44 10.33
     assert not any(k.startswith(("MASTERBA", "ANTHROPIC", "DOCKER")) for k in env)
     assert step["Cmd"][0].startswith("masterba-wait 60 db:5432 || exit 1\n")
     db = engine.configs[f"{network}-db"]
@@ -240,10 +244,11 @@ def test_it_and_st_run_on_an_internal_network_with_a_throwaway_database(
     st = DockerSandbox(profile, "img", engine).system_command(SandboxStep.TEST_ST)
     assert "npm run --silent build" in st
     assert "masterba-wait 180 127.0.0.1:3000 127.0.0.1:5173" in st
-    assert st.splitlines()[-4:] == [
-        "cd e2e && npm run --silent test:st",
+    assert st.splitlines()[-5:] == [
+        "( cd e2e && npm run --silent test:st ) > /tmp/step.out 2>&1",
         "s=$?",
         '[ "$s" -eq 0 ] || tail -n 60 /tmp/*.log 2>/dev/null',
+        "cat /tmp/step.out",
         'exit "$s"',
     ]
     plain = FakeEngine()
@@ -332,3 +337,49 @@ def test_wait_gives_up_after_the_wall_limit(monkeypatch: pytest.MonkeyPatch) -> 
     engine = DockerEngine(host="tcp://docker:2375")
     engine._client = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://docker")
     assert engine.wait("c1", 0.05) is None
+
+
+def test_the_system_steps_run_inside_the_working_hours_of_the_project(workspace: Path) -> None:
+    """Spec 45 section 6: a Saturday night run moves the system's clock to Friday 10:00 JST."""
+    engine = FakeEngine(files={"backend/reports/junit/backend-it.xml": JUNIT_OK})
+    profile = load_profile(STACKS_DIR, "nestjs-react")
+    saturday_night = dt.datetime(2026, 12, 19, 13, 0, tzinfo=dt.UTC)  # 22:00 JST
+    sandbox = DockerSandbox(profile, "img", engine, now=lambda: saturday_night)
+    limits = Limits(clock=SandboxClock("auto", "Asia/Tokyo"))
+    result = sandbox.run(workspace, SandboxStep.TEST_IT, limits)
+    env = dict(e.split("=", 1) for e in engine.config["Env"])
+    assert env["FAKETIME"] == "@2026-12-18 01:00:00"  # Friday 10:00 JST
+    assert env["LD_PRELOAD"] == FAKETIME_LIBRARY and env["FAKETIME_DONT_FAKE_MONOTONIC"] == "1"
+    assert result.clock == "2026-12-18T01:00:00+00:00"
+    # A unit step never moves the clock, and the real clock is the default.
+    DockerSandbox(profile, "img", engine, now=lambda: saturday_night).run(
+        workspace, SandboxStep.LINT, limits
+    )
+    assert not any(e.startswith("FAKETIME") for e in engine.config["Env"])
+    plain = DockerSandbox(profile, "img", engine, now=lambda: saturday_night).run(
+        workspace, SandboxStep.TEST_IT, Limits()
+    )
+    assert plain.clock is None and "LD_PRELOAD" not in str(engine.config["Env"])
+
+
+def test_each_stack_image_installs_libfaketime_at_one_path() -> None:
+    for stack in ("nestjs-react", "fastapi-react"):
+        dockerfile = (STACKS_DIR / stack / "Dockerfile").read_text(encoding="utf-8")
+        assert "libfaketime" in dockerfile and FAKETIME_LIBRARY in dockerfile
+
+
+def test_every_key_the_app_reads_gets_a_random_test_value(workspace: Path) -> None:
+    """Spec 45 section 6: *_KEY, *_SECRET and *_TOKEN names found in the code are set."""
+    (workspace / "backend" / "src").mkdir(parents=True, exist_ok=True)
+    (workspace / "backend" / "src" / "lookup.ts").write_text(
+        "const key = process.env.EMPLOYEE_LOOKUP_API_KEY; const t = process.env['MAIL_TOKEN'];\n"
+        "const own = process.env.JWT_SECRET; const n = process.env.PORT;\n",
+        encoding="utf-8",
+    )
+    assert app_secret_names(workspace) == ["EMPLOYEE_LOOKUP_API_KEY", "JWT_SECRET", "MAIL_TOKEN"]
+    engine = FakeEngine(files={"backend/reports/junit/backend-it.xml": JUNIT_OK})
+    profile = load_profile(STACKS_DIR, "nestjs-react")
+    DockerSandbox(profile, "img", engine).run(workspace, SandboxStep.TEST_IT, Limits())
+    env = dict(e.split("=", 1) for e in engine.config["Env"])
+    assert len(env["EMPLOYEE_LOOKUP_API_KEY"]) == 64 and len(env["MAIL_TOKEN"]) == 64
+    assert env["JWT_SECRET"] != env["MAIL_TOKEN"] and "PORT" not in env

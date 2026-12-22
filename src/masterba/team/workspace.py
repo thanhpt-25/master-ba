@@ -215,18 +215,22 @@ class Team:
         run_id: str,
         more_rounds: int,
         token_budget: int | None,
+        allow_done: bool = False,
     ) -> tuple["Team", RunCheckpoint]:
-        """Reopen an escalated run from its checkpoint (spec 11 section 3.2)."""
+        """Reopen an escalated run from its checkpoint (spec 11 section 3.2).
+
+        `allow_done` also accepts a run that ended `done` (spec 44 10.32, 10.35).
+        """
         run_dir = store.path / "runs" / run_id
         if not _RUN_DIR.match(run_id) or not (run_dir / "team-summary.json").is_file():
             raise ResumeError(f"run {run_id} does not exist")
         summary = TeamRun.model_validate(_load(run_dir / "team-summary.json"))
         if summary.stage is not stage:
             raise ResumeError(f"run {run_id} belongs to the {summary.stage.value} stage")
-        if summary.status not in {
-            TeamRunStatus.ESCALATED,
-            TeamRunStatus.WAITING_FOR_INPUT,
-        }:
+        reopenable = {TeamRunStatus.ESCALATED, TeamRunStatus.WAITING_FOR_INPUT}
+        if allow_done:
+            reopenable = {TeamRunStatus.DONE, *reopenable}
+        if summary.status not in reopenable:
             raise ResumeError(
                 f"run {run_id} ended {summary.status.value}; only stopped runs resume"
             )

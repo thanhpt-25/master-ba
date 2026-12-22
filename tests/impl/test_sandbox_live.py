@@ -18,6 +18,7 @@ from masterba.impl.tiers import ModelPicker
 from masterba.llm import FakeLLM
 from masterba.models import StackChoice
 from masterba.models.enums import TeamRunStatus
+from masterba.models.sandbox_clock import SandboxClock
 from masterba.pipeline import run_impl
 from masterba.trace_store import ProjectStore, get_code_index
 
@@ -178,7 +179,7 @@ def _e2e_answer() -> FileChanges:
 """
         for tc in ST_IDS
     )
-    content = f"import {{ expect, test }} from '@playwright/test';\n\n{cases}"
+    content = f"import {{ expect, test }} from '../support/base';\n\n{cases}"
     return FileChanges(files=[FileWrite(path="e2e/tests/system.e2e.ts", content=content)])
 
 
@@ -195,7 +196,9 @@ def test_the_team_loop_goes_red_then_green_in_the_real_sandbox(
         tests.append(written)
         code.append(implemented)
     fakes = {
-        "strong": FakeLLM([demo_architecture(), CodeReview(), CodeReview(), CodeReview()]),
+        "strong": FakeLLM(
+            [demo_architecture(), CodeReview(), CodeReview(), CodeReview(), CodeReview()]
+        ),
         "std": FakeLLM(code),
         "light": FakeLLM([*tests, _e2e_answer()]),
     }
@@ -220,3 +223,14 @@ def test_each_scaffold_passes_it_and_st_with_a_real_database(
     output = f"{result.stdout[-4000:]}\n{result.stderr[-4000:]}"
     assert result.passed, f"{step}: {result.result_error}\n{output}"
     assert result.cases, "no test case was read"
+
+
+@pytest.mark.parametrize("step", [SandboxStep.TEST_IT, SandboxStep.TEST_ST])
+def test_the_scaffold_passes_with_its_clock_moved(step: SandboxStep) -> None:
+    """Spec 45 section 6: libfaketime moves the clock of the app, the runner and the browser."""
+    sandbox = _sandbox("nestjs-react")
+    clock = SandboxClock("2026-12-18T10:00:00+09:00", "Asia/Tokyo")
+    result = sandbox.run(STACKS_DIR / "nestjs-react" / "scaffold", step, Limits(clock=clock))
+    output = f"{result.stdout[-4000:]}\n{result.stderr[-4000:]}"
+    assert result.passed, f"{step}: {result.result_error}\n{output}"
+    assert result.cases and result.clock == "2026-12-18T01:00:00+00:00"

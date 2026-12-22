@@ -70,7 +70,7 @@ def happy_sandbox() -> FakeSandbox:
 
 def happy_models() -> Models:
     return Models(
-        strong=[demo_architecture(), OK, OK, OK],
+        strong=[demo_architecture(), OK, OK, OK, OK],
         std=[code_for(1), code_for(2), code_for(3, "order-history")],
         light=[slice_tests(1), slice_tests(2), slice_tests(3, "order-history"), e2e_tests()],
     )
@@ -98,7 +98,12 @@ def test_a_fake_run_goes_red_then_green_per_slice_and_commits(
     ]
     steps = [step for _, step, _ in sandbox.calls]
     slice_steps = [UNIT, SandboxStep.TYPECHECK, SandboxStep.LINT, UNIT, SandboxStep.COVERAGE] * 3
-    assert steps == [*slice_steps, SandboxStep.TEST_IT, SandboxStep.TEST_ST]
+    assert steps == [
+        *slice_steps,
+        SandboxStep.TYPECHECK,
+        SandboxStep.TEST_IT,
+        SandboxStep.TEST_ST,
+    ]
     assert result.system["results"] == {tc: "passed" for tc in [*IT_IDS, *ST_IDS]}
     assert result.system["fix_attempts"] == 0
     code = chain.path / "code"
@@ -117,7 +122,7 @@ def test_a_fake_run_goes_red_then_green_per_slice_and_commits(
     assert spec.test_ids == ["TC-UT-0001", "TC-UT-0002", "TC-UT-0004"]
     assert all(u.status is ItemStatus.ACTIVE for u in units.values())
     assert result.code_units == len(units)
-    assert result.tokens_by_model == {"strong": 600, "light": 600, "std": 450}
+    assert result.tokens_by_model == {"strong": 750, "light": 600, "std": 450}
     assert "e2e/tests/system.e2e.ts" in units
     assert units["e2e/tests/system.e2e.ts"].test_ids == ST_IDS
     # The test writer saw its slice, the conventions and the workspace; the coder its tests.
@@ -134,7 +139,7 @@ def test_a_fake_run_goes_red_then_green_per_slice_and_commits(
 
 def test_the_coder_moves_to_the_strong_tier_after_two_failures(chain: ProjectStore) -> None:
     models = Models(
-        strong=[demo_architecture(), code_for(1), OK, OK, OK],
+        strong=[demo_architecture(), code_for(1), OK, OK, OK, OK],
         std=[code_for(1), code_for(1), code_for(2), code_for(3, "order-history")],
         light=[slice_tests(1), slice_tests(2), slice_tests(3, "order-history"), e2e_tests()],
     )
@@ -173,7 +178,7 @@ def test_a_bad_red_goes_back_to_the_test_writer(chain: ProjectStore) -> None:
         files=[slice_tests(1).files[0].model_copy(update={"content": "it('x', () => 0);"})]
     )
     models = happy_models()
-    models.fakes["strong"] = FakeLLM([demo_architecture(), slice_tests(1), OK, OK, OK])
+    models.fakes["strong"] = FakeLLM([demo_architecture(), slice_tests(1), OK, OK, OK, OK])
     models.fakes["light"] = FakeLLM(
         [no_names, slice_tests(1), slice_tests(2), slice_tests(3, "order-history"), e2e_tests()]
     )
@@ -217,7 +222,7 @@ def test_an_escalated_run_resumes_after_its_last_green_slice(
     assert (chain.path / "code/workspace/backend/src/half-written.ts").exists()
     models.fakes["light"] = FakeLLM([slice_tests(2), slice_tests(3, "order-history"), e2e_tests()])
     models.fakes["std"] = FakeLLM([code_for(2), code_for(3, "order-history")])
-    models.fakes["strong"] = FakeLLM([OK, OK])
+    models.fakes["strong"] = FakeLLM([OK, OK, OK])
     again = FakeSandbox()
     again.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
     again.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3), *system_green())
@@ -259,7 +264,7 @@ def test_refused_changes_and_unreadable_answers_go_back_as_feedback(chain: Proje
             code_for(3, "order-history"),
         ]
     )
-    models.fakes["strong"] = FakeLLM([demo_architecture(), code_for(1), OK, OK, OK])
+    models.fakes["strong"] = FakeLLM([demo_architecture(), code_for(1), OK, OK, OK, OK])
     result = run_impl(chain, models.picker(), happy_sandbox(), stack=NEST)
     assert result.status is TeamRunStatus.DONE, result.escalations
     std = models.fakes["std"]
@@ -282,7 +287,7 @@ def test_run_impl_builds_the_image_and_runs_the_team(
     chain: ProjectStore, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fakes = {
-        "strong": FakeLLM([demo_architecture(), OK, OK, OK]),
+        "strong": FakeLLM([demo_architecture(), OK, OK, OK, OK]),
         "std": FakeLLM([code_for(1), code_for(2), code_for(3, "order-history")]),
         "light": FakeLLM([slice_tests(1), slice_tests(2), slice_tests(3, "order-history")]),
     }

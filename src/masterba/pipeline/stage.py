@@ -113,6 +113,8 @@ class Resume:
 
     run_id: str
     rounds: int | None = None
+    # spec 44 10.32: reopen the system step of a run that ended `done`
+    reopen_system: bool = False
 
 
 def open_team(

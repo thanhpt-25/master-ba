@@ -187,6 +187,13 @@
           "title": "Red Syntax",
           "type": "array"
         },
+        "refresh": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Refresh",
+          "type": "array"
+        },
         "reserved_contexts": {
           "items": {
             "type": "string"

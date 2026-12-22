@@ -18,6 +18,7 @@ from masterba.models.ids import ItemRef, TcId
 
 PROMPTS = REPO_ROOT / "agents"
 ARCHITECT_TOOL = "submit_architecture"
+SPLIT_TOOL = "submit_slice_split"
 TESTS_TOOL = "submit_tests"
 CODE_TOOL = "submit_code"
 ANSWER_TOOL = "submit_answer"
@@ -61,6 +62,23 @@ class ArchitectDraft(FrozenModel):
     contexts: list[DraftContext] = Field(min_length=1)
     slices: list[DraftSlice] = Field(min_length=1)
     left_out: list[LeftOut] = Field(default_factory=list)
+
+
+class SlicePart(FrozenModel):
+    """One part of a slice that stalled (spec 45 section 4.1)."""
+
+    title: str = Field(min_length=1)
+    elements: list[str] = Field(default_factory=list)  # domain refs of the slice (BC-01#...)
+    design_refs: list[ItemRef] = Field(min_length=1)
+    test_ids: list[TcId] = Field(default_factory=list)
+    depends_on: list[int] = Field(default_factory=list)  # 1-based positions of earlier parts
+
+
+class SliceSplit(FrozenModel):
+    """The architect's re-plan of one slice: two to four smaller slices in its place."""
+
+    parts: list[SlicePart] = Field(min_length=2, max_length=4)
+    rationale: str = Field(min_length=1)
 
 
 class FileWrite(FrozenModel):
@@ -128,6 +146,16 @@ def propose_architecture(
         + _feedback(feedback, "Your previous answer failed these checks; fix every one")
     )
     return llm.generate(system=system, user=user, output=ArchitectDraft, tool_name=ARCHITECT_TOOL)
+
+
+def split_slice(
+    llm: LLM, *, brief: str, conventions: str, feedback: Sequence[str] = ()
+) -> LLMResult[SliceSplit]:
+    system = load_system_prompt(PROMPTS / "impl-split.md")
+    user = f"## Stack conventions\n\n{conventions}\n\n{brief}" + _feedback(
+        feedback, "Your previous split failed these checks; fix every one"
+    )
+    return llm.generate(system=system, user=user, output=SliceSplit, tool_name=SPLIT_TOOL)
 
 
 def write_tests(llm: LLM, *, brief: str, feedback: Sequence[str] = ()) -> LLMResult[FileChanges]:

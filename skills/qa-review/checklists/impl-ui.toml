@@ -1,0 +1,26 @@
+stage = "IMPL_UI"
+
+[[checks]]
+id = "UI-01"
+severity = "blocking"
+text = "Frontend files only: a screen is built from the stack's design kit parts (AppShell, PageTitle, Field, Button, Table, Notice, EmptyState, Spinner) and the tokens of tokens.css; it invents no look of its own, no inline style and no new colour. A backend-only change raises nothing here."
+
+[[checks]]
+id = "UI-02"
+severity = "blocking"
+text = "Frontend files only: every request a screen makes shows a loading state, an error state with a message the user can act on, and an empty state when there is no data; every action that changes data shows a success notice. A backend-only change raises nothing here."
+
+[[checks]]
+id = "UI-03"
+severity = "advisory"
+text = "Frontend files only: a screen has one PageTitle, its main actions next to it, and a visible hierarchy of title, actions and content."
+
+[[checks]]
+id = "UI-04"
+severity = "advisory"
+text = "Frontend files only: accessibility basics hold: every field has a label and its error text tied to it, the focus order follows the page, and no information is given by colour alone."
+
+[[checks]]
+id = "UI-05"
+severity = "advisory"
+text = "Frontend files only: on-screen texts are natural Japanese in the wording of the design, and the same term names the same thing on every screen."

@@ -7,17 +7,19 @@ dropped, a non-root user, CPU/memory/PID/wall-clock limits, and only the workspa
 Nothing of MasterBA (environment, keys, `.masterba/`, other projects) is ever visible inside.
 """
 
+import datetime as dt
 import fnmatch
 import hashlib
 import io
 import json
 import os
+import re
 import secrets
 import shlex
 import tarfile
 import time
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
@@ -35,6 +37,7 @@ from masterba.impl.sandbox import (
     parse_junit,
 )
 from masterba.impl.stack import StackProfile
+from masterba.models.sandbox_clock import faketime_env
 
 SANDBOX_UID = 1000
 WORKSPACE = "/workspace"
@@ -254,6 +257,29 @@ def _files(root: Path, parts: frozenset[str]) -> Iterator[tuple[PurePosixPath, P
         yield relative, path
 
 
+_SECRET_NAME = re.compile(r"\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:KEY|SECRET|TOKEN))\b")
+_SECRET_FILES = (".ts", ".tsx", ".js", ".mjs", ".py", ".example", ".env", ".yml", ".yaml")
+_SECRET_READ_LIMIT = 200_000
+_SECRET_NAME_LIMIT = 40
+
+
+def app_secret_names(workspace: Path) -> list[str]:
+    """Names of the keys, secrets and tokens the generated app reads (spec 45 section 6).
+
+    Found in `.env.example` and in the source, by their ending: `_KEY`, `_SECRET`, `_TOKEN`.
+    """
+    names: set[str] = set()
+    for relative, path in _files(workspace, SKIPPED_PARTS):
+        if relative.suffix not in _SECRET_FILES and ".env" not in relative.name:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")[:_SECRET_READ_LIMIT]
+        except (OSError, UnicodeDecodeError):
+            continue
+        names.update(_SECRET_NAME.findall(text))
+    return sorted(names)[:_SECRET_NAME_LIMIT]
+
+
 def workspace_archive(workspace: Path, uid: int = SANDBOX_UID) -> bytes:
     """A tar of the workspace owned by the sandbox user; symlinks and build output are left out."""
     buffer = io.BytesIO()
@@ -377,10 +403,17 @@ def coverage_lines(text: str, result_path: str, workspace: str = WORKSPACE) -> d
 class DockerSandbox:
     """Runs the commands of one stack profile in its image."""
 
-    def __init__(self, profile: StackProfile, image: str, engine: Engine) -> None:
+    def __init__(
+        self,
+        profile: StackProfile,
+        image: str,
+        engine: Engine,
+        now: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC),
+    ) -> None:
         self.profile = profile
         self.image = image
         self.engine = engine
+        self.now = now
 
     def _config(
         self,
@@ -443,6 +476,8 @@ class DockerSandbox:
             "JWT_SECRET": secrets.token_hex(32),
             "ADMIN_LOGIN_ID": "admin",
             "ADMIN_PASSWORD": secrets.token_urlsafe(18),
+            # spec 44 10.33: the database of the step is empty and thrown away afterwards
+            "DB_SYNC": "true",
             "FRONTEND_ORIGIN": system.app_url,
             "APP_URL": system.app_url,
             "VITE_API_URL": system.api_url,
@@ -460,10 +495,12 @@ class DockerSandbox:
                 f"( {system.start} ) || {{ tail -n 60 /tmp/*.log 2>/dev/null; exit 1; }}",
                 f"masterba-wait {APP_WAIT_SECONDS} {ready} || {{ tail -n 60 /tmp/*.log; exit 1; }}",
             ]
+        # Spec 44 10.11: the runner's own output is printed last, where the cut keeps it.
         lines += [
-            command,
+            f"( {command} ) > /tmp/step.out 2>&1",
             "s=$?",
             '[ "$s" -eq 0 ] || tail -n 60 /tmp/*.log 2>/dev/null',
+            "cat /tmp/step.out",
             'exit "$s"',
         ]
         return "\n".join(lines)
@@ -507,6 +544,7 @@ class DockerSandbox:
         container: str | None = None
         database: str | None = None
         network: str | None = None
+        clock: dt.datetime | None = None
         try:
             if system:
                 network = name
@@ -518,9 +556,16 @@ class DockerSandbox:
                     f"{name}-db", self._database_config(network, password)
                 )
                 self.engine.start(database)
-                config = self._config(
-                    self.system_command(step), name, limits, network, self.system_env(password)
-                )
+                env = self.system_env(password)
+                # A key the app reads and the sandbox does not set gets a random test value, the
+                # same for the app and for the tests (both read this environment).
+                for secret in app_secret_names(workspace):
+                    env.setdefault(secret, secrets.token_hex(32))
+                # Spec 45 section 6: the system under test runs inside the working hours.
+                clock = limits.clock.resolve(self.now())
+                if clock is not None:
+                    env.update(faketime_env(clock))
+                config = self._config(self.system_command(step), name, limits, network, env)
             else:
                 config = self._config(self.profile.commands[step.value], name, limits)
             container = self.engine.create_container(name, config)
@@ -550,4 +595,5 @@ class DockerSandbox:
             coverage=collected.coverage,
             stdout=cut(stdout),
             stderr=cut(stderr),
+            clock=None if clock is None else clock.isoformat(timespec="seconds"),
         )

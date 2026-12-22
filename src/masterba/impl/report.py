@@ -13,9 +13,11 @@ from typing import Any
 import networkx as nx
 
 from masterba.impl.architecture import Architecture
+from masterba.impl.decision import DECISION_AGENT
 from masterba.impl.paths import layer_of
 from masterba.impl.stack import StackProfile
 from masterba.models import (
+    AutonomousDecision,
     CaseReport,
     CodeIndex,
     CodeKind,
@@ -34,6 +36,7 @@ from masterba.trace_store import (
     get_document,
     known_nodes,
     latest_documents,
+    list_decision_records,
 )
 from masterba.trace_store.graph import build_graph
 
@@ -87,6 +90,35 @@ def _coverage(
     return {k: _mean(v) for k, v in sorted(by_layer.items())}, by_context
 
 
+def autonomous_decisions(
+    store: ProjectStore, run_id: str | None = None, applied: str | None = None
+) -> list[AutonomousDecision]:
+    """The DRs the decision agent made (spec 45 section 2.2), newest first.
+
+    With `run_id`, only those whose source names that run, plus `applied` (the DR the run
+    applied, its trigger).
+    """
+    rows: list[AutonomousDecision] = []
+    for dr in list_decision_records(store):
+        if dr.approver != DECISION_AGENT:
+            continue
+        if run_id is not None and not (
+            (dr.source or "").startswith(f"{run_id}:") or dr.id == applied
+        ):
+            continue
+        rows.append(
+            AutonomousDecision(
+                dr_id=dr.id,
+                status=dr.status.value,
+                description=dr.description,
+                decision=dr.decision,
+                rationale=dr.rationale,
+                source=dr.source,
+            )
+        )
+    return sorted(rows, key=lambda r: r.dr_id, reverse=True)
+
+
 def build_report(
     store: ProjectStore,
     *,
@@ -103,6 +135,8 @@ def build_report(
     tokens_by_model: Mapping[str, int],
     tokens_by_role: Mapping[str, int],
     run_at: dt.datetime,
+    trigger: str | None = None,
+    replanned: Sequence[str] = (),
 ) -> CodeReport:
     """The run's report: results per case and level, coverage, slices, tokens and the RTM."""
     active = [u for u in index.units if u.status is ItemStatus.ACTIVE]
@@ -162,6 +196,8 @@ def build_report(
         tokens_by_model=dict(sorted(tokens_by_model.items())),
         tokens_by_role=dict(sorted(tokens_by_role.items())),
         rtm=rtm,
+        decisions=autonomous_decisions(store, run_id, trigger),
+        replanned=list(replanned),
     )
 
 
