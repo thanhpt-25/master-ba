@@ -134,6 +134,11 @@
           "title": "E2E Root",
           "type": "string"
         },
+        "frontend_kit": {
+          "default": "ui",
+          "title": "Frontend Kit",
+          "type": "string"
+        },
         "frontend_root": {
           "default": "frontend/src",
           "title": "Frontend Root",

@@ -74,6 +74,12 @@ def test_a_failing_it_case_goes_to_the_coder_until_it_and_st_pass(chain: Project
     assert "Cases failed: TC-IT-0001 (failed)" in brief
     assert 'file path="backend/test/it/slice1.it-spec.ts"' in brief
     assert 'file path="frontend/src/api/client.ts"' in brief
+    # spec 46 section 11: the signatures of the kit parts are in a slice brief, not tests or CSS
+    first = models.fakes["std"].calls[0].user.split("## File contents")[-1]
+    assert 'file path="frontend/src/ui/EmptyState.tsx"' in first
+    assert 'file path="frontend/src/ui/Field.tsx"' in first
+    assert 'file path="frontend/src/ui/ui.test.tsx"' not in first
+    assert 'file path="frontend/src/ui/base.css"' not in first
     e2e = models.fakes["light"].calls[3]
     assert e2e.system.startswith("You are the end-to-end test writer")
     assert "TC-ST-0001 [ST]" in e2e.user and 'file path="frontend/src/App.tsx"' in e2e.user
@@ -91,6 +97,7 @@ def test_without_a_frontend_there_is_no_st_step(chain: ProjectStore) -> None:
     assert [step for _, step, _ in sandbox.calls][-1] is IT
     assert ST not in [step for _, step, _ in sandbox.calls]
     assert "frontend/src/App.tsx" not in models.fakes["light"].calls[0].user.split("## File")[-1]
+    assert "frontend/src/ui/Field.tsx" not in models.fakes["std"].calls[0].user.split("## File")[-1]
 
 
 def test_the_e2e_writer_must_cover_every_st_case_in_its_folder(chain: ProjectStore) -> None:

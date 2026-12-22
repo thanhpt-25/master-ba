@@ -306,7 +306,22 @@ def _context_files(ctx: ImplContext, names: Sequence[str], *, tests: bool) -> li
         for p in workspace_files(ctx.workspace)
         if any(p.startswith(x) for x in [*prefixes, *shared])
         or any(p.startswith(root) and "/" not in p[len(root) :] for root in roots)
+        or _is_kit_source(ctx, p)
     ]
+
+
+def _is_kit_source(ctx: ImplContext, path: str) -> bool:
+    """Spec 46 section 11: the signatures of the kit parts are always in a screen's brief."""
+    if not ctx.frontend:
+        return False
+    rules = ctx.profile.workspace
+    folder = f"{rules.frontend_root}/{rules.frontend_kit}/"
+    return (
+        path.startswith(folder)
+        and path.endswith((".ts", ".tsx"))
+        and not path.endswith(".d.ts")
+        and not is_test_file(path)
+    )
 
 
 def _show_rank(ctx: ImplContext, path: str, extra_files: Sequence[str]) -> int:
@@ -314,6 +329,8 @@ def _show_rank(ctx: ImplContext, path: str, extra_files: Sequence[str]) -> int:
     if path in extra_files:
         return 0
     rules = ctx.profile.workspace
+    if _is_kit_source(ctx, path):
+        return 1
     if ctx.frontend:
         root = rules.frontend_root + "/"
         shared = [f"{root}{folder}/" for folder in rules.frontend_shared]
