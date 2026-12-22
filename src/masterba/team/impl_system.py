@@ -88,6 +88,12 @@ COMPILE_EXTRA = 2
 CONTEXT_BUDGET = 40_000
 # Production characters one of the other contexts may take (spec 44 10.18).
 OTHER_BUDGET = 15_000
+# The head of a failing case's message that the digest keeps (spec 44 10.37).
+CASE_DIGEST_CHARS = 700
+# The names an end-to-end test may read from the environment: `process.env.NAME`.
+_ENV_READ = re.compile(
+    r"process\.env\.([A-Za-z_][A-Za-z0-9_]*)|process\.env\[['\"]([^'\"]+)['\"]\]"
+)
 
 
 @dataclass
@@ -102,6 +108,8 @@ class SystemStats:
     # The last IT and ST runs: case id -> result.
     results: dict[str, str] = field(default_factory=dict)
     advisories: list[str] = field(default_factory=list)
+    # Case id -> the head of the runner's message in the last run (spec 44 10.37).
+    failures: dict[str, str] = field(default_factory=dict)
     # The UTC time the last IT or ST step's clock started at, when it was moved (spec 45 s. 6).
     clock: str | None = None
 
@@ -117,6 +125,10 @@ class SystemStats:
             "advisories": list(self.advisories),
             "clock": self.clock,
         }
+
+    def digest(self, ids: Sequence[str]) -> list[str]:
+        """One line per failed case of `ids`: its id and the head of the runner's message."""
+        return [f"{tc}: {self.failures[tc]}" for tc in ids if tc in self.failures]
 
     def advise(self, lines: Sequence[str]) -> None:
         for line in lines:
@@ -353,6 +365,7 @@ def system_brief(
     attempt: int = 0,
     unit_output: str = "",
     feedback: Sequence[str] = (),
+    digest: Sequence[str] = (),
 ) -> str:
     """What the coder sees to fix failing IT or ST cases: their slices, tests and screens."""
     # spec 44 10.19: one group of failing cases (one test file) per attempt, then the next
@@ -372,6 +385,8 @@ def system_brief(
     if unit_output:
         title += f"\n\nUnit cases that already fail, with the runner output:\n{unit_output}"
     lines = _view(ctx, title, named, list(dict.fromkeys(design)))
+    if digest:  # spec 44 10.37: the message of every case of this group, from the report
+        lines += ["## What each of these cases reported", "", *digest, ""]
     tests = [
         p
         for p in _test_layer(ctx)
@@ -482,6 +497,16 @@ def _e2e_problems(ctx: ImplContext, changes: FileChanges) -> list[str]:
     for path in [f.path for f in changes.files] + list(changes.delete):
         if not _under(root, path) or not path.endswith(".ts"):
             problems.append(f"{path}: write only {root}/*.ts files")
+    allowed = set(ctx.profile.workspace.e2e_env)
+    for f in changes.files:
+        names = {a or b for a, b in _ENV_READ.findall(f.content)}
+        unknown = sorted(names - allowed)
+        if unknown:
+            problems.append(
+                f"{f.path} reads {', '.join(unknown)} from the environment; no file defines it. "
+                f"Only {', '.join(sorted(allowed))} exist: create other users through the "
+                "administrator's API"
+            )
     return problems
 
 
@@ -642,7 +667,7 @@ def _review_e2e(
         return
     focus = _ranked_owners(ctx, cases)[:SYSTEM_FOCUS]
     names = list(dict.fromkeys(n for s in focus for n in _contexts_of(ctx.architecture.model, s)))
-    seen = cut("\n".join(feedback), 1500)
+    seen = "\n".join(stats.digest(cases[:5])) or cut("\n".join(feedback), 1500)
     text = (
         "This system test fails against the running app. When the test and the app disagree "
         "on a title, a format or a value the design does not fix, the app is right: correct "
@@ -656,6 +681,19 @@ def _review_e2e(
         _answer(ctx, stats, state, asked, st_ids, extra=_budgeted(ctx, names))
     finally:
         stats.questions = saved
+
+
+def _case_messages(result: SandboxResult, wanted: Sequence[str]) -> dict[str, str]:
+    """Spec 44 10.37: the head of the message of each failing case, for the cases that ran."""
+    out: dict[str, str] = {}
+    for case in result.cases:
+        if case.result not in (TestResult.FAILED, TestResult.ERROR):
+            continue
+        head = " ".join(case.message.split())[:CASE_DIGEST_CHARS] or "(no message in the report)"
+        for tc in case.tc_ids:
+            if tc in wanted and tc not in out:
+                out[tc] = head
+    return out
 
 
 def _run(
@@ -678,6 +716,10 @@ def _run(
             stats.clock = result.clock
         by_tc = result.results_by_tc()
         stats.results.update({tc: str(by_tc.get(tc) or "not run") for tc in wanted})
+        stats.failures = {
+            **{tc: m for tc, m in stats.failures.items() if tc not in wanted},
+            **_case_messages(result, wanted),
+        }
         # Spec 45 section 6: a skipped case is reported, it is not a failure for the coder.
         missing = [
             tc for tc in wanted if by_tc.get(tc) not in (TestResult.PASSED, TestResult.SKIPPED)
@@ -1032,7 +1074,11 @@ def _fix(
     else:
         if ctx.frontend:
             _review_e2e(ctx, stats, state, failing, st_ids, feedback)
-        brief = system_brief(ctx, failing, stats.rotation, unit_output, feedback)
+        group = _groups(ctx, failing)
+        named = group[stats.rotation % len(group)] if group else list(failing)
+        brief = system_brief(
+            ctx, failing, stats.rotation, unit_output, feedback, stats.digest(named)
+        )
         history = history_block(ctx, state.before)
         if history:
             brief += "\n\n" + history

@@ -249,3 +249,35 @@ def test_a_string_ending_in_import_is_not_a_bare_import(tmp_path: Path) -> None:
     )
     found = imports_of(tmp_path, NEST, "e2e/tests/system.e2e.ts")
     assert [i.target for i in found] == ["reflect-metadata", "./setup"]
+
+
+def test_a_controller_may_not_declare_its_own_request_user(tmp_path: Path) -> None:
+    from masterba.impl.code_gates import check_auth_contract
+
+    own = "backend/src/workforce/interface/employee.controller.ts"
+    ident = "backend/src/identity/interface/jwt-auth.guard.ts"
+    paths = write(
+        tmp_path,
+        {
+            own: "type Req = { user?: { userId?: string } };\n",
+            ident: "export interface AuthenticatedRequest { user?: TokenClaims }\n",
+            "backend/src/workforce/interface/ok.controller.ts": (
+                "import { AuthenticatedRequest } from '../../identity/interface/jwt-auth.guard';\n"
+            ),
+            "backend/src/workforce/application/a.ts": "type U = { user: { id: string } };\n",
+        },
+    )
+    report = check_auth_contract(tmp_path, NEST, paths)
+    assert len(report.problems) == 1
+    assert f"{own}:1" in report.problems[0]
+    assert "TokenClaims" in report.problems[0]
+    assert check_auth_contract(tmp_path, FASTAPI, paths).problems == []
+
+
+@pytest.mark.parametrize("profile_id", ["nestjs-react", "fastapi-react"])
+def test_each_scaffold_passes_the_auth_contract(profile_id: str) -> None:
+    from masterba.impl.code_gates import check_auth_contract
+
+    profile = load_profile(STACKS_DIR, profile_id)
+    scaffold = STACKS_DIR / profile_id / "scaffold"
+    assert check_auth_contract(scaffold, profile, workspace_files(scaffold)).problems == []

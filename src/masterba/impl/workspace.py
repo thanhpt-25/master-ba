@@ -143,6 +143,13 @@ CODER = Role("coder", tests_only=False)
 SECRET_TOKEN = re.compile(r"⟦SECRET-\d+⟧")
 
 
+_GUARD_OVERRIDE = re.compile(r"\.?overrideGuard\s*\(|overrideProvider\s*\(\s*APP_GUARD")
+
+
+def _is_it_file(path: str) -> bool:
+    return ".it-spec." in path or "/it/" in path
+
+
 def change_problems(profile: StackProfile, role: Role, changes: FileChanges) -> list[str]:
     problems: list[str] = []
     paths = [f.path for f in changes.files] + list(changes.delete)
@@ -160,6 +167,12 @@ def change_problems(profile: StackProfile, role: Role, changes: FileChanges) -> 
             problems.append(f"{path} is not in a test folder; the test writer writes tests only")
         if not role.tests_only and is_test:
             problems.append(f"{path} is a test file; the coder may not change tests")
+    problems += [
+        f"{f.path} replaces a guard of the application ({match.group().strip()}): sign in "
+        "through the real login and send the token, so the test meets the guard as a user does"
+        for f in changes.files
+        if role.tests_only and _is_it_file(f.path) and (match := _GUARD_OVERRIDE.search(f.content))
+    ]
     problems += [
         f"{f.path} is longer than {MAX_FILE_CHARS} characters"
         for f in changes.files

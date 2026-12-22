@@ -194,3 +194,26 @@ def test_a_masked_secret_token_is_never_written_into_a_file() -> None:
     assert len(problems) == 1 and "⟦SECRET-1⟧" in problems[0] and "process.env" in problems[0]
     ok = FileChanges(files=[FileWrite(path="backend/src/x.ts", content="const n = '⟦PII-1⟧';")])
     assert change_problems(NEST, CODER, ok) == []
+
+
+def test_an_it_test_may_not_replace_the_guard_of_the_application() -> None:
+    # spec 44 10.37: IT meets the real guard, with a token from the real login
+    path = "backend/test/it/staff.it-spec.ts"
+    bad = FileChanges(
+        files=[FileWrite(path=path, content="Test.createTestingModule({}).overrideGuard(G)")]
+    )
+    app = FileChanges(
+        files=[
+            FileWrite(
+                path=path, content="overrideProvider(APP_GUARD).useValue({ canActivate: () => 1 })"
+            )
+        ]
+    )
+    good = FileChanges(files=[FileWrite(path=path, content="await login(app, 'admin')")])
+    assert "replaces a guard" in change_problems(NEST, TEST_WRITER, bad)[0]
+    assert "replaces a guard" in change_problems(NEST, TEST_WRITER, app)[0]
+    assert change_problems(NEST, TEST_WRITER, good) == []
+    unit = FileChanges(
+        files=[FileWrite(path="backend/test/unit/staff/a.spec.ts", content="x.overrideGuard(G)")]
+    )
+    assert change_problems(NEST, TEST_WRITER, unit) == []

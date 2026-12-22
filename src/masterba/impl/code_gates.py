@@ -452,6 +452,35 @@ def _ts_long_functions(text: str) -> list[tuple[str, int]]:
     return out
 
 
+_OWN_USER_SHAPE = re.compile(r"\buser\??\s*:\s*\{")
+
+
+def check_auth_contract(workspace: Path, profile: StackProfile, paths: Iterable[str]) -> GateReport:
+    """Spec 44 10.37: a controller reads the claims the token carries, not a shape of its own."""
+    report = GateReport()
+    if "typescript" not in profile.languages:
+        return report
+    for path in paths:
+        file = workspace / path
+        if (
+            layer_of(profile, path) is not Layer.INTERFACE
+            or "/identity/" in path
+            or not path.endswith(".ts")
+            or not file.is_file()
+        ):
+            continue
+        for number, line in enumerate(
+            file.read_text(encoding="utf-8", errors="replace").splitlines(), 1
+        ):
+            if _OWN_USER_SHAPE.search(line):
+                report.problems.append(
+                    f"{path}:{number}: a shape of its own for the request user; use "
+                    "AuthenticatedRequest and TokenClaims of the identity context (sub, loginId, "
+                    "roles), so the controller reads only what the token carries"
+                )
+    return report
+
+
 def check_size(workspace: Path, profile: StackProfile, paths: Iterable[str]) -> GateReport:
     """Long files and functions: a refactor signal for the reviewer, never a failure."""
     report = GateReport()
@@ -476,6 +505,7 @@ __all__ = [
     "GateReport",
     "Import",
     "allowed_packages",
+    "check_auth_contract",
     "check_coverage",
     "check_imports",
     "check_secrets",

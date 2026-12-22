@@ -29,10 +29,16 @@ Return your result only by calling the tool you are given (`submit_tests` for te
    `process.env.ADMIN_LOGIN_ID` and `process.env.ADMIN_PASSWORD`, as the scaffold's login test
    does; create the data a case needs through the screens (or the API at
    `process.env.VITE_API_URL` with the token from `POST /auth/login`), never by hand in the
-   database.
+   database. At the start only the administrator exists: a case that needs another user (an
+   employee, a department head) creates it through the administrator's API in a helper and
+   signs in with it. Read no other environment variable than `APP_URL`, `VITE_API_URL`,
+   `ADMIN_LOGIN_ID` and `ADMIN_PASSWORD`: nothing defines the others, and the change is refused.
 4. Find elements by what a user sees: `getByRole`, `getByLabel`, `getByText` with the Japanese
    labels of the screens in the frontend files. Never use CSS classes or generated ids. Wait with
-   `expect(...).toBeVisible()`, never with fixed sleeps.
+   `expect(...).toBeVisible()`, never with fixed sleeps. Always pass `exact: true` to `getByLabel`,
+   `getByText` and to the `name` of `getByRole`: without it `氏名` also matches `氏名カナ` and the
+   test fails in strict mode. Give a file to `setInputFiles` as
+   `{ name, mimeType, buffer: Buffer.from(text, 'utf8') }`, never as a `Uint8Array`.
 5. The system may run on a moved clock (the project's working hours) while the browser keeps
    the real time. Import `test` and `expect` from `../support/base` (never `test` from
    `@playwright/test`): it gives every page the time of the test runner, which is the system's
