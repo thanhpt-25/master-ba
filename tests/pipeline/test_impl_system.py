@@ -848,3 +848,43 @@ def test_an_e2e_test_may_read_only_the_variables_the_stack_names() -> None:
     assert len(problems) == 1
     assert "EMPLOYEE_LOGIN_ID, HR_PASSWORD" in problems[0]
     assert "ADMIN_LOGIN_ID" in problems[0]
+
+
+def test_a_text_upload_buffer_is_rewritten_and_a_uint8array_is_refused(tmp_path: Path) -> None:
+    from masterba.impl.stack import STACKS_DIR, load_profile
+    from masterba.team.impl_system import _e2e_problems, use_buffer_uploads
+
+    profile = load_profile(STACKS_DIR, "nestjs-react")
+    root = tmp_path / profile.workspace.e2e_root
+    root.mkdir(parents=True)
+    file = root / "csv.e2e.ts"
+    file.write_text(
+        "await page.setInputFiles('x', { name: 'a.csv', mimeType: 'text/csv', "
+        "buffer: new TextEncoder().encode(content) });\n",
+        encoding="utf-8",
+    )
+    ctx = SimpleNamespace(profile=profile, workspace=tmp_path)
+    assert use_buffer_uploads(ctx) == [f"{profile.workspace.e2e_root}/csv.e2e.ts"]  # type: ignore[arg-type]
+    assert "buffer: Buffer.from(content, 'utf8')" in file.read_text(encoding="utf-8")
+    bad = FileChanges(
+        files=[
+            FileWrite(
+                path=f"{profile.workspace.e2e_root}/x.e2e.ts",
+                content="setInputFiles({ buffer: new Uint8Array([1]) })",
+            )
+        ]
+    )
+    problems = _e2e_problems(ctx, bad)  # type: ignore[arg-type]
+    assert any("Buffer.from" in p for p in problems)
+
+
+def test_the_contract_gate_sweeps_files_nobody_touched(tmp_path: Path) -> None:
+    from masterba.impl.stack import STACKS_DIR, load_profile
+    from masterba.team.impl_system import _contract_problems
+
+    profile = load_profile(STACKS_DIR, "nestjs-react")
+    controller = tmp_path / "backend/src/staff/interface/staff.controller.ts"
+    controller.parent.mkdir(parents=True)
+    controller.write_text("interface R { user?: { userId?: unknown } }\n", encoding="utf-8")
+    ctx = SimpleNamespace(profile=profile, workspace=tmp_path)
+    assert _contract_problems(ctx)  # type: ignore[arg-type]
