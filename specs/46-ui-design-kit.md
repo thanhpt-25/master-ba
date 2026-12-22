@@ -1,6 +1,6 @@
 # Spec 46: UI design kit and visual gate for generated frontends
 
-Status: 46.1 built (kit and conventions); 46.2 and 46.3 open. Written after RUN-0025, which ended with every screen as unstyled HTML.
+Status: 46.1 built (kit and conventions); 46.2 built (section 10); 46.3 open. Written after RUN-0025, which ended with every screen as unstyled HTML.
 
 ## 1. Finding
 
@@ -73,3 +73,20 @@ Both React scaffolds (`nestjs-react`, `fastapi-react`) get the same `frontend/sr
 - `conventions.md` of both stacks gets the rules of section 3 (kit parts only, no inline `style`, tokens only, loading, error and empty states, labelled fields, success notices) and says that `App.tsx` keeps a `nav` array with one entry per screen.
 - `[workspace] refresh` lists the kit files, so a resumed project that already has code receives them (the coder's own `App.tsx` and `main.tsx` are not touched; 46.2 makes the gate ask for the stylesheet import).
 - Tests: `ui/ui.test.tsx` covers every part (frontend coverage of the scaffold stays high); the stack tests check that both scaffolds have the same kit files.
+
+## 10. The `ui` gate and the UI checklist of PR 46.2
+
+**Where it applies.** The gate is `check_ui(workspace, profile, paths)` in `impl/ui_gate.py`. It acts only on a workspace that has the kit (`<frontend_root>/ui/index.ts`), so a stack without a kit, or a backend-only slice, is never blocked. It looks at the touched files under `<frontend_root>`, except the kit folder `ui/` and test files. `_gates` of the slice loop calls it, so the slices and the system step get it with the other gates; problems block like the other gates, advisories go to the reviewer and the report.
+
+**Blocking problems** (each message names file, line and what to use instead):
+
+1. `main.tsx` (when the slice touched any frontend file) does not import `./ui/tokens.css` and `./ui/base.css`.
+2. An inline `style=` attribute in a `.tsx` file.
+3. A raw `<table>` or `<button>` element outside the kit (use `Table`, `Button`); a raw `<input>` outside the kit unless it is `type="hidden"` (use `Field`). A raw `<select>` or `<textarea>` is allowed only in a file that imports `Field` (it is the `control` of a `Field`).
+4. A colour literal (`#rgb`, `#rrggbb`, `rgb(`, `hsl(`) in a `.css` file or a `.tsx` string outside the kit: colours come from the tokens (`var(--color-*)`).
+
+**Advisories** (heuristics, never blocking): a screen file (`*Page.tsx`, `*Screen.tsx`, `*View.tsx`) that fetches data but uses none of `Spinner`, `Notice` or `EmptyState`/`Table` (no loading, error or empty branch); a screen file that imports nothing from the kit; a `.tsx` file without a `Field` that renders `<label>` text next to a raw control.
+
+**Checklist `impl-ui`** (`skills/qa-review/checklists/impl-ui.toml`, stage `IMPL_UI`, added to the review checklists next to `impl-ddd` and `impl-security`; every check says it applies to frontend files only, so a backend diff raises none): `UI-01` the screen uses the kit parts and tokens and invents no look (blocking); `UI-02` every request shows a loading, an error and an empty state, and every action that changes data shows a success notice (blocking); `UI-03` one `PageTitle` per screen and a visual hierarchy of title, actions and content (advisory); `UI-04` accessibility basics: labelled fields, error text tied to its field, focus order, no information by colour alone (advisory); `UI-05` the texts are natural Japanese in the design's wording and the same term is used for the same thing (advisory). The blocking ones reach the coder's first brief through `review_rules`, like the other blocking checks.
+
+**Tests.** Gate unit tests per rule with a tmp workspace (a clean kit-using screen passes; each violation fails with its message; a stack without a kit and a backend-only change are never blocked); a loop test that a blocking `ui` problem goes back to the coder; the checklist loads and its blocking checks appear in `review_rules`.
