@@ -696,6 +696,14 @@ Rules:
 
 Tests: the writer's note is in the coder's feedback of the next attempt; a controller with its own `user` type that nobody touched blocks the end of the step; the CSV buffer is rewritten; an e2e change with a `Uint8Array` buffer is refused; the digest heading is present when the group has no entry.
 
+### 10.39 Test data satisfies the input rules of the design (PR 44.44)
+
+Finding of RUN-0025 on a copy (2026-12-23), after 10.38: the 401 group was gone and 14 ST cases stopped at 「氏名は全角で入力してください」: the helper that creates an employee through the API built the name from an ASCII prefix, a timestamp and a random number, and the design (and so the app) demands full-width characters. The runner message reached the e2e writer, but its rules said nothing about generated data.
+
+Rule: `agents/impl-e2e-writer.md` says that every value a test generates (names, codes, e-mail addresses, dates, amounts) satisfies the input rules of the design for its field: its character class, length and format. A suffix that keeps a value unique is made of characters the field allows (for a full-width name, full-width digits or kana), and a test that gets an input-rule message from the app changes its data, not the app.
+
+Tests: the prompt carries the rule (a prompt-content test).
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
