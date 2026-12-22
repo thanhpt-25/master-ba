@@ -63,6 +63,10 @@ class WorkspaceRules(FrozenModel):
     frontend_kit: str = "ui"
     # Where the end-to-end writer puts the Playwright tests of the ST cases.
     e2e_root: str = "e2e/tests"
+    # The only environment variables an end-to-end test may read (spec 44 10.37).
+    e2e_env: list[str] = Field(
+        default_factory=lambda: ["APP_URL", "VITE_API_URL", "ADMIN_LOGIN_ID", "ADMIN_PASSWORD"]
+    )
     # Scaffold files a resume copies over the workspace's (test configuration, spec 44 10.12).
     refresh: list[str] = Field(default_factory=list)
 

@@ -659,6 +659,25 @@ Decision of the owner (2026-12-21): the test writer must add IT cases whenever t
 - IT then runs again. A new test that fails goes to the coder like any failing case, so a test that finds a hole that is still open makes the coder close it; the step cannot end before IT is green.
 - The question is asked once for each round of blockers and does not count in the quota of the coder's questions.
 
+### 10.37 Why 47 of 50 ST cases failed, and what the team could not see (PR 44.42)
+
+Finding of RUN-0025 on a copy (2026-12-22), after UT and IT were nearly green: ST stayed at 3 of 50 for six rounds. The causes were five, four of them in the harness and not in the code:
+
+1. **The e2e writer saw four errors out of 47.** It was asked about a failing group with the last 1500 characters of the runner output; the coder's memory of earlier rounds kept the last 600 characters of each output. Both are the tail, so the cases that failed first were never shown.
+2. **The tests were written without a rule for the runner**: `getByLabel('氏名')` matches `氏名カナ` too (strict mode violation), and a CSV was given to `setInputFiles` as a `Uint8Array`, which that call reads as base64.
+3. **The tests read accounts that do not exist.** Only the administrator is seeded; the cases that need an employee or a department head read `EMPLOYEE_LOGIN_ID`, an environment variable no file defines.
+4. **IT did not meet the real guard.** The test writer replaced the application guard with a fake that attached a user, so the controllers read `request.user.userId` while the token carries `sub`, `loginId` and `roles`: seventeen ST cases got 401 although every IT case passed.
+
+Rules:
+
+- **Digest of failures.** The step keeps, for every case that failed in its last run, one entry: the case id and the head of the runner's message for that case (JUnit, at most `CASE_DIGEST_CHARS = 700` characters). `system_brief` lists the entries of the cases of the group it shows, and the question to the e2e writer carries the entries of its cases (at most five) instead of the tail of the output. A case with no message says so.
+- **Rules for the e2e writer** (`agents/impl-e2e-writer.md`): `getByLabel`, `getByText` and `getByRole` with a name always take `exact: true`; a file is given to `setInputFiles` as `{ name, mimeType, buffer: Buffer.from(text, 'utf8') }`; only the administrator exists at the start, so a case that needs another user creates it through the administrator's API in a helper and signs in with it; a test reads only the environment variables the stack names.
+- **Gate on environment variables.** A change of the e2e writer is refused when a file reads `process.env.<NAME>` and the name is not in `WorkspaceRules.e2e_env` (default `APP_URL`, `VITE_API_URL`, `ADMIN_LOGIN_ID`, `ADMIN_PASSWORD`), with the list in the message.
+- **IT meets the real guard.** A change of the test writer is refused when a file under an IT folder replaces a guard (`overrideGuard(`, `overrideProvider(APP_GUARD`) or builds a request user by hand; the message says to sign in through the real login and send the token. The conventions say the same.
+- **Auth contract gate** (TypeScript stacks): a touched file of the interface layer outside `identity` that declares its own shape for `request.user` (`user?: {` or `user: {`) is a problem: use `AuthenticatedRequest` and `TokenClaims` of `identity`, so a controller cannot read a claim the token does not carry.
+
+Tests: the digest holds the head of each message and no more than the limit; the e2e question carries it; a file that reads an unknown variable, an IT file that overrides the guard and a controller with its own `user` type are refused, and the scaffold passes every gate.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.

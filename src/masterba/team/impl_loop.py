@@ -30,6 +30,7 @@ from masterba.impl.agents import (
 from masterba.impl.architecture import Architecture
 from masterba.impl.code_gates import (
     GateReport,
+    check_auth_contract,
     check_coverage,
     check_imports,
     check_secrets,
@@ -722,6 +723,7 @@ def _gates(ctx: ImplContext, state: _SliceState) -> GateReport:
         check_trace(workspace, profile, touched, set(ctx.design_lines), domain_refs, state.before)
     )
     report.extend(check_secrets(workspace, profile, touched))
+    report.extend(check_auth_contract(workspace, profile, touched))
     report.extend(check_size(workspace, profile, touched))
     report.extend(check_ui(workspace, profile, touched))
     report.extend(check_scope(workspace, profile, touched, state.before, ctx.scope))

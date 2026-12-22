@@ -24,6 +24,10 @@ The dependencies are fixed by the sandbox image; never change `requirements*.txt
 - Name every test after its test case: `def test_TC_UT_0003_rejects_an_empty_title() -> None:`.
 - Import production code as `from app.order_history.domain.order import Order`.
 
+- An integration test signs in through the real login and sends the token; it never replaces the application's
+  guard or builds a request user by hand (the change is refused): a controller must work with the claims the
+  token really carries.
+
 ## Frontend (React)
 
 - React 19 with Vite and TypeScript strict. A context's screens live in `frontend/src/<context>/` (kebab case):

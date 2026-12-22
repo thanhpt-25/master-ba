@@ -129,6 +129,13 @@
           "title": "Domain Packages",
           "type": "array"
         },
+        "e2e_env": {
+          "items": {
+            "type": "string"
+          },
+          "title": "E2E Env",
+          "type": "array"
+        },
         "e2e_root": {
           "default": "e2e/tests",
           "title": "E2E Root",

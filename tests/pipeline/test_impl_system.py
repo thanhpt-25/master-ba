@@ -796,3 +796,55 @@ def test_a_fixed_access_blocker_comes_with_an_it_test_that_must_pass(chain: Proj
     question = models.fakes["light"].calls[-1].user
     assert "widens a guard" in question and "forbidden role gets 403" in question
     assert "Closed" in (chain.path / "code" / "workspace" / FIX).read_text()
+
+
+def test_the_digest_holds_the_head_of_each_failed_case_message() -> None:
+    from masterba.impl.sandbox import CaseOutcome
+    from masterba.models.enums import TestResult
+    from masterba.team.impl_system import CASE_DIGEST_CHARS, SystemStats, _case_messages
+
+    def case(name: str, result: TestResult, message: str) -> CaseOutcome:
+        return CaseOutcome(
+            name=name, classname="st", result=result, message=message, tc_ids=(name[:10],)
+        )
+
+    outcome = SandboxResult(
+        step=ST,
+        exit_code=1,
+        cases=(
+            case("TC-ST-0001 a", TestResult.FAILED, "strict mode violation:\n  getByLabel('氏名')"),
+            case("TC-ST-0002 b", TestResult.PASSED, ""),
+            case("TC-ST-0003 c", TestResult.ERROR, "x" * 5000),
+            case("TC-ST-0004 d", TestResult.FAILED, ""),
+            case("TC-ST-0009 z", TestResult.FAILED, "not wanted"),
+        ),
+    )
+    ids = ["TC-ST-0001", "TC-ST-0002", "TC-ST-0003", "TC-ST-0004"]
+    found = _case_messages(outcome, ids)
+    assert found["TC-ST-0001"] == "strict mode violation: getByLabel('氏名')"
+    assert "TC-ST-0002" not in found and "TC-ST-0009" not in found
+    assert len(found["TC-ST-0003"]) == CASE_DIGEST_CHARS
+    assert found["TC-ST-0004"] == "(no message in the report)"
+    stats = SystemStats(failures=found)
+    assert stats.digest(["TC-ST-0004", "TC-ST-0002", "TC-ST-0001"]) == [
+        "TC-ST-0004: (no message in the report)",
+        "TC-ST-0001: strict mode violation: getByLabel('氏名')",
+    ]
+
+
+def test_an_e2e_test_may_read_only_the_variables_the_stack_names() -> None:
+    from masterba.impl.stack import STACKS_DIR, load_profile
+    from masterba.team.impl_system import _e2e_problems
+
+    ctx = SimpleNamespace(profile=load_profile(STACKS_DIR, "nestjs-react"))
+    path = "e2e/tests/staff.e2e.ts"
+
+    def refused(text: str) -> list[str]:
+        return _e2e_problems(ctx, FileChanges(files=[FileWrite(path=path, content=text)]))  # type: ignore[arg-type]
+
+    ok = "const id = process.env.ADMIN_LOGIN_ID ?? 'admin'; process.env['APP_URL']"
+    assert refused(ok) == []
+    problems = refused("signIn(process.env.EMPLOYEE_LOGIN_ID, process.env['HR_PASSWORD'])")
+    assert len(problems) == 1
+    assert "EMPLOYEE_LOGIN_ID, HR_PASSWORD" in problems[0]
+    assert "ADMIN_LOGIN_ID" in problems[0]

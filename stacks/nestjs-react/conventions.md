@@ -14,6 +14,8 @@ The dependencies are fixed by the sandbox image; never change a `package.json` o
 - `infrastructure/`: TypeORM entities (`*.orm-entity.ts`) and repository implementations (`typeorm-*.repository.ts`).
 - `interface/`: controllers, DTOs, the context's Nest module (`<context>.module.ts`), imported by `backend/src/app.module.ts`.
 - Every route needs a valid JWT unless it is marked `@Public()` (`backend/src/identity/interface/public.decorator.ts`).
+- A controller reads the signed-in user only as `AuthenticatedRequest.user` of `identity/interface/jwt-auth.guard.ts`
+  (`TokenClaims`: `sub`, `loginId`, `roles`); it declares no shape of its own for `request.user`.
 - File names are kebab case; classes PascalCase.
 
 ## Tests
@@ -23,6 +25,10 @@ The dependencies are fixed by the sandbox image; never change a `package.json` o
 - Integration tests: `backend/test/it/*.it-spec.ts` (PostgreSQL through TypeORM; they run after the last slice).
 - Name every test after its test case: `it('TC-UT-0003 rejects an empty title', ...)`; a `describe` may group them.
 - Import production code with relative paths, e.g. `../../../src/order-history/domain/order`.
+
+- An integration test signs in through the real login and sends the token; it never replaces the application's
+  guard or builds a request user by hand (the change is refused): a controller must work with the claims the
+  token really carries.
 
 ## Frontend (React)
 
