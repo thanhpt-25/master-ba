@@ -98,6 +98,29 @@ def test_remove_marks_the_item_removed_and_its_number_is_never_reused(chain: Pro
     assert max_item_number(added.content) == 5
 
 
+def test_an_add_drops_the_citations_the_writer_set(chain: ProjectStore) -> None:
+    _, content = get_document(chain, SRS)
+    assert isinstance(content, SrsContent)
+    ctx = context(chain, SRS, DocType.SRS)
+    added = apply_patch(
+        content,
+        patch(
+            op(
+                "add",
+                kind="functional",
+                statement="The system shall export orders.",
+                derives_from=["REQ-0004"],
+                requirement_id="REQ-0004",
+                kb_citations=[{"chunk_ref": "KB-0001#chunk.1"}],
+            )
+        ),
+        ctx,
+        reqs(chain),
+    )
+    assert isinstance(added.content, SrsContent)
+    assert added.content.items[-1].kb_citations == []
+
+
 def test_adding_a_brd_item_creates_the_next_requirement(chain: ProjectStore) -> None:
     _, content = get_document(chain, BRD)
     assert isinstance(content, BrdContent)
@@ -185,16 +208,6 @@ def test_a_new_test_case_gets_the_next_test_id_and_the_documents_level(chain: Pr
             # A revision gets no knowledge block, so it may not set unchecked citations.
             op("update", f"{SRS}#item.1", kb_citations=[{"chunk_ref": "KB-0001#chunk.1"}]),
             "cannot change ['kb_citations']",
-        ),
-        (
-            op(
-                "add",
-                kind="functional",
-                statement="s",
-                derives_from=["REQ-0001"],
-                kb_citations=[{"chunk_ref": "KB-0001#chunk.1"}],
-            ),
-            "assigned by the system",
         ),
         (op("update", f"{SRS}#item.1"), "cannot change"),
         (op("update", f"{SRS}#item.1", kind="loud"), "operation 1 (update)"),

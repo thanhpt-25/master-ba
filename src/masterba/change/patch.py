@@ -128,7 +128,10 @@ def _next_test_number(items: list[PayloadItem]) -> int:
     return max(numbers, default=0) + 1
 
 
-_SYSTEM_FIELDS = {"item_id", "status", "test_id", "level", "kb_citations"}
+_SYSTEM_FIELDS = {"item_id", "status", "test_id", "level"}
+# A patch has no knowledge block: citations an `add` sets cannot be checked, so they are dropped
+# (spec 38 section 7).
+_DROPPED_FIELDS = {"kb_citations"}
 
 
 class _Applier:
@@ -162,7 +165,9 @@ class _Applier:
             return
         ctx = self.ctx
         item_id = f"{ctx.doc_id}#item.{self.next_number}"
-        data: dict[str, Any] = {k: v for k, v in op.fields.items() if k != "category"}
+        data: dict[str, Any] = {
+            k: v for k, v in op.fields.items() if k != "category" and k not in _DROPPED_FIELDS
+        }
         data["item_id"] = item_id
         category = op.fields.get("category", ReqCategory.FUNCTIONAL.value)
         if ctx.doc_type is DocType.BRD:
