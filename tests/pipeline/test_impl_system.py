@@ -836,7 +836,9 @@ def test_an_e2e_test_may_read_only_the_variables_the_stack_names() -> None:
     from masterba.impl.stack import STACKS_DIR, load_profile
     from masterba.team.impl_system import _e2e_problems
 
-    ctx = SimpleNamespace(profile=load_profile(STACKS_DIR, "nestjs-react"))
+    ctx = SimpleNamespace(
+        profile=load_profile(STACKS_DIR, "nestjs-react"), workspace=Path("/nonexistent-workspace")
+    )
     path = "e2e/tests/staff.e2e.ts"
 
     def refused(text: str) -> list[str]:

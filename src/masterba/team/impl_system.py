@@ -23,6 +23,7 @@ from masterba.impl.agents import (
 )
 from masterba.impl.code_gates import check_auth_contract, hashes, snapshot
 from masterba.impl.docker_sandbox import SandboxUnavailableError
+from masterba.impl.e2e_routes import app_routes, route_problems, route_table
 from masterba.impl.paths import is_junk, layer_of
 from masterba.impl.review import (
     MAX_REVIEW_ROUNDS,
@@ -209,6 +210,17 @@ def _view(ctx: ImplContext, title: str, cases: Sequence[str], design: Sequence[s
 def e2e_brief(ctx: ImplContext, extra: Sequence[str] = ()) -> str:
     """What the end-to-end writer sees: the ST cases, the screens and the frontend."""
     lines = _view(ctx, "## System test cases (ST)", level_ids(ctx, Level.ST), _screens(ctx))
+    routes = route_table(ctx.workspace, ctx.profile, workspace_files(ctx.workspace))
+    if routes:  # spec 44 10.43: the routes and roles the test may call, from the code itself
+        lines += [
+            "## Routes of the application",
+            "",
+            "A test calls only these routes and signs in with an account whose role the route "
+            "names.",
+            "",
+            *routes,
+            "",
+        ]
     config = [
         p for p in workspace_files(ctx.workspace) if p.startswith("e2e/") and "/" not in p[4:]
     ]
@@ -520,7 +532,10 @@ def _e2e_problems(ctx: ImplContext, changes: FileChanges) -> list[str]:
         if not _under(root, path) or not path.endswith(".ts"):
             problems.append(f"{path}: write only {root}/*.ts files")
     allowed = set(ctx.profile.workspace.e2e_env)
+    known = app_routes(ctx.workspace, ctx.profile, workspace_files(ctx.workspace))
     for f in changes.files:
+        if f.path.endswith(".ts"):
+            problems += route_problems(f.path, f.content, known)  # spec 44 10.42
         if _BAD_UPLOAD.search(f.content):
             problems.append(
                 f"{f.path}: give setInputFiles a buffer made with Buffer.from(text, 'utf8'), "
@@ -696,6 +711,8 @@ def _review_e2e(
     focus = _ranked_owners(ctx, cases)[:SYSTEM_FOCUS]
     names = list(dict.fromkeys(n for s in focus for n in _contexts_of(ctx.architecture.model, s)))
     seen = "\n".join(stats.digest(cases[:5])) or cut("\n".join(feedback), 1500)
+    if unknown := _existing_route_problems(ctx):  # spec 44 10.42
+        seen += "\n" + "\n".join(unknown[:MAX_ROUTE_LINES])
     text = (
         "This system test fails against the running app. When the test and the app disagree "
         "on a title, a format or a value the design does not fix, the app is right: correct "
@@ -709,6 +726,20 @@ def _review_e2e(
         return cut(_answer(ctx, stats, state, asked, st_ids, extra=_budgeted(ctx, names)), 1200)
     finally:
         stats.questions = saved
+
+
+MAX_ROUTE_LINES = 8
+
+
+def _existing_route_problems(ctx: ImplContext) -> list[str]:
+    """Spec 44 10.42: calls of the e2e files already in the workspace to routes nobody has."""
+    known = app_routes(ctx.workspace, ctx.profile, workspace_files(ctx.workspace))
+    out: list[str] = []
+    for rel in _e2e_files(ctx):
+        if rel.endswith(".ts"):
+            text = (ctx.workspace / rel).read_text(encoding="utf-8", errors="replace")
+            out += route_problems(rel, text, known)
+    return out
 
 
 def _case_messages(result: SandboxResult, wanted: Sequence[str]) -> dict[str, str]:
