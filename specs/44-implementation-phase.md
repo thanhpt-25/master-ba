@@ -736,6 +736,14 @@ First rule of the shift (more follow, each in its own PR: a smoke ST per screen 
 
 Tests: a call to a missing route is refused and names routes of the same first segment; a route with a prefix or a parameter matches; an application without routes is not checked; the question to the e2e writer carries the problems of the existing files.
 
+### 10.43 The e2e writer is given the routes and roles of the application (PR 44.47)
+
+Finding of RUN-0025 on a copy (2026-12-23), the second half of the shift left: the first brief of the e2e writer held the ST cases, the screens and the frontend, but no backend file, so it invented `POST /auth/users`, and it opened the department head's list as the administrator because nothing told it that `GET /manager/employees` needs `DEPARTMENT_MANAGER`. 10.42 refuses the invented route after the fact; this gives the writer the truth before it writes.
+
+Rule: `e2e_brief` has a section "## Routes of the application" with one line per route of the production code: `METHOD /path (roles: A, B)`. The roles are those of the role decorators (`@RequireRoles(...)`, `@Roles(...)`) on the route or its controller class; a route with none shows `(no role named)`. The section is built from the files, so it follows every change of the coder, and it is left out when the application declares no route. A short line in the prompt says that a test calls only these routes and signs in with an account that has a role the route names.
+
+Tests: the table has the method, the full path and the roles of a route (decorator on the route, on the class, none); the brief of the e2e writer contains it.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
