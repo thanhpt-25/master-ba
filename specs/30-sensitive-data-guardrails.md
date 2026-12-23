@@ -116,3 +116,5 @@ API `POST /api/projects/{pid}/settings/guard` with `{pii_masking, masking_terms}
 ## Addendum (2026-12-23): one password, one token
 
 A credential found in escaped JSON (`password=\"Pw...\"`) used to carry the escape and the quotes in its value, so the same password in prose got another token, and a reviewer saw two different secrets that no writer could make equal (RUN-0039, Q-0131). The value of a credential now excludes leading quotes and backslashes and trailing quotes, punctuation and backslashes.
+
+A secret value that the rules found anywhere in a text is also masked at every other place of the same text (with a letter or digit boundary), even where no rule finds it: a wrong password in 「」 in the steps of a test case has no `password=` before it, but its twin in the expected result has (RUN-0040, Q-0132).
