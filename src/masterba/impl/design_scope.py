@@ -37,6 +37,7 @@ MIN_CODE = 3
 # Spec 44 10.33: error and status codes are quoted next to role words too; they are not roles.
 _NOT_A_ROLE = re.compile(
     r"^(?:FORBIDDEN|UNAUTHORIZED|CONFLICT|ERROR)$"
+    r"|^(?:INVALID|UNKNOWN|MISSING)_"  # spec 44 10.45
     r"|_(?:FORBIDDEN|DENIED|DENY|UNAUTHORIZED|INVALID|REQUIRED|EXPIRED|NOT_FOUND|ERROR|FAILED|CONFLICT)$"
 )
 
