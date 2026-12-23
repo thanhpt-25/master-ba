@@ -782,6 +782,14 @@ Rules:
 
 Tests: a compile error printed with colour codes is read as a load failure (no "already passes" for its cases) and `failure_text` shows it without codes; the first "already passes" asks the writer again, the second equal one ends the red step; a case that fails, or a file that does not load, never takes the confirmed path.
 
+### 10.48 One refusal behind most ST failures is a design gap (PR 44.52)
+
+Finding of RUN-0025 on a copy (2026-12-23): after the account change of 10.44 the seed account held only the system administrator role, and the design lets that role call nothing but the account route. The e2e setup logs in as that account to create departments, positions and employees, so 47 of 50 failing ST cases carried the same refusal ("この操作を行う権限がありません") from the setup. The coder cannot fix it without loosening an access rule, the design does not say which account may prepare the master data, and the ST count fell from 10 to 2. The coder fix loop spent its rounds on it and the run reached no stop that the decision agent could settle.
+
+Rule: after IT and ST ran, when at least 10 ST cases ran, at least half of them fail, and **70 % or more of the failing ST cases** carry the same permission refusal (the same message head with a refusal word: 403, forbidden, permission, 権限, 認可), the system step stops before the coder is asked to fix anything, with a reason that is not one of section 4 of spec 45: `system: design gap: N of M ST cases are refused with "<message>" in the same call; the design does not say which account may do it`. The text adds the question to settle: which role or seed account may perform the setup the tests need (for example the first account of the role that owns that data), without loosening an access rule of a requirement. The decision agent may settle it with a DR like any design gap; the DR re-runs only the affected slices (10.3).
+
+Tests: 12 failing ST cases of 14 with one 403 message stop with a settleable reason; the same count with different messages, fewer than 10 ST cases, or a message without a refusal word do not.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
