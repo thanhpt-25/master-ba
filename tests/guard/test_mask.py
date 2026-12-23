@@ -89,3 +89,12 @@ def test_a_password_gets_one_token_in_escaped_json_and_in_prose() -> None:
     masked = masker.mask('{"input": "password=\\"Pw-Abc123xyz\\""} and password=Pw-Abc123xyz')
     assert masked.count("⟦SECRET-1⟧") == 2
     assert "SECRET-2" not in masked
+
+
+def test_a_secret_found_once_is_masked_where_no_rule_finds_it() -> None:
+    masker = Masker()
+    masked = masker.mask("wrong 「Abcdefghij1」 is refused; password=Abcdefghij1 is the right one")
+    assert masked.count("⟦SECRET-1⟧") == 2
+    assert "Abcdefghij1" not in masked
+    # a longer string that merely contains the value is left alone
+    assert masker.mask("Abcdefghij12") == "Abcdefghij12"

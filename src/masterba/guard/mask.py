@@ -35,7 +35,29 @@ class Masker:
             self._restorable.add(token)
         return token
 
+    def _known_secrets(self, text: str) -> str:
+        """A secret found once is masked everywhere in the text, where no rule finds it too.
+
+        A wrong password written inside 「」 has no `password=` before it, so only its twin in
+        another sentence was masked and a reviewer could not match the two (RUN-0040).
+        """
+        values = sorted(
+            (v for v, t in self._tokens.items() if t not in self._restorable and v in text),
+            key=len,
+            reverse=True,
+        )
+        for value in values:
+            text = re.sub(
+                rf"(?<![A-Za-z0-9]){re.escape(value)}(?![A-Za-z0-9])",
+                lambda _m, t=self._tokens[value]: t,  # type: ignore[misc]
+                text,
+            )
+        return text
+
     def _replace(self, text: str, keep: bool) -> str:
+        return self._known_secrets(self._replace_found(text, keep))
+
+    def _replace_found(self, text: str, keep: bool) -> str:
         findings = find(text, self.terms)
         if not findings:
             return text
