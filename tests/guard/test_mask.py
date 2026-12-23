@@ -82,3 +82,10 @@ def test_a_placeholder_with_a_digit_in_its_label_is_restored() -> None:
     masked = masker.mask("curl http://127.0.0.1:3000/health")
     assert "⟦IPV4-1⟧" in masked
     assert masker.unmask(masked) == "curl http://127.0.0.1:3000/health"
+
+
+def test_a_password_gets_one_token_in_escaped_json_and_in_prose() -> None:
+    masker = Masker()
+    masked = masker.mask('{"input": "password=\\"Pw-Abc123xyz\\""} and password=Pw-Abc123xyz')
+    assert masked.count("⟦SECRET-1⟧") == 2
+    assert "SECRET-2" not in masked

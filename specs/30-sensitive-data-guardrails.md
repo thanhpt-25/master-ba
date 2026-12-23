@@ -112,3 +112,7 @@ API `POST /api/projects/{pid}/settings/guard` with `{pii_masking, masking_terms}
 - Scrubbing of escalation reasons and job errors; transcript pruning.
 - Template shell cleaning; sharing refused for a set with findings; the start-up downgrade.
 - Settings API: admin-only switch-off and the audit row; scan CLI exit code.
+
+## Addendum (2026-12-23): one password, one token
+
+A credential found in escaped JSON (`password=\"Pw...\"`) used to carry the escape and the quotes in its value, so the same password in prose got another token, and a reviewer saw two different secrets that no writer could make equal (RUN-0039, Q-0131). The value of a credential now excludes leading quotes and backslashes and trailing quotes, punctuation and backslashes.

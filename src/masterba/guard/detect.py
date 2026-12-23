@@ -123,9 +123,13 @@ def _raw(text: str, terms: Sequence[str]) -> Iterable[tuple[str, Category, int, 
         for m in pattern.finditer(text):
             yield kind, "secret", m.start(), m.end()
     for m in _CREDENTIAL.finditer(text):
-        value = m.group("value").rstrip("\"',;.)")
+        raw = m.group("value")
+        # In escaped JSON the value starts with `\"` and ends with `\"`: the same password must
+        # get the same token there and in prose (spec 30), so quotes and escapes are not part of it.
+        value = re.split(r'[\\"]', raw.lstrip("\\\"'"), maxsplit=1)[0]
+        value = value.rstrip("',;.)")
         if _credential_ok(value):
-            start = m.start("value")
+            start = m.start("value") + (len(raw) - len(raw.lstrip("\\\"'")))
             yield "credential", "secret", start, start + len(value)
     for m in _EMAIL.finditer(text):
         yield "email", "pii", m.start(), m.end()

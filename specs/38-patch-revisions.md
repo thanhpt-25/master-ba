@@ -60,3 +60,13 @@ Basic Design of PRJ-001 (copy reset to 40698d9, `team_max_rounds` 6, `revision_m
 - **QA quality:** Sonnet's reviews were substantive. 18 issues raised (13 resolved), 11 customer questions Q-0053 to Q-0063 (within the spec 35 budget), 4 late blockers kept by spec 39 (TS-03: expected results the design does not support, IT items 42, 58, 59, 60) and 15 downgraded to advisories.
 
 Acceptance 7 is therefore met as a measurement, not as a saving: the 300k target is out of reach while revision requests resend the full documents. The next lever is the input of revision calls (send only the flagged items and what they trace to, and the design delta to the tester), not the output.
+
+## 7. Citations in an `add` operation are dropped, not refused (2026-12-23)
+
+Live finding (RUN-0037, TEST_UT propagation of DR-0131 on a copy): the writer put `kb_citations` in the fields of an `add` operation, the gate refused the operation ("fields ['kb_citations'] are assigned by the system"), the writer did the same three times and the run stopped with no gain, so the DR could never reach `propagated` and the Implementation run could not start.
+
+A patch has no knowledge block, so a citation the writer sets cannot be checked, and the system assigns citations itself. An `add` operation therefore **drops** `kb_citations` from its fields and goes on; the item is created without citations. The other system fields (`item_id`, `status`, `test_id`, `level`) stay refused, because a wrong value there would change identity. An `update` that sets `kb_citations` stays refused (it would change checked data of an existing item).
+
+Tests: an `add` with `kb_citations` creates the item with no citations and no error; an `add` with `item_id` is still refused.
+
+A system field with a **blank** value (`null`, `""`, `[]`, `{}`) in an `add` or an `update` is ignored in both: the writer copies the shape of an item and sent `kb_citations: []` in every operation (103 times a round in RUN-0037). A non-blank value is handled as above (`add` drops `kb_citations`, `update` of it and any identity field stays refused). Test: an `update` that carries `kb_citations: []` next to a real change applies the change.
