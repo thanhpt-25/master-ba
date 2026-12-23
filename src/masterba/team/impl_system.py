@@ -35,6 +35,7 @@ from masterba.impl.review import (
     stalled,
 )
 from masterba.impl.sandbox import SandboxResult, SandboxStep, cut, tc_ids_in
+from masterba.impl.test_accounts import account_names, provisioning_gap
 from masterba.impl.tiers import UPGRADE_AFTER, Role
 from masterba.impl.workspace import (
     CODER,
@@ -221,6 +222,13 @@ def e2e_brief(ctx: ImplContext, extra: Sequence[str] = ()) -> str:
             *routes,
             "",
         ]
+        keys = account_names(ctx.workspace, workspace_files(ctx.workspace))
+        if keys:  # spec 44 10.44: accounts of other roles, read from the environment
+            lines += [
+                "Accounts of other roles are read from the environment: "
+                f"{', '.join(keys)} (generated for each run; the application seeds them).",
+                "",
+            ]
     config = [
         p for p in workspace_files(ctx.workspace) if p.startswith("e2e/") and "/" not in p[4:]
     ]
@@ -531,7 +539,9 @@ def _e2e_problems(ctx: ImplContext, changes: FileChanges) -> list[str]:
     for path in [f.path for f in changes.files] + list(changes.delete):
         if not _under(root, path) or not path.endswith(".ts"):
             problems.append(f"{path}: write only {root}/*.ts files")
-    allowed = set(ctx.profile.workspace.e2e_env)
+    allowed = set(ctx.profile.workspace.e2e_env) | set(
+        account_names(ctx.workspace, workspace_files(ctx.workspace))  # spec 44 10.44
+    )
     known = app_routes(ctx.workspace, ctx.profile, workspace_files(ctx.workspace))
     for f in changes.files:
         if f.path.endswith(".ts"):
@@ -546,8 +556,8 @@ def _e2e_problems(ctx: ImplContext, changes: FileChanges) -> list[str]:
         if unknown:
             problems.append(
                 f"{f.path} reads {', '.join(unknown)} from the environment; no file defines it. "
-                f"Only {', '.join(sorted(allowed))} exist: create other users through the "
-                "administrator's API"
+                f"Only {', '.join(sorted(allowed))} exist: create data through the routes of "
+                "the application; a sign-in account of another role is not created by a test"
             )
     return problems
 
@@ -567,10 +577,12 @@ def _unnamed(ctx: ImplContext, wanted: Sequence[str]) -> list[str]:
     return [f"{tc} has no test named after it" for tc in wanted if tc not in named]
 
 
-def _write_e2e(ctx: ImplContext, stats: SystemStats, st_ids: Sequence[str]) -> list[str]:
+def _write_e2e(
+    ctx: ImplContext, stats: SystemStats, st_ids: Sequence[str], first: Sequence[str] = ()
+) -> list[str]:
     """Run the end-to-end writer until every ST case has a Playwright test."""
     team = ctx.team
-    feedback: list[str] = []
+    feedback: list[str] = list(first)
     written: list[str] = []
     for attempt in range(1, ctx.max_attempts + 1):
         stats.e2e_attempts = attempt
@@ -839,11 +851,23 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
             team.set_status(e2e_task, TaskStatus.IN_PROGRESS)
             use_base_test(ctx)  # a suite written before support/base.ts existed is fixed here
             use_buffer_uploads(ctx)  # spec 44 10.38
+            gap = provisioning_gap(
+                route_table(ctx.workspace, ctx.profile, workspace_files(ctx.workspace)),
+                account_names(ctx.workspace, workspace_files(ctx.workspace)),
+            )
+            if gap:  # spec 44 10.44: a design gap, settled by a DR before any test is written
+                raise _Stop(f"system: design gap: {gap}")
             kept = _e2e_files(ctx)
-            if kept and not _unnamed(ctx, st_ids) and not _holds_secret_token(ctx, kept):
+            stale = _existing_route_problems(ctx)  # spec 44 10.44: the whole suite is checked
+            if (
+                kept
+                and not stale
+                and not _unnamed(ctx, st_ids)
+                and not _holds_secret_token(ctx, kept)
+            ):
                 state.test_files = kept  # spec 44 10.13: a valid suite is not rewritten
             else:
-                state.test_files = _write_e2e(ctx, stats, st_ids)
+                state.test_files = _write_e2e(ctx, stats, st_ids, stale)
             team.set_status(e2e_task, TaskStatus.DONE)
         state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
         team.set_status(run_task, TaskStatus.IN_PROGRESS)

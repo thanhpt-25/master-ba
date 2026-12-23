@@ -932,3 +932,32 @@ def test_the_written_answer_gets_its_own_secret_back_and_no_other_file_does(tmp_
     out = _restore_written_secrets(ctx, answer)  # type: ignore[arg-type]
     assert "Sup3rS3cretPassw0rd!xyz" in out.files[0].content and "⟦" not in out.files[0].content
     assert token in out.files[1].content
+
+
+def test_an_e2e_test_may_read_a_login_key_the_application_reads(tmp_path: Path) -> None:
+    from masterba.impl.stack import STACKS_DIR, load_profile
+    from masterba.team.impl_system import _e2e_problems
+
+    (tmp_path / "backend").mkdir()
+    (tmp_path / "backend/seed.ts").write_text("process.env.EMPLOYEE_LOGIN_ID")
+    ctx = SimpleNamespace(profile=load_profile(STACKS_DIR, "nestjs-react"), workspace=tmp_path)
+    changes = FileChanges(
+        files=[FileWrite(path="e2e/tests/a.e2e.ts", content="process.env.EMPLOYEE_LOGIN_ID")]
+    )
+    assert _e2e_problems(ctx, changes) == []  # type: ignore[arg-type]
+
+
+def test_a_suite_with_a_call_to_a_missing_route_is_found_in_the_workspace(tmp_path: Path) -> None:
+    from masterba.impl.stack import STACKS_DIR, load_profile
+    from masterba.team.impl_system import _existing_route_problems
+
+    profile = load_profile(STACKS_DIR, "nestjs-react")
+    controller = tmp_path / "backend/src/x/interface/c.controller.ts"
+    controller.parent.mkdir(parents=True)
+    controller.write_text("@Controller('employees')\nclass C {\n @Get()\n list() {}\n}\n")
+    spec = tmp_path / profile.workspace.e2e_root / "support.ts"
+    spec.parent.mkdir(parents=True)
+    spec.write_text("await api(t, 'POST', '/auth/users', {});")
+    ctx = SimpleNamespace(profile=profile, workspace=tmp_path)
+    problems = _existing_route_problems(ctx)  # type: ignore[arg-type]
+    assert len(problems) == 1 and "/auth/users" in problems[0]
