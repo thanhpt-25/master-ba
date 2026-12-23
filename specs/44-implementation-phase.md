@@ -724,6 +724,18 @@ Rules:
 
 Tests: a token whose value is in the same file is restored; the same token in another file, and in a new file, is not (and the change is then refused); the masker restores nothing for a value that is not in the source.
 
+### 10.42 Shift left: an e2e test calls only routes the application has (PR 44.46)
+
+Direction of the owner (2026-12-23): the faults of the system step are found late and cost many rounds of tokens; find them where they are written. In RUN-0025 eight ST cases failed with `Cannot POST /auth/users` for several rounds: the e2e writer had invented a route to create a user, and nothing compared its test with the controllers that were already in the workspace.
+
+First rule of the shift (more follow, each in its own PR: a smoke ST per screen slice, one source of routes and input rules in every brief):
+
+- **Route check at write time.** `impl/e2e_routes.py` reads the HTTP calls of an e2e file (`'POST', '/path'` and `.post('/path')` forms, a `${...}` segment is a parameter) and the routes of the application (`design_scope.code_routes` over the production files of the workspace). A change of the e2e writer is refused when a call has no route in the application that it matches (same method, path equal up to a global prefix such as `/api`). The message lists the routes of the application that share the first segment, or the first routes of the application when none does, and says that a missing function is asked from the coder, not invented in the test.
+- **Not checked, so never wrong.** An application with no route in the workspace, a path that starts with a variable, and a call the reader cannot parse are not checked.
+- **Existing files too.** The question to the e2e writer about a failing group (10.19) carries the same problems for the e2e files already in the workspace, so a call to a route that does not exist is named before the first sandbox run.
+
+Tests: a call to a missing route is refused and names routes of the same first segment; a route with a prefix or a parameter matches; an application without routes is not checked; the question to the e2e writer carries the problems of the existing files.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
