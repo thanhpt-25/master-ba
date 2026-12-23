@@ -49,6 +49,9 @@ Return your result only by calling the tool you are given (`submit_tests` for te
    unique with characters the field allows (for a full-width name, full-width digits or kana,
    never an ASCII timestamp). When the app answers with an input-rule message, change the test
    data, not the app.
+   The password of a test account that you create is generated when the test runs (for example
+   `crypto.randomUUID()`) or read from the administrator's variables; do not write a new
+   password literal.
 6. Each test must be independent of the others and of their order.
 7. Each file you return replaces the whole file. Return only the files you add or change.
 8. When the coder asks about a test, check it against the design, the test case and the screens.

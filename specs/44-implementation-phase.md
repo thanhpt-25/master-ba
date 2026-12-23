@@ -712,6 +712,18 @@ Rule: `change_problems` refuses a change of the test writer that writes a file u
 
 Test: a test writer change with a file under the e2e folder is refused, the same change by the e2e writer is not.
 
+### 10.41 A secret that is already in the file comes back when the file is written (PR 44.45)
+
+Finding of RUN-0025 on a copy (2026-12-23): after 10.39 the e2e writer corrected `e2e/tests/support.ts` four times (the full-width name helper) and every time the change was refused. The file holds the passwords of the test accounts the writer creates through the administrator's API; the masker (spec 30) shows them to the model as `⟦SECRET-4⟧` and so on, the writer returns the whole file with the placeholders in it, and 10.14 refuses a file that holds one. The 10.14 rule was made for a placeholder that stands for a secret the writer never saw; here it stands for a literal that is already in the same file, and no change to that file could ever pass.
+
+Rules:
+
+- **Restore from the file itself.** When the answer of an agent that writes files comes back (`_call`), a `⟦SECRET-n⟧` token in a file's content is replaced by its original value if, and only if, that value occurs in the current content of the same path. The masker keeps the table of its own tokens; it gains `restore_secrets(text, source)` for this. A token whose value is not in that file, or a file that does not exist yet, keeps the token and 10.14 refuses it as before: a secret is never carried to another file.
+- **Why it is safe.** The value is already on disk in that file and nothing new reaches the model: the model only saw the token.
+- **The prompt.** The e2e writer prompt says that the password of a test account it creates is generated at run time (for example `crypto.randomUUID()`) or read from the administrator's variables, so that new literals do not appear.
+
+Tests: a token whose value is in the same file is restored; the same token in another file, and in a new file, is not (and the change is then refused); the masker restores nothing for a value that is not in the source.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
