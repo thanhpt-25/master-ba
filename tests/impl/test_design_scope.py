@@ -141,3 +141,19 @@ def test_error_codes_next_to_role_words_are_not_roles(tmp_path: Path) -> None:
     _write(tmp_path, PATH, extra)
     report = check_scope(tmp_path, profile, [PATH], {PATH: CONTROLLER}, design_scope(DESIGN))
     assert report.passed, report.problems
+
+
+def test_error_codes_with_an_error_prefix_are_not_roles(tmp_path: Path) -> None:
+    """Spec 44 10.45: INVALID_STORED_USER_ROLE is an answer; SYSTEM_ADMIN still needs a name."""
+    profile = load_profile(STACKS_DIR, "nestjs-react")
+    codes = (
+        "{ code: 'INVALID_STORED_USER_ROLE', role: 'UNKNOWN_ROLE', x: 'MISSING_ROLE_ASSIGNMENT' }"
+    )
+    extra = CONTROLLER.replace("list() {}", f"list() {{ throw new BadRequestException({codes}); }}")
+    _write(tmp_path, PATH, extra)
+    report = check_scope(tmp_path, profile, [PATH], {PATH: CONTROLLER}, design_scope(DESIGN))
+    assert report.passed, report.problems
+    named = CONTROLLER.replace("list() {}", "list() { return { role: 'SYSTEM_ADMIN' }; }")
+    _write(tmp_path, PATH, named)
+    report = check_scope(tmp_path, profile, [PATH], {PATH: CONTROLLER}, design_scope(DESIGN))
+    assert not report.passed

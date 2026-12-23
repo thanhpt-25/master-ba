@@ -756,6 +756,12 @@ Rules:
 
 Tests: a suite with a call to a missing route is rewritten (writer called, with the problem); a key of the application that ends in `_LOGIN_ID` is passed to the step with a value and the e2e gate accepts reading it; two roles with no way to create accounts stop the step with a settleable reason, and one role, or an account route, or a key, does not.
 
+### 10.45 Error codes with a prefix are not roles (PR 44.49)
+
+Finding of RUN-0025 on a copy (2026-12-23): slice SL-18 stopped in the scope gate (spec 45 section 5, 10.33) because constants such as `INVALID_PROVISIONING_ROLES`, `INVALID_STORED_USER_ROLE` and `INVALID_ACCOUNT_ASSIGNMENT`, quoted on lines that talk about roles, were read as role codes the design does not name. The gate already skipped codes that end in `_INVALID`, `_FORBIDDEN` and the like; the same error words as a **prefix** (`INVALID_`, `UNKNOWN_`, `MISSING_`) are skipped too. A role code a decision in force names stays accepted as before.
+
+Tests: `INVALID_STORED_USER_ROLE`, `UNKNOWN_ROLE` and `MISSING_ROLE_ASSIGNMENT` raise no role problem; `SYSTEM_ADMIN` still does when no document or decision names it.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
