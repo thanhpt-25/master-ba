@@ -35,7 +35,7 @@ from masterba.impl.review import (
     stalled,
 )
 from masterba.impl.sandbox import SandboxResult, SandboxStep, cut, tc_ids_in
-from masterba.impl.test_accounts import account_names, provisioning_gap
+from masterba.impl.test_accounts import account_names, provisioning_gap, setup_refusal
 from masterba.impl.tiers import UPGRADE_AFTER, Role
 from masterba.impl.workspace import (
     CODER,
@@ -886,6 +886,9 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
         access_lines: list[str] = []
         while True:
             while failing or owed:
+                refusal = setup_refusal(stats.failures, st_ids)
+                if refusal:  # spec 44 10.48: one refusal behind most ST failures
+                    raise _Stop(f"system: design gap: {refusal}")
                 extra = 0 if state.compiles else COMPILE_EXTRA
                 if attempt == ctx.max_attempts + extra:
                     raise _Stop(

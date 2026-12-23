@@ -29,3 +29,19 @@ def test_no_gap_when_account_route_key_or_one_role() -> None:
     assert provisioning_gap([*TABLE, "POST /auth/users (roles: ADMIN)"], []) is None
     assert provisioning_gap(TABLE, ["EMPLOYEE_LOGIN_ID"]) is None
     assert provisioning_gap(["GET /a (roles: ADMIN)"], []) is None
+
+
+def test_one_refusal_behind_most_st_failures_is_a_design_gap() -> None:
+    from masterba.impl.stops import reason_of
+    from masterba.impl.test_accounts import setup_refusal
+
+    st = [f"TC-ST-{n:04d}" for n in range(1, 15)]
+    refused = {tc: "Error: この操作を行う権限がありません (403)" for tc in st[:12]}
+    text = setup_refusal(refused, st)
+    assert text is not None and "12 of 14 ST cases" in text
+    assert reason_of("system: design gap: " + text) == "no_progress"
+    mixed = {tc: f"different {n}" for n, tc in enumerate(st[:12])}
+    assert setup_refusal(mixed, st) is None
+    assert setup_refusal(refused, st[:9]) is None
+    assert setup_refusal({tc: "timeout 30000ms" for tc in st[:12]}, st) is None
+    assert setup_refusal({st[0]: "403 Forbidden"}, st) is None  # fewer than half fail
