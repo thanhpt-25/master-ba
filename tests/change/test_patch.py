@@ -98,6 +98,20 @@ def test_remove_marks_the_item_removed_and_its_number_is_never_reused(chain: Pro
     assert max_item_number(added.content) == 5
 
 
+def test_a_blank_system_field_in_an_update_is_ignored(chain: ProjectStore) -> None:
+    _, content = get_document(chain, SRS)
+    assert isinstance(content, SrsContent)
+    ctx = context(chain, SRS, DocType.SRS)
+    out = apply_patch(
+        content,
+        patch(op("update", f"{SRS}#item.1", statement="Changed.", kb_citations=[])),
+        ctx,
+        reqs(chain),
+    )
+    assert isinstance(out.content, SrsContent)
+    assert out.content.items[0].statement == "Changed."
+
+
 def test_an_add_drops_the_citations_the_writer_set(chain: ProjectStore) -> None:
     _, content = get_document(chain, SRS)
     assert isinstance(content, SrsContent)

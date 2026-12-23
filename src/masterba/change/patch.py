@@ -134,6 +134,20 @@ _SYSTEM_FIELDS = {"item_id", "status", "test_id", "level"}
 _DROPPED_FIELDS = {"kb_citations"}
 
 
+def _filled(op: PatchOp) -> dict[str, Any]:
+    """The fields of an operation without a system field that is blank (spec 38 section 7).
+
+    The writer copies the shape of an item, so it sends `kb_citations: []` in every operation;
+    a blank value changes nothing and is not a claim to assign a system field.
+    """
+    blank: tuple[Any, ...] = (None, "", [], {})
+    return {
+        k: v
+        for k, v in op.fields.items()
+        if not (k in IDENTITY_FIELDS | _SYSTEM_FIELDS | _DROPPED_FIELDS and v in blank)
+    }
+
+
 class _Applier:
     """The running state of one `apply_patch` call; each operation is one method."""
 
@@ -159,14 +173,15 @@ class _Applier:
         self.next_req = ctx.next_req_number
 
     def add(self, label: str, op: PatchOp) -> None:
-        bad = sorted(set(op.fields) & _SYSTEM_FIELDS)
+        fields = _filled(op)
+        bad = sorted(set(fields) & _SYSTEM_FIELDS)
         if bad:
             self.errors.append(f"{label}: fields {bad} are assigned by the system")
             return
         ctx = self.ctx
         item_id = f"{ctx.doc_id}#item.{self.next_number}"
         data: dict[str, Any] = {
-            k: v for k, v in op.fields.items() if k != "category" and k not in _DROPPED_FIELDS
+            k: v for k, v in fields.items() if k != "category" and k not in _DROPPED_FIELDS
         }
         data["item_id"] = item_id
         category = op.fields.get("category", ReqCategory.FUNCTIONAL.value)
@@ -215,14 +230,15 @@ class _Applier:
         return before
 
     def _updated(self, label: str, op: PatchOp, before: PayloadItem) -> PayloadItem | None:
-        unknown = sorted(set(op.fields) - self.allowed)
-        if unknown or not op.fields:
+        fields = _filled(op)
+        unknown = sorted(set(fields) - self.allowed)
+        if unknown or not fields:
             self.errors.append(
                 f"{label}: cannot change {unknown or 'nothing'}; allowed: {sorted(self.allowed)}"
             )
             return None
         try:
-            return self.cls.model_validate({**before.model_dump(mode="json"), **op.fields})
+            return self.cls.model_validate({**before.model_dump(mode="json"), **fields})
         except (ValidationError, ValueError) as exc:
             self.errors.append(f"{label}: {exc}")
             return None

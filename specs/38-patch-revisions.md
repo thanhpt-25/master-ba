@@ -68,3 +68,5 @@ Live finding (RUN-0037, TEST_UT propagation of DR-0131 on a copy): the writer pu
 A patch has no knowledge block, so a citation the writer sets cannot be checked, and the system assigns citations itself. An `add` operation therefore **drops** `kb_citations` from its fields and goes on; the item is created without citations. The other system fields (`item_id`, `status`, `test_id`, `level`) stay refused, because a wrong value there would change identity. An `update` that sets `kb_citations` stays refused (it would change checked data of an existing item).
 
 Tests: an `add` with `kb_citations` creates the item with no citations and no error; an `add` with `item_id` is still refused.
+
+A system field with a **blank** value (`null`, `""`, `[]`, `{}`) in an `add` or an `update` is ignored in both: the writer copies the shape of an item and sent `kb_citations: []` in every operation (103 times a round in RUN-0037). A non-blank value is handled as above (`add` drops `kb_citations`, `update` of it and any identity field stays refused). Test: an `update` that carries `kb_citations: []` next to a real change applies the change.
