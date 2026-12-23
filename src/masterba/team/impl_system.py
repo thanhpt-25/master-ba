@@ -23,7 +23,7 @@ from masterba.impl.agents import (
 )
 from masterba.impl.code_gates import check_auth_contract, hashes, snapshot
 from masterba.impl.docker_sandbox import SandboxUnavailableError
-from masterba.impl.e2e_routes import app_routes, route_problems
+from masterba.impl.e2e_routes import app_routes, route_problems, route_table
 from masterba.impl.paths import is_junk, layer_of
 from masterba.impl.review import (
     MAX_REVIEW_ROUNDS,
@@ -210,6 +210,17 @@ def _view(ctx: ImplContext, title: str, cases: Sequence[str], design: Sequence[s
 def e2e_brief(ctx: ImplContext, extra: Sequence[str] = ()) -> str:
     """What the end-to-end writer sees: the ST cases, the screens and the frontend."""
     lines = _view(ctx, "## System test cases (ST)", level_ids(ctx, Level.ST), _screens(ctx))
+    routes = route_table(ctx.workspace, ctx.profile, workspace_files(ctx.workspace))
+    if routes:  # spec 44 10.43: the routes and roles the test may call, from the code itself
+        lines += [
+            "## Routes of the application",
+            "",
+            "A test calls only these routes and signs in with an account whose role the route "
+            "names.",
+            "",
+            *routes,
+            "",
+        ]
     config = [
         p for p in workspace_files(ctx.workspace) if p.startswith("e2e/") and "/" not in p[4:]
     ]

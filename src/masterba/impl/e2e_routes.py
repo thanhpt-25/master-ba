@@ -69,3 +69,51 @@ def route_problems(path: str, text: str, known: set[Route]) -> list[str]:
             "application lacks is asked from the coder, not invented in the test"
         )
     return out
+
+
+_DECORATOR = re.compile(r"^\s*@(\w+)")
+_ROLE_DECORATOR = re.compile(r"@(?:Require)?Roles\(([^)]*)\)")
+_CONTROLLER = re.compile(r"@Controller\(\s*(?:\{[^}]*?path\s*:\s*)?(?:['\"`]([^'\"`]*)['\"`])?")
+_ROUTE = re.compile(r"@(Get|Post|Put|Patch|Delete)\(\s*(?:['\"`]([^'\"`]*)['\"`])?")
+_QUOTED = re.compile(r"['\"`]([^'\"`]+)['\"`]")
+
+
+def route_table(workspace: Path, profile: StackProfile, files: Iterable[str]) -> list[str]:
+    """Spec 44 10.43: `METHOD /path (roles: A, B)` for every route of the production code."""
+    lines: set[str] = set()
+    for rel in files:
+        if layer_of(profile, rel) is Layer.TEST or not rel.endswith(".ts"):
+            continue
+        path = workspace / rel
+        if path.is_file():
+            lines |= _table_of(path.read_text(encoding="utf-8", errors="replace"))
+    return sorted(lines)
+
+
+def _table_of(text: str) -> set[str]:
+    out: set[str] = set()
+    prefix = ""
+    class_roles: list[str] = []
+    group: list[str] = []
+
+    def flush() -> None:
+        nonlocal prefix, class_roles
+        joined = "\n".join(group)
+        roles = [r for m in _ROLE_DECORATOR.finditer(joined) for r in _QUOTED.findall(m.group(1))]
+        if controller := _CONTROLLER.search(joined):
+            prefix = controller.group(1) or ""
+            class_roles = roles
+        for method, sub in _ROUTE.findall(joined):
+            parts = segments("/".join([prefix, sub]))
+            names = list(dict.fromkeys([*class_roles, *roles]))
+            shown = ", ".join(names) if names else "no role named"
+            out.add(f"{method.upper()} /{'/'.join(parts)} (roles: {shown})")
+        group.clear()
+
+    for line in text.splitlines():
+        if _DECORATOR.match(line):
+            group.append(line)
+        elif group:
+            flush()
+    flush()
+    return out

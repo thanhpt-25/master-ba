@@ -55,3 +55,23 @@ def test_a_call_to_a_route_the_application_lacks_is_named_with_the_real_routes(
 
 def test_an_application_without_routes_is_not_checked() -> None:
     assert route_problems("a.e2e.ts", "api(t, 'POST', '/anything')", set()) == []
+
+
+def test_the_route_table_has_method_path_and_roles(tmp_path: Path) -> None:
+    from masterba.impl.e2e_routes import route_table
+
+    path = tmp_path / "backend/src/workforce/interface/manager.controller.ts"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "@Controller('manager')\n@RequireRoles('HR')\nexport class ManagerController {\n"
+        "  @Get('employees')\n  @RequireRoles('DEPARTMENT_MANAGER')\n  list() {}\n"
+        "  @Post('note')\n  note() {}\n}\n"
+        "@Controller('open')\nexport class OpenController {\n  @Get(':id')\n  one() {}\n}\n",
+        encoding="utf-8",
+    )
+    table = route_table(tmp_path, NEST, ["backend/src/workforce/interface/manager.controller.ts"])
+    assert table == [
+        "GET /manager/employees (roles: HR, DEPARTMENT_MANAGER)",
+        "GET /open/{} (roles: no role named)",
+        "POST /manager/note (roles: HR)",
+    ]

@@ -52,6 +52,9 @@ Return your result only by calling the tool you are given (`submit_tests` for te
    The password of a test account that you create is generated when the test runs (for example
    `crypto.randomUUID()`) or read from the administrator's variables; do not write a new
    password literal.
+   The brief lists the routes of the application and the roles each one needs. A test calls
+   only those routes and signs in with an account that has a role the route names; a function
+   that no route offers is asked from the coder, never invented.
 6. Each test must be independent of the others and of their order.
 7. Each file you return replaces the whole file. Return only the files you add or change.
 8. When the coder asks about a test, check it against the design, the test case and the screens.
