@@ -744,6 +744,18 @@ Rule: `e2e_brief` has a section "## Routes of the application" with one line per
 
 Tests: the table has the method, the full path and the roles of a route (decorator on the route, on the class, none); the brief of the e2e writer contains it.
 
+### 10.44 Accounts of the roles for ST, and the whole e2e suite is checked (PR 44.48)
+
+Findings of RUN-0025 on a copy (2026-12-23), after 10.42 and 10.43 worked: (a) the route check read only the files the e2e writer had just written, so `support.ts` kept calling `POST /auth/users` and 8 cases failed again; (b) the design never says how a sign-in account of a role other than the administrator comes to exist (no screen, no process, no seed; the table of accounts has no link to an employee), so about 14 ST cases that sign in as an employee or a department head cannot pass whatever the test says. (b) is a design gap, the kind spec 45 section 2 lets the team settle with a DR of its own.
+
+Rules:
+
+- **The whole suite is checked.** A suite already in the workspace is kept (10.13) only if none of its calls goes to a route the application lacks; otherwise the e2e writer is called with those problems as its first feedback and rewrites it.
+- **Accounts of other roles come from the environment.** A key the application reads that ends in `_LOGIN_ID` or `_PASSWORD` (`impl/test_accounts.py`, read from the source and `.env.example` like the secret keys of 45 section 6) gets a generated value in the IT and ST steps, the same one for the application and for the tests; a login id is `u` plus random hex, a password a random token. The e2e writer may read such a key (the environment gate of 10.14 allows the names the application reads) and its brief says so. Nothing is written in the repository.
+- **A missing provisioning is a design gap.** When the routes of the application name more than one role, no route creates an account (a POST under `users`, `accounts` or `credentials`) and the application reads no such key, the system step stops before it writes any test, with a reason that is not one of section 4 of spec 45, so the decision agent may settle it. The reason names the roles, says that the design does not define how an account of each role is created, and proposes the convention: the seed of the environment creates one account per role from `<ROLE>_LOGIN_ID` and `<ROLE>_PASSWORD`, linked to the employee the design names for that role when the design has such a link. The DR's items are the identity and account items, so only those slices re-run; once the application reads the keys the gap is closed and the step goes on.
+
+Tests: a suite with a call to a missing route is rewritten (writer called, with the problem); a key of the application that ends in `_LOGIN_ID` is passed to the step with a value and the e2e gate accepts reading it; two roles with no way to create accounts stop the step with a settleable reason, and one role, or an account route, or a key, does not.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.

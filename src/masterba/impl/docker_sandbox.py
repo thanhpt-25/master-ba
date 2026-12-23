@@ -37,6 +37,7 @@ from masterba.impl.sandbox import (
     parse_junit,
 )
 from masterba.impl.stack import StackProfile
+from masterba.impl.test_accounts import account_names, account_values
 from masterba.models.sandbox_clock import faketime_env
 
 SANDBOX_UID = 1000
@@ -561,6 +562,12 @@ class DockerSandbox:
                 # same for the app and for the tests (both read this environment).
                 for secret in app_secret_names(workspace):
                     env.setdefault(secret, secrets.token_hex(32))
+                # Spec 44 10.44: accounts of the roles that the application seeds from env keys.
+                accounts = account_names(
+                    workspace, [r.as_posix() for r, _ in _files(workspace, SKIPPED_PARTS)]
+                )
+                for key, value in account_values(accounts).items():
+                    env.setdefault(key, value)
                 # Spec 45 section 6: the system under test runs inside the working hours.
                 clock = limits.clock.resolve(self.now())
                 if clock is not None:

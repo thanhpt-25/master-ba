@@ -117,3 +117,14 @@ def _table_of(text: str) -> set[str]:
             flush()
     flush()
     return out
+
+
+_ROLES_OF = re.compile(r"\(roles: ([^)]*)\)")
+
+
+def route_roles(line: str) -> list[str]:
+    """The role names of one line of `route_table` (none for `no role named`)."""
+    found = _ROLES_OF.search(line)
+    if not found or found.group(1) == "no role named":
+        return []
+    return [r.strip() for r in found.group(1).split(",") if r.strip()]
