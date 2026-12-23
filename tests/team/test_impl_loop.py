@@ -101,3 +101,22 @@ def test_a_new_file_that_fails_to_load_is_a_red_even_if_an_older_test_has_the_id
     assert red_problems(NEST, passing, ["TC-UT-0001"], FILES, ids) == [
         "TC-UT-0001 already passes; a test must fail before the code exists"
     ]
+
+
+def test_ansi_codes_do_not_hide_a_load_failure() -> None:
+    from masterba.team.impl_loop import plain
+
+    coloured = (
+        "order.spec.ts:3:1 - \x1b[91merror\x1b[0m\x1b[90m TS2554: \x1b[0mExpected 1 arguments, "
+        "but got 2."
+    )
+    assert plain(coloured).count("error TS2554") == 1
+    broken = SandboxResult(
+        step=UNIT,
+        exit_code=1,
+        cases=run(UNIT, passed=["TC-UT-0001"]).cases,
+        stdout=coloured,
+    )
+    ids = {FILES[0]: {"TC-UT-0001"}}
+    assert red_problems(NEST, broken, ["TC-UT-0001"], FILES, ids) == []
+    assert "error TS2554" in failure_text(broken) and "\x1b" not in failure_text(broken)

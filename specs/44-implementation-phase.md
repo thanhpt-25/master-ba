@@ -770,17 +770,17 @@ Rule: when the green run of a slice fails the **same case with the same message 
 
 Tests: two equal failures of one case in a row ask the test writer once; a different message, or a first failure, does not; the third equal failure does not ask again.
 
-### 10.47 A red run reads plain text, names a file that does not load, and accepts a built behaviour (PR 44.51)
+### 10.47 A red run reads plain text and accepts a behaviour that is already built (PR 44.51)
 
-Finding of RUN-0025 on a copy (2026-12-23): slice SL-19 stopped twice in four attempts of the test writer. The writer's new test file did not compile (`error TS2554: Expected 1 arguments, but got 2`), but the runner prints its errors with ANSI colour codes (`ESC[91merror ESC[0m ESC[90mTS2554`), so the patterns of the red check (`error TS\d+`, section 10.22) matched nothing. The broken file was not seen as one that failed to load; the cases of the slice still passed in an older file, and the writer was told only "already passes" four times, never the compile error. The behaviour of SL-19 had also been built by an earlier slice, so a test that compiles would pass at once and no red is possible.
+Finding of RUN-0025 on a copy (2026-12-23): slice SL-19 stopped in four attempts of the test writer. The writer's new test file did not compile (`error TS2554: Expected 1 arguments, but got 2`), but the runner prints its errors with ANSI colour codes (`ESC[91merror ESC[0m ESC[90mTS2554`), so the patterns of the red check (`error TS\d+`, section 10.22) matched nothing. The broken file was not seen as one that failed to load; the cases of the slice still passed in an older file, and the writer was told only "already passes" four times. The behaviour of SL-19 had also been built by an earlier slice, so a test that compiles would pass at once and no red is possible.
 
 Rules:
 
 - **Plain text.** The output of every sandbox step is cleaned of ANSI escape sequences before the red check reads it and before `failure_text` hands it to the coder or the writer.
-- **A file that does not load is named.** When a new test file of the writer fails to load (the patterns of 10.22), the problem lists the first lines of the error for that file ("the test file X does not load: ..."), so the writer sees the compile error.
+- **A file that does not load stays a valid red.** A missing module or method of the production code is the red the writer wants, so a load failure is not turned into a problem of the writer; with the colour codes gone it is recognised, the cases of that file are no longer counted as passed by an older file, and its error lines reach the coder as plain text, who takes a fault of the test file itself to the writer through the questions of section 10.4.
 - **A behaviour that is already built is confirmed, not forced red.** When the files of the writer load and the only problem of two attempts in a row is that the same cases already pass, the red step ends: the cases are confirmed green by tests that carry their ids, the transcript says so ("already built, confirmed green"), and the slice goes on to the gates and the review like any other. A case that fails for another reason, or a file that does not load, never takes this path.
 
-Tests: a compile error printed with colour codes is read as a load failure and reaches the writer; the first "already passes" asks the writer again, the second equal one ends the red step; a load failure with an "already passes" never ends it.
+Tests: a compile error printed with colour codes is read as a load failure (no "already passes" for its cases) and `failure_text` shows it without codes; the first "already passes" asks the writer again, the second equal one ends the red step; a case that fails, or a file that does not load, never takes the confirmed path.
 
 ## 11. Delivery plan (phased PRs)
 
