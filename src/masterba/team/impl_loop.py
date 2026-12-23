@@ -491,6 +491,15 @@ def _ut_ids(item: Slice, cases: dict[str, TestCaseItem]) -> list[str]:
     return [tc for tc in item.test_ids if tc in cases and cases[tc].level is Level.UT]
 
 
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+ALREADY_PASSES = "already passes; a test must fail before the code exists"
+
+
+def plain(text: str) -> str:
+    """The text without ANSI colour codes (spec 44 section 10.47)."""
+    return _ANSI.sub("", text)
+
+
 _LOAD_FAILURE = re.compile(
     r"error TS\d+|Cannot find module|ModuleNotFoundError|ImportError|Test suite failed to run"
 )
@@ -511,7 +520,7 @@ def red_problems(
     if result.timed_out:
         return ["the tests timed out; keep unit tests fast and free of waits"]
     by_tc = result.results_by_tc()
-    output = "\n".join([result.stdout, result.stderr, *(c.message for c in result.cases)])
+    output = plain("\n".join([result.stdout, result.stderr, *(c.message for c in result.cases)]))
     names = {Path(p).name for p in test_files}
     unloaded: set[str] = set()
     for path, ids in (ids_by_file or {}).items():
@@ -519,7 +528,7 @@ def red_problems(
         if any(name in line and _LOAD_FAILURE.search(line) for line in output.splitlines()):
             unloaded.update(ids)
     problems = [
-        f"{tc} already passes; a test must fail before the code exists"
+        f"{tc} {ALREADY_PASSES}"
         for tc in ut_ids
         if by_tc.get(tc) is TestResult.PASSED and tc not in unloaded
     ]
@@ -543,9 +552,10 @@ def failure_text(result: SandboxResult) -> str:
     for case in result.cases:
         if case.result in (TestResult.FAILED, TestResult.ERROR):
             lines.append(
-                f"FAILED {case.classname} {case.name}: {cut(case.message, CASE_OUTPUT_CHARS)}"
+                f"FAILED {case.classname} {case.name}: "
+                f"{cut(plain(case.message), CASE_OUTPUT_CHARS)}"
             )
-    tail = cut(f"{result.stdout}\n{result.stderr}".strip(), RUN_OUTPUT_CHARS)
+    tail = cut(plain(f"{result.stdout}\n{result.stderr}").strip(), RUN_OUTPUT_CHARS)
     if tail:
         lines += ["Output:", tail]
     return "\n".join(lines)
@@ -591,6 +601,7 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
         ut_ids = [tc for tc in ut_ids if tc in ctx.change.changed_tests]
     written: list[str] = []
     feedback: list[str] = []
+    last_built: frozenset[str] = frozenset()
     for attempt in range(1, ctx.max_attempts + 1):
         stats.red_attempts = attempt
         upgraded = attempt > UPGRADE_AFTER
@@ -627,6 +638,19 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
                 f"{item.id}: {len(wanted)} test case(s) written and red",
             )
             return written
+        built = frozenset(p.split(" ", 1)[0] for p in problems)
+        if all(p.endswith(ALREADY_PASSES) for p in problems) and built == last_built:
+            # spec 44 section 10.47: the behaviour was built before; confirm it green
+            team.log("red-confirmed-built", "; ".join(problems))
+            team.post(
+                "test-writer",
+                "coder",
+                MessageType.DONE,
+                None,
+                f"{item.id}: already built, confirmed green ({', '.join(sorted(built))})",
+            )
+            return written
+        last_built = built if all(p.endswith(ALREADY_PASSES) for p in problems) else frozenset()
         feedback = problems
         team.post(
             "sandbox",

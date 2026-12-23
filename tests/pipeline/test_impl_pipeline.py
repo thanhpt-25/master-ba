@@ -196,6 +196,29 @@ def test_a_bad_red_goes_back_to_the_test_writer(chain: ProjectStore) -> None:
     assert "TC-UT-0001 already passes" in strong.calls[1].user
 
 
+def test_a_behaviour_already_built_is_confirmed_green_after_two_equal_passes(
+    chain: ProjectStore,
+) -> None:
+    models = happy_models()
+    models.fakes["strong"] = FakeLLM([demo_architecture(), OK, OK, OK, OK])
+    models.fakes["light"] = FakeLLM(
+        [
+            slice_tests(1),
+            slice_tests(1),
+            slice_tests(2),
+            slice_tests(3, "order-history"),
+            e2e_tests(),
+        ]
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, passed=ut(1)), run(UNIT, passed=ut(1)), *green(1))
+    sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.stats["SL-01"]["red_attempts"] == 2
+
+
 def test_an_escalated_run_resumes_after_its_last_green_slice(
     chain: ProjectStore, chain_commits: Callable[[], list[str]]
 ) -> None:
