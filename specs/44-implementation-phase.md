@@ -790,6 +790,14 @@ Rule: after IT and ST ran, when at least 10 ST cases ran, at least half of them 
 
 Tests: 12 failing ST cases of 14 with one 403 message stop with a settleable reason; the same count with different messages, fewer than 10 ST cases, or a message without a refusal word do not.
 
+### 10.49 A model call has a total deadline (PR 44.53)
+
+Finding of RUN-0025 on a copy (2026-12-23): a coder call to the gateway never returned; the run sat for 85 minutes with no output and the container went unhealthy. The client timeout (spec 33 section 7, 600 s) is a timeout for each read, so a gateway that keeps the connection alive without sending the answer is never cut.
+
+Rule: `AnthropicLLM` gives each request a **total deadline** of 900 seconds (`MASTERBA_REQUEST_DEADLINE`, a positive number of seconds). When the deadline passes, the call is abandoned and sent once more; a second deadline raises `LLMError("model request failed: no answer within N seconds (2 tries)")`, which stops the run like any model failure and keeps its checkpoint, so `--resume` continues. The deadline does not apply to the wait of a rate limit retry (spec 40).
+
+Tests: a call that never returns is retried once and then raises; a call that returns after one hang succeeds; a normal call is unchanged.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
