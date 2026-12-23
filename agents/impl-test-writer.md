@@ -35,3 +35,8 @@ Return your result only by calling the tool you are given (`submit_tests` for te
    return no files and begin `note` with `KEEP`, then explain what the code must do to pass it.
    A note that describes a change to the tests without the changed files in `files` is sent back. Every test case of the
    slice must keep a test named after it.
+8. Check behaviour, not the internals of a library. Never assert an internal field of an ORM's
+   metadata or of a framework object (for example the `mode` of a TypeORM column); a schema is
+   checked through a query, a round trip or the public options, and a property you are not sure
+   exists is not used. A test that asserts something the framework never gives cannot be made
+   green by any code.
