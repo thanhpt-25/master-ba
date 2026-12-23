@@ -211,6 +211,10 @@ class _SliceState:
     test_hashes: dict[str, str] = field(default_factory=dict)
     gate_counts: list[int] = field(default_factory=list)
     test_fixes: int = 0
+    # spec 44 10.46: the failing cases of the last green run (case, head of message), and those
+    # already put to the test writer for a repeated failure
+    last_failures: frozenset[tuple[str, str]] = frozenset()
+    disputed: set[str] = field(default_factory=set)
     # spec 44 10.26: False while the code is known not to compile (no undo for the type check)
     compiles: bool = True
     # spec 44 10.29: what the system step remembers across undone attempts
@@ -729,6 +733,44 @@ def _touched(ctx: ImplContext, state: _SliceState) -> list[str]:
     return sorted(p for p in now if state.before.get(p) != now[p])
 
 
+FAILURE_HEAD = 160
+# Spec 44 10.46: a case that fails twice in a row with the same message is put to the test
+# writer; False switches it off (the call sequences of unrelated tests do not expect it).
+DISPUTE_REPEATED = True
+
+
+def _repeated_failures(state: _SliceState, failed: SandboxResult) -> list[str]:
+    """Spec 44 10.46: cases that failed with the same message head twice in a row, not asked yet."""
+    now = frozenset(
+        (tc, head)
+        for c in failed.cases
+        if c.result in (TestResult.FAILED, TestResult.ERROR)
+        if (head := " ".join(c.message.split())[:FAILURE_HEAD])  # no message, nothing to compare
+        for tc in c.tc_ids
+    )
+    again = sorted({tc for tc, _ in now & state.last_failures} - state.disputed)
+    state.last_failures = now
+    state.disputed.update(again)
+    return again
+
+
+def _dispute(cases: Sequence[str], failed: SandboxResult) -> str:
+    seen = "\n".join(
+        f"{tc}: {' '.join(c.message.split())[:300]}"
+        for c in failed.cases
+        for tc in c.tc_ids
+        if tc in cases
+    )
+    return (
+        "These tests failed twice in a row with the same message while the code was changed in "
+        "between. Decide whether a test asserts something the code or the framework cannot give "
+        "(an internal field of a library that it never sets, a value the framework fixes, a "
+        "timing). If so, correct the test to check the behaviour the case describes (for a "
+        "schema, by a query or a round trip, not by the metadata of the ORM) and keep what the "
+        f"case checks. If the test is right, answer what the code must do.\n{seen}"
+    )
+
+
 def _gates(ctx: ImplContext, state: _SliceState) -> GateReport:
     """Section 7: the static gates over the touched files, then coverage when they pass."""
     profile, workspace = ctx.profile, ctx.workspace
@@ -1002,6 +1044,16 @@ def _green(
             team.log("green-run", text)
             feedback = [text, test_note] if test_note else [text]
             state.gate_counts.clear()
+            repeated = _repeated_failures(state, failed) if DISPUTE_REPEATED else []  # 10.46
+            if repeated:
+                asked = CoderQuestion(test_id=repeated[0], question=_dispute(repeated, failed))
+                try:  # advice only: a model that fails here must not stop the slice
+                    note = _answer(ctx, item, stats, state, [asked], counted=False)
+                except Exception as error:  # noqa: BLE001
+                    note = ""
+                    team.log("dispute-failed", str(error))
+                if note:
+                    feedback.append(note)
         if answer:
             feedback.append(answer)
         team.post(
