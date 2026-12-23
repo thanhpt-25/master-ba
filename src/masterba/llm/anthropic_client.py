@@ -2,6 +2,7 @@
 
 import logging
 import os
+import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -18,6 +19,9 @@ REQUEST_TIMEOUT_SECONDS = 600.0  # spec 33 section 7
 MAX_TOKENS = 32000  # deeper design items need room (spec 33 section 7)
 MAX_TOKENS_CEILING = 64000  # one retry with more room when a model thinks until the cut
 TIMEOUT_ENV = "MASTERBA_REQUEST_TIMEOUT"
+DEADLINE_ENV = "MASTERBA_REQUEST_DEADLINE"
+REQUEST_DEADLINE_SECONDS = 900.0  # spec 44 section 10.49
+DEADLINE_TRIES = 2
 MAX_TOKENS_ENV = "MASTERBA_MAX_TOKENS"
 RETRIES_ENV = "MASTERBA_RATE_LIMIT_RETRIES"
 RATE_LIMIT_RETRIES = 3  # spec 40 section 3
@@ -149,12 +153,38 @@ class AnthropicLLM:
         self._sleep = sleep
         self._now = now
 
+    def _send(self, **kwargs: Any) -> Any:
+        """One request with a total deadline; tried twice (spec 44 section 10.49)."""
+        deadline = _positive(DEADLINE_ENV, REQUEST_DEADLINE_SECONDS)
+        for _ in range(DEADLINE_TRIES):
+            box: dict[str, Any] = {}
+
+            def call(box: dict[str, Any] = box) -> None:
+                try:
+                    box["response"] = self._client.messages.create(**kwargs)
+                except BaseException as exc:  # handed back to the caller's thread
+                    box["error"] = exc
+
+            worker = threading.Thread(target=call, daemon=True)
+            worker.start()
+            worker.join(deadline)
+            if worker.is_alive():
+                log.warning("model request gave no answer within %.0fs; abandoned", deadline)
+                continue
+            if "error" in box:
+                raise box["error"]
+            return box["response"]
+        raise LLMError(
+            f"model request failed: no answer within {deadline:.0f} seconds "
+            f"({DEADLINE_TRIES} tries)"
+        )
+
     def _create(self, **kwargs: Any) -> Any:
         """Send one request, waiting and retrying on a rate limit (spec 40)."""
         attempt = 0
         while True:
             try:
-                return self._client.messages.create(**kwargs)
+                return self._send(**kwargs)
             except RETRYABLE as exc:
                 if attempt >= self._retries:
                     suffix = f" (after {attempt} retries)" if attempt else ""

@@ -84,3 +84,5 @@ PR 44.41 (spec 44 10.36): after the coder fixed blockers about rights and IT and
 **PR 44.51 (spec 44 10.47):** `team/impl_loop.plain` strips ANSI colour codes; `red_problems` and `failure_text` read plain text, so a coloured `error TS...` is seen as a load failure. In `_red`, the same cases "already passes" on two attempts in a row (`ALREADY_PASSES`, `last_built`) end the red step as "already built, confirmed green" and the slice goes on to green and the gates.
 
 **PR 44.52 (spec 44 10.48):** `impl/test_accounts.setup_refusal` reads `stats.failures`; `run_system` calls it at the top of the fix loop and stops with `system: design gap: ...` (settleable by the decision agent) when at least 70 % of the failing ST cases show one permission refusal and half or more of 10+ ST cases fail.
+
+**PR 44.53 (spec 44 10.49):** `AnthropicLLM._send` runs each request in a daemon thread with a total deadline (`MASTERBA_REQUEST_DEADLINE`, 900 s), tries twice, then raises `LLMError("... no answer within N seconds")`; `_create` keeps the rate limit retries around it.
