@@ -274,7 +274,24 @@ def _call(
         team.log(f"{role.value}-unusable", str(error))
         return None
     _spend(ctx, role, model, result.input_tokens + result.output_tokens)
-    return result.value
+    return _restore_written_secrets(ctx, result.value)
+
+
+def _restore_written_secrets(ctx: ImplContext, value: _T) -> _T:
+    """Spec 44 10.41: a masked secret that is already in the file it is written back to returns."""
+    files = getattr(value, "files", None)
+    if not files or not hasattr(value, "model_copy"):
+        return value
+    masker = ctx.team.masker
+    fixed = []
+    for item in files:
+        path = ctx.workspace / item.path
+        source = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        content = masker.restore_secrets(item.content, source) if source else item.content
+        fixed.append(
+            item.model_copy(update={"content": content}) if content != item.content else item
+        )
+    return value.model_copy(update={"files": fixed})
 
 
 def _contexts_of(model: DomainModel, item: Slice) -> list[str]:

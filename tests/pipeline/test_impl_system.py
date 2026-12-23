@@ -895,3 +895,38 @@ def test_the_e2e_writer_prompt_asks_for_data_that_meets_the_input_rules() -> Non
 
     text = (PROMPTS / "impl-e2e-writer.md").read_text(encoding="utf-8")
     assert "satisfy the" in text and "input rules of the design" in text
+
+
+def test_a_secret_already_in_the_file_comes_back_when_the_file_is_written(tmp_path: Path) -> None:
+    from masterba.guard import Masker
+
+    masker = Masker()
+    shown = masker.mask(
+        "const PASSWORD = 'Sup3rS3cretPassw0rd!xyz'; password: 'Sup3rS3cretPassw0rd!xyz'"
+    )
+    token = next(t for t in shown.split("'") if t.startswith("⟦SECRET"))
+    source = "const PASSWORD = 'Sup3rS3cretPassw0rd!xyz';"
+    back = masker.restore_secrets(f"const PASSWORD = '{token}';", source)
+    assert back == source
+    # a file that does not hold the value keeps the token (10.14 then refuses it)
+    assert masker.restore_secrets(f"x = '{token}'", "const OTHER = 1;") == f"x = '{token}'"
+
+
+def test_the_written_answer_gets_its_own_secret_back_and_no_other_file_does(tmp_path: Path) -> None:
+    from masterba.guard import Masker
+    from masterba.team.impl_loop import _restore_written_secrets
+
+    masker = Masker()
+    text = "const PASSWORD = 'Sup3rS3cretPassw0rd!xyz';\n"
+    token = next(t for t in masker.mask(text).split("'") if t.startswith("⟦SECRET"))
+    (tmp_path / "support.ts").write_text(text, encoding="utf-8")
+    ctx = SimpleNamespace(team=SimpleNamespace(masker=masker), workspace=tmp_path)
+    answer = FileChanges(
+        files=[
+            FileWrite(path="support.ts", content=f"const PASSWORD = '{token}';\n// kept\n"),
+            FileWrite(path="other.ts", content=f"const P = '{token}';\n"),
+        ]
+    )
+    out = _restore_written_secrets(ctx, answer)  # type: ignore[arg-type]
+    assert "Sup3rS3cretPassw0rd!xyz" in out.files[0].content and "⟦" not in out.files[0].content
+    assert token in out.files[1].content

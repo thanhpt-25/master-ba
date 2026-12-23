@@ -68,6 +68,19 @@ class Masker:
             text,
         )
 
+    def restore_secrets(self, text: str, source: str) -> str:
+        """Secret tokens back in, only where their value is already in `source` (spec 44 10.41)."""
+        if "⟦" not in text:
+            return text
+
+        def back(match: re.Match[str]) -> str:
+            value = self._values.get(match.group())
+            if value is None or match.group() in self._restorable or value not in source:
+                return match.group()
+            return value
+
+        return _TOKEN.sub(back, text)
+
     def unmask_model(self, value: T) -> T:
         if not self._restorable:
             return value
