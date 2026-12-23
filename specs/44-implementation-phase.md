@@ -762,6 +762,14 @@ Finding of RUN-0025 on a copy (2026-12-23): slice SL-18 stopped in the scope gat
 
 Tests: `INVALID_STORED_USER_ROLE`, `UNKNOWN_ROLE` and `MISSING_ROLE_ASSIGNMENT` raise no role problem; `SYSTEM_ADMIN` still does when no document or decision names it.
 
+### 10.46 The same failure twice is put to the test writer (PR 44.50)
+
+Finding of RUN-0025 on a copy (2026-12-23): slice SL-18 stayed red for four attempts of the coder on one case (TC-UT-0105): the test checked an internal field of the ORM's metadata (`mode: "primary"`) that the ORM never sets, so no code could turn it green; the coder tried four times and the slice stopped. The same test writer had earlier used a property that does not exist. Spec 44 10.4 sends a failure to the test writer only when the errors are in the test files (compile or lint), not when a test compiles and asserts a thing that cannot be true.
+
+Rule: when the green run of a slice fails the **same case with the same message head** twice in a row, the test writer is asked once for that case (not counted in the questions of the coder): "this test fails twice with the same message while the code was changed in between; decide whether the test asserts something the code or the framework cannot give (an internal field of a library, a value the library never sets, a timing); if so correct the test to check the behaviour the case describes (for a schema, by a query or a round trip, not by metadata of the ORM), and keep what the case checks; if the test is right, answer what the code must do". The answer goes to the coder like any answer of the test writer. It is asked once per case and slice. The prompt of the test writer gets the same advice for the first writing: check behaviour, not the internals of a library.
+
+Tests: two equal failures of one case in a row ask the test writer once; a different message, or a first failure, does not; the third equal failure does not ask again.
+
 ## 11. Delivery plan (phased PRs)
 
 Each PR keeps `pytest`, `ruff`, `mypy` and the frontend tests green, and updates `docs/architecture/` and `11-code-map.md`.
