@@ -13,7 +13,7 @@ from masterba.impl import (
     read_junit_files,
     tc_ids_in,
 )
-from masterba.impl.sandbox import cut
+from masterba.impl.sandbox import cut, selected_command
 from masterba.models.enums import TestResult
 
 JUNIT = """<?xml version="1.0" encoding="UTF-8"?>
@@ -122,3 +122,26 @@ def test_helpers() -> None:
     assert tc_ids_in("TC_ST_0009 and TC-UT-0001", "TC-UT-0001") == ("TC-ST-0009", "TC-UT-0001")
     assert cut("abc", 10) == "abc"
     assert cut("abcdef", 3) == "...\ndef"
+
+
+def test_a_step_for_some_cases_names_them_in_the_runner_s_own_filter() -> None:
+    cases = ["TC-IT-0001", "TC-IT-0012"]
+    assert selected_command("jest -t '{pattern}'", cases) == (
+        "jest -t 'TC[-_]IT[-_]0001|TC[-_]IT[-_]0012'"
+    )
+    assert selected_command("pytest -k '{names}'", cases) == (
+        "pytest -k 'TC_IT_0001 or TC_IT_0012'"
+    )
+
+
+@pytest.mark.parametrize("cases", [[], ["TC-IT-0001'; rm -rf /"], ["TC-IT-0001", "x"]])
+def test_only_case_ids_reach_the_command(cases: list[str]) -> None:
+    with pytest.raises(ValueError, match="not test case ids"):
+        selected_command("jest -t '{pattern}'", cases)
+
+
+@pytest.mark.parametrize("profile_id", ["nestjs-react", "fastapi-react"])
+def test_each_stack_can_run_single_it_and_st_cases(profile_id: str) -> None:
+    from masterba.impl.stack import STACKS_DIR, load_profile
+
+    assert set(load_profile(STACKS_DIR, profile_id).select) == {"test_it", "test_st"}

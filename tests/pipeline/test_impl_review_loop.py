@@ -376,7 +376,7 @@ def happy_models_and_sandbox() -> tuple[Models, FakeSandbox]:
 class LostDocker(FakeSandbox):
     """A sandbox whose Docker goes away when the integration tests start."""
 
-    def run(self, workspace, step, limits):  # type: ignore[no-untyped-def]
+    def run(self, workspace, step, limits, cases=()):  # type: ignore[no-untyped-def]
         if step is SandboxStep.TEST_IT:
             raise SandboxUnavailableError("Docker is not reachable: peer closed connection")
         return super().run(workspace, step, limits)

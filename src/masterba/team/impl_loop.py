@@ -233,6 +233,11 @@ class _SliceState:
     proven: bool = True
     # spec 44 10.34: the workspace when IT, ST and the unit tests were last green
     good: dict[str, str] | None = None
+    # spec 47 section 6: True when the last fix reached IT or ST; the workspace of the last full
+    # run of both; the workspace with the most passing cases, when it compiles
+    tested: bool = False
+    checked: dict[str, str] | None = None
+    best: dict[str, str] | None = None
 
 
 class _Stop(Exception):

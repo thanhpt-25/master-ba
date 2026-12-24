@@ -298,6 +298,13 @@
       "title": "Results",
       "type": "object"
     },
+    "select": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Select",
+      "type": "object"
+    },
     "system": {
       "$ref": "#/$defs/SystemRules"
     },

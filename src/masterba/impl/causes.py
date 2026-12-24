@@ -43,6 +43,11 @@ class Cause:
     cases: tuple[str, ...]
     example: str = field(default="", compare=False)
 
+    @property
+    def key(self) -> str:
+        """The cause in one short line: it names the cause in the ledger and the checkpoint."""
+        return f"{self.signature.level} {self.signature.step}: {self.signature.message[:120]}"
+
     def line(self) -> str:
         """One line for a log, a stop or the coder."""
         shown = ", ".join(self.cases[:5]) + (", ..." if len(self.cases) > 5 else "")

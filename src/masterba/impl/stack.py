@@ -102,6 +102,8 @@ class StackProfile(FrozenModel):
     # Where each command leaves its machine-readable results (globs relative to the workspace):
     # JUnit XML for test steps, Istanbul `coverage-summary.json` files for `coverage`.
     results: dict[str, list[str]] = Field(default_factory=dict)
+    # A test step for some cases only (spec 47 section 6.2): `{pattern}` or `{names}` is filled in.
+    select: dict[str, str] = Field(default_factory=dict)
     layers: dict[Layer, LayerRule]
     allowed_dependencies: dict[str, str] = Field(default_factory=dict)
     options: dict[str, StackOption] = Field(default_factory=dict)
@@ -120,6 +122,11 @@ class StackProfile(FrozenModel):
             raise ValueError(f"layers missing: {absent}")
         if self.layers[Layer.DOMAIN].may_import:
             raise ValueError("the domain layer may import no other layer")
+        for step, command in self.select.items():
+            if step not in REQUIRED_COMMANDS or not (
+                "{pattern}" in command or "{names}" in command
+            ):
+                raise ValueError(f"select.{step} is no test step or has no place for the cases")
         unknown = sorted(set(self.results) - set(REQUIRED_COMMANDS))
         if unknown:
             raise ValueError(f"results for unknown commands: {unknown}")

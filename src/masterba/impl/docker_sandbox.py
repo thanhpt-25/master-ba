@@ -19,7 +19,7 @@ import shlex
 import tarfile
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
@@ -35,6 +35,7 @@ from masterba.impl.sandbox import (
     SandboxStep,
     cut,
     parse_junit,
+    selected_command,
 )
 from masterba.impl.stack import StackProfile
 from masterba.impl.test_accounts import account_names, account_values
@@ -484,9 +485,14 @@ class DockerSandbox:
             "VITE_API_URL": system.api_url,
         }
 
-    def system_command(self, step: SandboxStep) -> str:
+    def _command(self, step: SandboxStep, cases: Sequence[str]) -> str:
+        if not cases:
+            return self.profile.commands[step.value]
+        return selected_command(self.profile.select[step.value], cases)
+
+    def system_command(self, step: SandboxStep, cases: Sequence[str] = ()) -> str:
         """The step's command, after the database (and for ST the started system) answers."""
-        command = self.profile.commands[step.value]
+        command = self._command(step, cases)
         system = self.profile.system
         lines = [f"masterba-wait {DB_WAIT_SECONDS} {DATABASE_HOST}:5432 || exit 1"]
         if step is SandboxStep.TEST_ST:
@@ -536,7 +542,11 @@ class DockerSandbox:
         error = f"no result file for {', '.join(missing)}" if missing else None
         return _Collected(cases, coverage, error)
 
-    def run(self, workspace: Path, step: SandboxStep, limits: Limits) -> SandboxResult:
+    def run(
+        self, workspace: Path, step: SandboxStep, limits: Limits, cases: Sequence[str] = ()
+    ) -> SandboxResult:
+        if cases and step.value not in self.profile.select:
+            return SandboxResult(step, 0)  # the stack cannot run single cases: none ran
         archive = workspace_archive(workspace)
         name = f"masterba-sbx-{uuid.uuid4().hex[:12]}"
         system = step in SYSTEM_STEPS or limits.network is Network.INTERNAL
@@ -572,9 +582,9 @@ class DockerSandbox:
                 clock = limits.clock.resolve(self.now())
                 if clock is not None:
                     env.update(faketime_env(clock))
-                config = self._config(self.system_command(step), name, limits, network, env)
+                config = self._config(self.system_command(step, cases), name, limits, network, env)
             else:
-                config = self._config(self.profile.commands[step.value], name, limits)
+                config = self._config(self._command(step, cases), name, limits)
             container = self.engine.create_container(name, config)
             self.engine.put_archive(container, WORKSPACE, archive)
             self.engine.start(container)

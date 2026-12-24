@@ -92,7 +92,7 @@ CALL_COLUMNS = (
     ("出力トークン", 14),
     ("時間(秒)", 10),
 )
-CALL_BY = {"stage": "工程", "role": "役割", "slice": "スライス"}
+CALL_BY = {"stage": "工程", "role": "役割", "slice": "スライス", "cause": "失敗原因"}
 CALL_STAGES = {
     "plan": "設計・計画",
     "slices": "スライス実装",

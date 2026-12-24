@@ -15,9 +15,10 @@ from masterba.impl.agents import CodeChanges, CodeReview, FileChanges, FileWrite
 from masterba.impl.docker_sandbox import DockerEngine, DockerSandbox, ensure_image
 from masterba.impl.stack import STACKS_DIR
 from masterba.impl.tiers import ModelPicker
+from masterba.impl.workspace import copy_scaffold
 from masterba.llm import FakeLLM
 from masterba.models import StackChoice
-from masterba.models.enums import TeamRunStatus
+from masterba.models.enums import TeamRunStatus, TestResult
 from masterba.models.sandbox_clock import SandboxClock
 from masterba.pipeline import run_impl
 from masterba.trace_store import ProjectStore, get_code_index
@@ -234,3 +235,41 @@ def test_the_scaffold_passes_with_its_clock_moved(step: SandboxStep) -> None:
     output = f"{result.stdout[-4000:]}\n{result.stderr[-4000:]}"
     assert result.passed, f"{step}: {result.result_error}\n{output}"
     assert result.cases and result.clock == "2026-12-18T01:00:00+00:00"
+
+
+SELECTED = {
+    "nestjs-react": (
+        "backend/test/it/selected.it-spec.ts",
+        "// @trace scaffold\n"
+        "it('TC-IT-0901 one', () => expect(1).toBe(1));\n"
+        "it('TC-IT-0902 two', () => expect(1).toBe(1));\n",
+    ),
+    "fastapi-react": (
+        "backend/tests/it/test_selected.py",
+        "# @trace scaffold\n"
+        "def test_TC_IT_0901_one() -> None:\n    assert True\n\n\n"
+        "def test_TC_IT_0902_two() -> None:\n    assert True\n",
+    ),
+}
+
+
+@pytest.mark.parametrize("profile_id", ["nestjs-react", "fastapi-react"])
+def test_a_step_runs_only_the_selected_cases(profile_id: str, tmp_path: Path) -> None:
+    """Spec 47 section 6.2: the runner's own filter picks the cases by their id."""
+    workspace = tmp_path / "workspace"
+    copy_scaffold(STACKS_DIR / profile_id, workspace)
+    path, text = SELECTED[profile_id]
+    (workspace / path).write_text(text, encoding="utf-8")
+    (workspace / "e2e/tests/selected.e2e.ts").write_text(
+        "// @trace scaffold\nimport { expect, test } from '../support/base';\n"
+        "test('TC-ST-0901 one', async () => { expect(1).toBe(1); });\n"
+        "test('TC-ST-0902 two', async () => { expect(1).toBe(1); });\n",
+        encoding="utf-8",
+    )
+    sandbox = _sandbox(profile_id)
+    for step, case in ((SandboxStep.TEST_IT, "TC-IT-0902"), (SandboxStep.TEST_ST, "TC-ST-0902")):
+        result = sandbox.run(workspace, step, Limits(), cases=[case])
+        output = f"{result.stdout[-4000:]}\n{result.stderr[-4000:]}"
+        assert result.passed, f"{step}: {result.result_error}\n{output}"
+        ran = {tc for tc, r in result.results_by_tc().items() if r is TestResult.PASSED}
+        assert ran == {case}, output

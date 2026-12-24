@@ -8,7 +8,7 @@ text the generated code printed: stdout and stderr are kept as transcripts only.
 import re
 import xml.etree.ElementTree as ET
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -192,8 +192,26 @@ def cut(text: str, limit: int = MAX_TRANSCRIPT_CHARS) -> str:
     return text if len(text) <= limit else "...\n" + text[-limit:]
 
 
+_CASE = re.compile(r"TC-([A-Z]+)-(\d+)")
+
+
+def selected_command(template: str, cases: Sequence[str]) -> str:
+    """The command of a step for these test cases only; anything but an id is refused."""
+    parts = [_CASE.fullmatch(c) for c in cases]
+    if not parts or any(p is None for p in parts):
+        raise ValueError(f"not test case ids: {list(cases)}")
+    ids = [(p.group(1), p.group(2)) for p in parts if p is not None]
+    pattern = "|".join(f"TC[-_]{level}[-_]{n}" for level, n in ids)
+    names = " or ".join(f"TC_{level}_{n}" for level, n in ids)
+    return template.replace("{pattern}", pattern).replace("{names}", names)
+
+
 class Sandbox(Protocol):
-    def run(self, workspace: Path, step: SandboxStep, limits: Limits) -> SandboxResult: ...
+    def run(
+        self, workspace: Path, step: SandboxStep, limits: Limits, cases: Sequence[str] = ()
+    ) -> SandboxResult:
+        """Run a step; with `cases`, only those test cases (a step that cannot runs none)."""
+        ...
 
 
 class FakeSandbox:
@@ -206,12 +224,23 @@ class FakeSandbox:
     def __init__(self, script: Mapping[SandboxStep, Iterable[SandboxResult]] | None = None):
         self._script = {step: deque(results) for step, results in (script or {}).items()}
         self.calls: list[tuple[Path, SandboxStep, Limits]] = []
+        # Runs of selected cases (spec 47 section 6.2): scripted apart, no case ran without one.
+        self._probes: deque[SandboxResult] = deque()
+        self.probes: list[tuple[SandboxStep, tuple[str, ...]]] = []
 
     def add(self, *results: SandboxResult) -> None:
         for result in results:
             self._script.setdefault(result.step, deque()).append(result)
 
-    def run(self, workspace: Path, step: SandboxStep, limits: Limits) -> SandboxResult:
+    def add_probe(self, *results: SandboxResult) -> None:
+        self._probes.extend(results)
+
+    def run(
+        self, workspace: Path, step: SandboxStep, limits: Limits, cases: Sequence[str] = ()
+    ) -> SandboxResult:
+        if cases:
+            self.probes.append((step, tuple(cases)))
+            return self._probes.popleft() if self._probes else SandboxResult(step, 0)
         self.calls.append((workspace, step, limits))
         queue = self._script.get(step)
         if not queue:

@@ -49,6 +49,20 @@ def slices_green() -> FakeSandbox:
     return sandbox
 
 
+def causes(step: SandboxStep, messages: dict[str, str], passed: list[str] = []) -> SandboxResult:  # noqa: B006
+    """A run whose cases fail with these messages."""
+    result = run(step, passed=passed, failed=messages)
+    cases = tuple(
+        replace(c, message=messages[c.tc_ids[0]]) if c.tc_ids[0] in messages else c
+        for c in result.cases
+    )
+    return replace(result, cases=cases)
+
+
+def shown_cases(brief: str) -> str:
+    return brief.split("<test_cases>")[1].split("</test_cases>")[0]
+
+
 def fix(content: str = "export class AccountsController {}\n") -> CodeChanges:
     ref = "DOC-DETAIL_DESIGN-0001#item.1"
     return CodeChanges(files=[FileWrite(path=FIX, content=f"// @trace {ref}\n{content}")])
@@ -384,12 +398,14 @@ def test_a_failing_st_case_takes_the_slices_reached_through_the_trace_links() ->
     assert _owners(cast(Any, ctx), ["TC-IT-0001"]) == [mine]
 
 
-def test_the_rotation_position_survives_a_resume() -> None:
+def test_the_counts_of_the_step_survive_a_resume() -> None:
     from masterba.team.impl_system import SystemStats, system_stats_from
 
-    stats = SystemStats(rotation=7)
-    assert system_stats_from(stats.as_dict()).rotation == 7
-    assert system_stats_from({"fix_attempts": 2}).rotation == 0
+    stats = SystemStats(tried={"IT case: boom": 2}, best=7, no_gain=1, basis="abc")
+    again = system_stats_from(stats.as_dict())
+    assert (again.tried, again.best, again.no_gain, again.basis) == (stats.tried, 7, 1, "abc")
+    # a checkpoint of an older harness holds a field that is gone
+    assert system_stats_from({"fix_attempts": 2, "rotation": 7}).fix_attempts == 2
 
 
 def test_the_unit_cases_not_passing_in_the_latest_results_are_named_first() -> None:
@@ -499,24 +515,24 @@ def test_an_st_suite_with_a_masked_secret_is_written_again(chain: ProjectStore) 
     assert len(models.fakes["light"].calls) == 1
 
 
-def test_the_next_fix_attempt_takes_the_next_group_of_failing_cases(chain: ProjectStore) -> None:
+def test_the_next_fix_attempt_takes_the_next_cause(chain: ProjectStore) -> None:
+    """Spec 47 section 6.1: one cause per attempt, the one tried the fewest times first."""
     models = Models(
         strong=[demo_architecture(), OK, OK, OK, OK, OK],
         std=[*SLICE_CODE, fix(), fix("export class Second {}\n")],
         light=[*SLICE_TESTS, e2e_tests()],
     )
     sandbox = slices_green()
-    red = run(IT, failed=IT_IDS)
+    red = causes(IT, {tc: "role missing" if tc > IT_IDS[1] else "date is wrong" for tc in IT_IDS})
     sandbox.add(red, run(ST, passed=ST_IDS), *green(1, 2, 3), red, run(ST, passed=ST_IDS))
     sandbox.add(*green(1, 2, 3), *system_green())
     result = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert result.status is TeamRunStatus.DONE, result.escalations
     first, second = (c.user for c in models.fakes["std"].calls[3:5])
-    group = second.split("<test_cases>")[1].split("</test_cases>")[0]
-    before = first.split("<test_cases>")[1].split("</test_cases>")[0]
-    one = {tc for tc in IT_IDS if tc in before}
-    two = {tc for tc in IT_IDS if tc in group}
-    assert one and two and not one & two
+    assert "One cause explains 3 failing case(s): role missing" in first
+    assert "One cause explains 2 failing case(s): date is wrong" in second
+    assert [tc for tc in IT_IDS if tc in shown_cases(first)] == IT_IDS[2:]
+    assert [tc for tc in IT_IDS if tc in shown_cases(second)] == IT_IDS[:2]
 
 
 def test_a_type_error_inside_a_test_file_goes_back_to_the_test_writer(
