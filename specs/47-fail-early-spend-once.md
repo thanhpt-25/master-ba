@@ -198,6 +198,8 @@ A change of the harness is proven on it before a run on a large project: `master
 
 **2026-12-24, RUN-0025 on a copy.** The redo of 7 slices after a narrow DR stopped at the token cap after three. An integration test of the service hours failed twice for its own mistakes, about 80,000 tokens each: its instants were in UTC (`07:59Z` is 16:59 in Japan), and it called a seed use case with an input it no longer takes. The conventions of both stacks now say both. Of the 1.02 million tokens, 379,000 went to seven calls that only asked for files, each for other files than before; most of them had been shown by name only. A cheaper way to pick the files before the full brief is sent is open.
 
+**2026-12-24, RUN-0025, the fourth try.** An integration test failed with `Expected: 200, Received: 403` and nothing else. Three places in the code answer 403, each with its own message, and the test did not show which. A coder that has to guess pays a round per guess. The conventions of each stack now ask an integration test to compare the status and the body in one assertion, so the failure carries the server's message.
+
 ## 8. Refactoring
 
 `team/impl_system.py` and `team/impl_loop.py` hold the loop, the briefs, the gates and the fixes of 48 findings together. They are split along the lines above, with no change of behaviour in the split itself:
