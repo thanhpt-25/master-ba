@@ -385,6 +385,15 @@ def _write_json(path: Path, data: object) -> None:
     path.write_text(text + "\n", encoding="utf-8")
 
 
+def _all_built(saved: Mapping[str, Any]) -> bool:
+    """True when the checkpoint has a slice plan and every slice of it is done."""
+    if "slice_plan" not in saved:
+        return False
+    plan = SlicePlan.model_validate(saved["slice_plan"])
+    done = ImplProgress.model_validate(saved.get("progress") or {}).done
+    return {s.id for s in plan.slices} <= set(done)
+
+
 def _architect(
     team: Team,
     ledger: RunLedger,
@@ -720,6 +729,9 @@ def run_impl(
             tokens_by_model=tokens_by_model,
             tokens_by_role=tokens_by_role,
         )
+        if readiness is not None and readiness.gaps and _all_built(saved):
+            # the tests judge the choices of finished code; a gap that fails them stops the run
+            readiness = readiness.model_copy(update={"settled": True})
         stops = readiness is None or bool(readiness.open_gaps)
         if stops and not stack_path.is_file():  # the resume reads its stack from here
             _write_json(stack_path, choice.model_dump(mode="json"))
