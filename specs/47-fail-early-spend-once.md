@@ -187,6 +187,8 @@ A change of the harness is proven on it before a run on a large project: `master
 
 **2026-12-24, second run** (after `--safe-mode`). The design was settled by one DR, propagated to four documents within the budget, at about 13,600 input tokens a call instead of 41,000. SL-01 then stalled: the coder asked for about 25 files, was shown the first 8, asked again, and the harness took that as its answer and ran the tests on unchanged code; eight coder calls wrote no file. The files of the `identity` context were not in the brief, because the slice names no domain element. Fix: "Ask for a file" and "Files to create" in section 6.4.
 
+**2026-12-24, third run.** SL-01 to SL-03 became green. Calls were lost on three things the harness could have said before: the role code in another case than the design's (spec 45 section 5), the coverage of a repository interface (spec 44 section 7), and, on every new screen, the lint rule against setting state directly in an effect. For the last one the conventions of both stacks now show how a screen loads its data; the example passes the scaffold's lint and type check.
+
 ## 8. Refactoring
 
 `team/impl_system.py` and `team/impl_loop.py` hold the loop, the briefs, the gates and the fixes of 48 findings together. They are split along the lines above, with no change of behaviour in the split itself:
