@@ -1,0 +1,352 @@
+"""IT and ST as soon as their slices are done, and the first path (spec 47 section 5)."""
+
+import json
+
+import pytest
+
+from implhelpers import (
+    BASIC,
+    IT_IDS,
+    OK,
+    SLICE_TESTS,
+    ST_IDS,
+    blocker,
+    code_for,
+    demo_architecture,
+    e2e_tests,
+    green,
+    run,
+    slice_tests,
+    system_green,
+    ut,
+)
+from masterba.impl.agents import ArchitectDraft, CodeChanges, FileChanges, FileWrite
+from masterba.impl.architecture import Architecture, apply_split, assign_architecture, path_first
+from masterba.impl.changes import read_slice_plan
+from masterba.impl.report import get_report
+from masterba.impl.sandbox import FakeSandbox, SandboxResult, SandboxStep
+from masterba.impl.stops import reason_of, stop_class
+from masterba.models.enums import TeamRunStatus
+from masterba.pipeline import Resume, run_impl
+from masterba.pipeline.impl import ImplResult
+from masterba.team.impl_briefs import SMOKE_ID
+from masterba.trace_store import ProjectStore
+from pipeline.test_impl_pipeline import NEST, UNIT, Models, happy_models
+from pipeline.test_impl_system import causes
+
+IT, ST = SandboxStep.TEST_IT, SandboxStep.TEST_ST
+SCREEN = f"{BASIC}#item.1"
+READY_IT = ("TC-IT-0001", "TC-IT-0002", "TC-IT-0004")  # what SL-01 makes ready
+
+
+def with_screen(position: int = 1, first_path: list[int] | None = None) -> ArchitectDraft:
+    """The demo plan with the login screen in the slice at `position`."""
+    draft = demo_architecture()
+    slices = list(draft.slices)
+    refs = [*slices[position - 1].design_refs, SCREEN]
+    slices[position - 1] = slices[position - 1].model_copy(update={"design_refs": refs})
+    return draft.model_copy(
+        update={
+            "slices": slices,
+            "left_out": [x for x in draft.left_out if x.ref != SCREEN],
+            "first_path": first_path or [],
+        }
+    )
+
+
+def ordered(draft: ArchitectDraft, screens: list[str]) -> Architecture:
+    architecture, errors = assign_architecture(draft)
+    assert architecture is not None, errors
+    return path_first(architecture, draft.first_path, screens)
+
+
+# --- the plan (section 5.1)
+
+
+def test_the_path_and_what_it_depends_on_come_first() -> None:
+    plan = ordered(with_screen(3, [3]), [SCREEN]).plan
+    assert [s.title for s in plan.slices] == ["Order history", "Sign in", "Password reset"]
+    assert [s.id for s in plan.slices] == ["SL-01", "SL-02", "SL-03"]
+    assert plan.slices[2].depends_on == ["SL-02"] and plan.first_path == ["SL-01"]
+
+
+def test_a_path_without_a_screen_gets_the_first_slice_that_has_one() -> None:
+    plan = ordered(with_screen(3, [2, 9]), [SCREEN]).plan  # position 9 does not exist
+    assert plan.first_path == ["SL-01", "SL-02", "SL-03"]
+    assert ordered(with_screen(1), [SCREEN]).plan.first_path == ["SL-01"]
+
+
+def test_a_plan_without_a_screen_stays_as_it_is() -> None:
+    plan = ordered(demo_architecture().model_copy(update={"first_path": [3]}), [SCREEN]).plan
+    assert plan.first_path == [] and [s.title for s in plan.slices][0] == "Sign in"
+
+
+def test_a_split_slice_stays_on_the_path() -> None:
+    from masterba.impl.agents import SlicePart, SliceSplit
+
+    plan = ordered(with_screen(1), [SCREEN]).plan
+    refs, tests = plan.slices[0].design_refs, SLICE_TESTS[1]
+    parts = [
+        SlicePart(title="A", design_refs=refs, test_ids=tests[:3]),
+        SlicePart(title="B", design_refs=refs, test_ids=tests[3:]),
+    ]
+    split, errors = apply_split(plan, "SL-01", SliceSplit(parts=parts, rationale="Smaller."))
+    assert split is not None, errors
+    assert split.first_path == ["SL-04", "SL-05"]
+
+
+# --- IT cases with their slice (section 5.2)
+
+
+def failing_it(*ids: str) -> SandboxResult:
+    return run(IT, passed=[tc for tc in READY_IT if tc not in ids], failed=ids)
+
+
+def early_it(chain: ProjectStore, *probes: SandboxResult, fixes: int) -> tuple[Models, ImplResult]:
+    """The demo run; the first slice needs `fixes` more turns of the coder."""
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, OK],
+        std=[*[code_for(1)] * (1 + fixes), code_for(2), code_for(3, "order-history")],
+        light=[slice_tests(1), slice_tests(2), slice_tests(3, "order-history"), e2e_tests()],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1) * (1 + fixes))
+    sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3), *system_green())
+    sandbox.add_probe(*probes)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert sandbox.probes[0] == (IT, READY_IT)
+    assert (IT, ("TC-IT-0005",)) in sandbox.probes  # each case once its own slice is done
+    return models, result
+
+
+def test_a_failing_it_case_is_fixed_with_the_brief_of_its_slice(chain: ProjectStore) -> None:
+    models, result = early_it(chain, failing_it("TC-IT-0002"), run(IT, passed=READY_IT), fixes=1)
+    fix = models.fakes["std"].calls[1].user
+    assert "TC-IT-0002" in fix and "do not pass in the test_it step" in fix
+    assert "SL-01" in fix and result.stats["SL-01"]["advisories"] == []
+    rows = [
+        json.loads(line)
+        for line in (chain.path / "runs" / result.run_id / "calls.jsonl").read_text().splitlines()
+    ]
+    assert [r["role"] for r in rows if r["stage"] == "early"] == ["coder"]
+    assert {(c.by, c.name) for c in get_report(chain).calls} >= {("stage", "early")}
+
+
+def test_a_case_that_still_fails_is_left_to_the_system_step(chain: ProjectStore) -> None:
+    _, result = early_it(chain, *[failing_it("TC-IT-0002")] * 3, fixes=2)
+    assert result.stats["SL-01"]["advisories"] == ["left to the system step: TC-IT-0002"]
+
+
+def test_a_fix_that_breaks_the_slice_is_undone(chain: ProjectStore) -> None:
+    broken = CodeChanges(
+        files=[
+            FileWrite(
+                path="backend/src/access/application/slice1.service.ts",
+                content="// @trace DOC-DETAIL_DESIGN-0001#item.1\nexport class Broken {}\n",
+            )
+        ]
+    )
+    models = happy_models()
+    models.fakes["std"].responses = [
+        code_for(1),
+        *[broken] * 2,
+        code_for(2),
+        code_for(3, "order-history"),
+    ]
+    models.fakes["strong"].responses = [
+        demo_architecture(),
+        *[broken] * 2,
+        OK,
+        OK,
+        OK,
+        OK,
+    ]
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1))
+    for _ in range(4):
+        sandbox.add(run(SandboxStep.TYPECHECK), run(SandboxStep.LINT), run(UNIT, failed=ut(1)))
+    sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3), *system_green())
+    sandbox.add_probe(failing_it("TC-IT-0002"))
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    service = chain.path / "code/workspace/backend/src/access/application/slice1.service.ts"
+    assert "Broken" not in service.read_text()
+
+
+def test_a_review_that_changes_the_code_runs_the_cases_again(chain: ProjectStore) -> None:
+    changed = code_for(1)
+    changed = changed.model_copy(
+        update={
+            "files": [
+                f.model_copy(update={"content": f.content + "// reviewed\n"}) for f in changed.files
+            ]
+        }
+    )
+    models = happy_models()
+    path = changed.files[0].path
+    models.fakes["strong"].responses = [demo_architecture(), blocker(path), OK, OK, OK, OK]
+    models.fakes["std"].responses = [
+        code_for(1),
+        changed,
+        code_for(2),
+        code_for(3, "order-history"),
+    ]
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1) * 2)
+    sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3), *system_green())
+    sandbox.add_probe(run(IT, passed=READY_IT), failing_it("TC-IT-0001"))
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert sandbox.probes[:2] == [(IT, READY_IT)] * 2
+    assert (
+        "left to the system step after the review: TC-IT-0001"  # type: ignore[operator]
+        in (result.stats["SL-01"]["advisories"])
+    )
+
+
+# --- the smoke case and the ST cases (sections 5.3 and 5.4)
+
+
+def smoke(mark: str = "") -> FileChanges:
+    return FileChanges(
+        files=[
+            FileWrite(
+                path="e2e/tests/smoke.e2e.ts",
+                content=f"test('{SMOKE_ID} signs in', async () => {{}});{mark}\n",
+            )
+        ]
+    )
+
+
+def st_file(name: str, *ids: str) -> FileChanges:
+    body = "\n".join(f"test('{tc} works', async () => {{}});" for tc in ids)
+    return FileChanges(files=[FileWrite(path=f"e2e/tests/{name}.e2e.ts", content=body)])
+
+
+def screen_sandbox(first: int = 1) -> FakeSandbox:
+    """Green from slice `first` on; the last ST run holds the smoke case too."""
+    sandbox = FakeSandbox()
+    for n in range(first, 4):
+        before = range(1, n)
+        sandbox.add(run(UNIT, passed=ut(*before), failed=ut(n)), *green(*before, n))
+    sandbox.add(*[run(SandboxStep.TYPECHECK)] * 5)
+    sandbox.add(run(IT, passed=IT_IDS), run(ST, passed=[*ST_IDS, SMOKE_ID]))
+    return sandbox
+
+
+KEEP = FileChanges(files=[], note="KEEP: the login route answers 500; fix auth.controller.ts")
+
+
+def test_the_smoke_case_runs_before_the_next_slice_and_st_cases_with_theirs(
+    chain: ProjectStore,
+) -> None:
+    models = happy_models()
+    models.fakes["strong"].responses = [with_screen(), *[OK] * 4]
+    models.fakes["light"].responses = [
+        slice_tests(1),
+        smoke(),
+        st_file("signin", "TC-ST-0001"),
+        slice_tests(2),
+        st_file("reset", "TC-ST-0002"),
+        slice_tests(3, "order-history"),
+        st_file("orders", "TC-ST-0004"),
+        st_file("rest", "TC-ST-0003"),
+    ]
+    sandbox = screen_sandbox()
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    asked = [ids for step, ids in sandbox.probes if step is ST]
+    assert asked == [(SMOKE_ID,), ("TC-ST-0001",), ("TC-ST-0002",), ("TC-ST-0004",)]
+    briefs = [c.user for c in models.fakes["light"].calls]
+    assert "## Smoke case" in briefs[1] and "## Smoke case" not in briefs[2]
+    assert "TC-ST-0002" not in briefs[2].split("</test_cases>")[0]
+    first, second = (c.user for c in models.fakes["std"].calls[:2])
+    assert "## Screens to build" in first and "## Screens to build" not in second
+    plan = read_slice_plan(chain)
+    assert plan is not None and plan.first_path == ["SL-01"]
+    report = get_report(chain)
+    assert all(c.test_id != SMOKE_ID for c in report.cases)
+    assert SMOKE_ID not in str(result.system["results"])
+    assert report.totals["ST"]["passed"] == len(ST_IDS)
+
+
+def path_run(chain: ProjectStore, light: list[object], *probes: SandboxResult) -> ImplResult:
+    """A run whose first path has a sign-in fault."""
+    models = Models(
+        strong=[with_screen(), OK, code_for(1), code_for(1)],
+        std=[code_for(1)] * 4,
+        light=[slice_tests(1), smoke(), *light],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1) * 4)
+    sandbox.add(*[run(SandboxStep.TYPECHECK)] * 2)
+    sandbox.add_probe(*probes)
+    return run_impl(chain, models.picker(), sandbox, stack=NEST)
+
+
+@pytest.mark.parametrize(
+    ("message", "reason", "kind"),
+    [
+        ("Internal server error on POST /auth/login", "no_progress", "code"),
+        ("Invalid credentials", "no_progress", "code"),
+        ("この操作を行う権限がありません", "no_progress", "design"),
+    ],
+)
+def test_a_sign_in_fault_stops_the_run_at_the_first_path(
+    chain: ProjectStore, message: str, reason: str, kind: str
+) -> None:
+    broken = causes(ST, {SMOKE_ID: message})
+    result = path_run(chain, [KEEP] * 6, *[broken] * 4)
+    assert result.status is TeamRunStatus.ESCALATED and result.done == ("SL-01",)
+    [stop] = result.escalations
+    assert stop.startswith("first path: ") and message in stop
+    assert (reason_of(stop), stop_class(stop)) == (reason, kind)
+    workspace = chain.path / "code/workspace"
+    assert (workspace / "e2e/tests/smoke.e2e.ts").is_file()  # the tests stay for the resume
+
+
+def test_a_resume_runs_the_smoke_case_before_any_other_slice(chain: ProjectStore) -> None:
+    broken = causes(ST, {SMOKE_ID: "Internal server error"})
+    stopped = path_run(chain, [KEEP] * 6, *[broken] * 4)
+    models = Models(
+        strong=[OK, OK, OK],
+        std=[code_for(2), code_for(3, "order-history")],
+        light=[
+            st_file("signin", "TC-ST-0001"),
+            slice_tests(2),
+            st_file("reset", "TC-ST-0002"),
+            slice_tests(3, "order-history"),
+            st_file("orders", "TC-ST-0004"),
+            st_file("rest", "TC-ST-0003"),
+        ],
+    )
+    sandbox = screen_sandbox(first=2)
+    result = run_impl(chain, models.picker(), sandbox, resume=Resume(stopped.run_id))
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert sandbox.probes[0] == (ST, (SMOKE_ID,))
+
+
+def test_the_e2e_writer_corrects_its_own_test_without_the_coder(chain: ProjectStore) -> None:
+    models = happy_models()
+    models.fakes["strong"].responses = [with_screen(), *[OK] * 4]
+    models.fakes["light"].responses = [
+        slice_tests(1),
+        smoke(),
+        smoke("// the title is メニュー"),
+        st_file("signin", "TC-ST-0001"),
+        slice_tests(2),
+        st_file("reset", "TC-ST-0002"),
+        slice_tests(3, "order-history"),
+        st_file("orders", "TC-ST-0004"),
+        st_file("rest", "TC-ST-0003"),
+    ]
+    sandbox = screen_sandbox()
+    sandbox.add_probe(causes(ST, {SMOKE_ID: "strict mode violation"}), run(ST, passed=[SMOKE_ID]))
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert len(models.fakes["std"].calls) == 3
+    assert [i for s, i in sandbox.probes if s is ST][:2] == [(SMOKE_ID,)] * 2

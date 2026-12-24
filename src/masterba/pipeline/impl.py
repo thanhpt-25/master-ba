@@ -23,6 +23,7 @@ from masterba.impl.architecture import (
     assign_architecture,
     check_architecture,
     domain_model_markdown,
+    path_first,
 )
 from masterba.impl.causes import cause_lines
 from masterba.impl.changes import (
@@ -67,6 +68,7 @@ from masterba.models import (
     TestSpecContent,
 )
 from masterba.models.enums import (
+    BasicDesignKind,
     CodeStage,
     DrStatus,
     DrTrigger,
@@ -86,9 +88,9 @@ from masterba.team.impl_context import ChangeBrief, ImplContext, SliceStats
 from masterba.team.impl_loop import (
     ImplProgress,
     progress_of,
-    run_slices,
     stats_from,
 )
+from masterba.team.impl_slices import run_slices
 from masterba.team.impl_system import run_system, system_stats_from
 from masterba.team.models import MessageType, TaskStatus
 from masterba.trace_store import (
@@ -418,6 +420,8 @@ def _architect(
                 frontend=frontend,
             )
         if not errors and architecture is not None:
+            screens = [i.item_id for i in inputs.basic.items if i.kind is BasicDesignKind.SCREEN]
+            architecture = path_first(architecture, draft.first_path, screens if frontend else [])
             team.set_status(task, TaskStatus.DONE)
             team.post(
                 "architect",
@@ -858,6 +862,7 @@ def run_impl(
         links=design_links(inputs),
         replanned=replanned,
         readiness=readiness,
+        smoke=saved_progress.smoke,
         calls=ledger,
     )
     save(progress_of(done, stats, system.as_dict(), system_done, context))

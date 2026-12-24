@@ -63,7 +63,7 @@ def test_one_cause_behind_many_cases_runs_the_few_first(chain: ProjectStore) -> 
     sandbox.add(*green(1, 2, 3), *system_green())
     result = run_impl(chain, team.picker(), sandbox, stack=NEST)
     assert result.status is TeamRunStatus.DONE, result.escalations
-    assert sandbox.probes == [(ST, tuple(ST_IDS[:2]))] * 2
+    assert [p for p in sandbox.probes if p[0] is ST] == [(ST, tuple(ST_IDS[:2]))] * 2
     assert system_runs(sandbox) == 2  # at the start and once the first cases passed
     calls = [c.user for c in team.fakes["std"].calls[3:]]
     assert "One cause explains 4 failing case(s): beforeEach hook" in calls[0]

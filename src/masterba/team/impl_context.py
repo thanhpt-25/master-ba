@@ -120,6 +120,8 @@ class ImplContext:
     replanned: tuple[str, ...] = ()
     # Spec 47 section 4: the readiness review; `cases` holds no manual case.
     readiness: Readiness | None = None
+    # Spec 47 section 5.3: True once the smoke case of the first path passed.
+    smoke: bool = False
     # Spec 47 section 6.4: the ledger marks a request longer than this (characters).
     brief_limit: int | None = None
     # Spec 47 section 3: one line per model call; the run's folder unless one is given.

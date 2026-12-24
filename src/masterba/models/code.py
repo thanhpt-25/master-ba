@@ -141,6 +141,8 @@ class SlicePlan(FrozenModel):
     """The order of the TDD work; a slice may depend only on earlier slices."""
 
     slices: list[Slice] = Field(min_length=1)
+    # The slices that are built and proven first (spec 47 section 5.1); empty: no first path.
+    first_path: list[SliceId] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _order(self) -> Self:

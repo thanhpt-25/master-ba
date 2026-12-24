@@ -83,10 +83,36 @@ A case is manual only when it matches item 5: the answer names one of three kind
 
 ## 5. Early IT and ST (PR 47.3)
 
-- The architect's gate requires a **first vertical path**: the slices for sign-in, the accounts of the roles and one screen come before the others, as far as their dependencies allow.
-- When a slice is done, the IT cases whose owner slices are all done are run. A failure belongs to this slice and is fixed with this slice's brief, not later with the brief of the whole system.
-- After the first vertical path, the e2e writer writes `support` and one **smoke case**: sign in as each role and create the start data. The run does not go on to the next slice while the smoke case fails. ST cases of later screens are written and run when their slices are done.
-- The system step then holds only cross-slice cases and what regressed.
+### 5.1 The first path comes first
+
+The architect names the **first path** (`first_path`): the slices for sign-in, the accounts of the roles and one screen that shows data, as few as possible. Code then orders the plan: the slices of the path with everything they depend on come first, the others keep their order. When the architect names no path, or none of its slices has a screen, code adds the first slice that has one. Nothing is sent back to the architect for this, so it costs no call. A plan without a screen (no frontend) has no first path.
+
+The path is kept in the slice plan. A plan from before this PR has none and runs as before.
+
+### 5.2 IT cases when their slices are done
+
+An IT case is **ready** when every slice that owns something it verifies is done. When the unit tests and the gates of a slice pass, the IT cases that became ready with it are run, only those, before the review. A failure goes to the coder with the brief of this slice, at most twice; the unit tests and the gates must pass again each time. Changes that the review asks for are followed by one more run of the same cases.
+
+A case that still fails is left to the system step and named in the advisories of the slice. It does not stop the run: other slices do not depend on it, and the system step works by cause.
+
+### 5.3 The smoke case
+
+When the slices of the first path are done, the e2e writer writes the shared helpers and one **smoke case**: sign in with every role the application has an account for, and create the start data the ST cases need, as far as the application can do it already. It has the reserved id `TC-ST-0000`, which no test specification uses, so it is run and read like any other case. It is in no count of the report.
+
+The run does not go on while the smoke case fails. The e2e writer looks first, because a test can be wrong; then the coder changes the code. After three rounds the run stops:
+
+- with a **design gap** when the last message is a refusal of permission, so the decision agent settles it and the run goes on;
+- otherwise with `no progress` on the first path.
+
+The change of the last round is undone, the tests stay. A resume runs the smoke case again before any other slice.
+
+### 5.4 ST cases when their slices are done
+
+After the smoke case, an ST case is written and run as soon as it is ready, by the rule of 5.2. The writer gets only these cases, the helpers and the screens of the slices they verify. A failure goes to the e2e writer once and to the coder at most twice, and is then left to the system step.
+
+The system step writes the ST cases that no slice made ready, runs everything, and fixes what is left and what regressed.
+
+The calls that these runs cause are in the ledger under the stage `early`.
 
 ## 6. The system step spends by cause (PR 47.4)
 
@@ -103,7 +129,7 @@ The sandbox takes an optional list of test case ids. After a fix, one or two cas
 - The step keeps the workspace with the most passing cases. A stop restores that state, never a worse one.
 - Only a state that IT and ST ran on counts. A change that a stop left unproven is not kept.
 - Two fixes in a row that reached the tests without a higher count of passing cases end the step with the causes that are left. A fix that a gate refused before the tests is limited by the number of attempts, and so is a fix while the system does not start at all. The count is kept in the checkpoint, so a resume does not start it again unless the design, the harness version or the models changed.
-- The report shows tokens per stage (readiness, slices, slices re-run for a DR, system) and per cause.
+- The report shows tokens per stage (readiness, slices, slices re-run for a DR, early runs, system) and per cause.
 
 ### 6.4 Smaller briefs (PR 47.6)
 
@@ -142,6 +168,8 @@ The limit of a brief is `impl_brief_limit` of the project (characters, default 1
 | `impl/surface.py` | the public surface of a source file |
 | `team/impl_context.py` | what a run carries: context, statistics, the change of a DR |
 | `team/impl_briefs.py` | the briefs of the coder and the writers |
+| `team/impl_early.py` | the runs of section 5 and their fixes |
+| `team/impl_slices.py` | the loop over the slices |
 | `team/impl_system.py` | only the loop of the system step |
 
 Each split is a commit of its own, and the existing tests pass unchanged.

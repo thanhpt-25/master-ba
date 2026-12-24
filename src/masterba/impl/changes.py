@@ -193,7 +193,7 @@ def plan_change(dr_id: str, plan: SlicePlan, changes: ChangeSet) -> ChangePlan:
         owner.test_ids.append(test_id)
         tests.add(test_id)
         affected.add(owner.id)
-    refreshed = SlicePlan(slices=slices)
+    refreshed = SlicePlan(slices=slices, first_path=plan.first_path)
     order = [s.id for s in refreshed.slices]
     return ChangePlan(
         dr_id,

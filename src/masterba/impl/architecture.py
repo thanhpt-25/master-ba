@@ -6,7 +6,7 @@ The model names elements by key and slices by position; code turns them into `BC
 
 from collections import Counter, defaultdict
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from pydantic import ValidationError
 
@@ -126,6 +126,44 @@ def assign_architecture(draft: ArchitectDraft) -> tuple[Architecture | None, lis
     except ValidationError as error:
         return None, [f"invalid answer: {e['msg']}" for e in error.errors()]
     return architecture, []
+
+
+def path_first(
+    architecture: Architecture, first_path: Sequence[int], screens: Collection[str]
+) -> Architecture:
+    """The plan with its first path in front (spec 47 section 5.1), ids by the new positions.
+
+    `first_path` holds positions the architect named; unknown ones do not count. The path has a
+    screen: without one the first slice that has a screen joins it. No screen at all: no path.
+    """
+    slices = architecture.plan.slices
+    on_screen = [s.id for s in slices if set(s.design_refs) & set(screens)]
+    if not on_screen:
+        return architecture
+    by_id = {s.id: s for s in slices}
+    chosen = [slices[n - 1].id for n in first_path if 1 <= n <= len(slices)]
+
+    def closed(ids: Sequence[str]) -> set[str]:
+        found: set[str] = set()
+        todo = list(ids)
+        while todo:
+            current = todo.pop()
+            if current not in found:
+                found.add(current)
+                todo += by_id[current].depends_on
+        return found
+
+    path = closed(chosen)
+    if not path & set(on_screen):
+        path |= closed(on_screen[:1])
+    order = [s for s in slices if s.id in path] + [s for s in slices if s.id not in path]
+    new = {s.id: f"SL-{number:02d}" for number, s in enumerate(order, start=1)}
+    moved = [
+        s.model_copy(update={"id": new[s.id], "depends_on": [new[d] for d in s.depends_on]})
+        for s in order
+    ]
+    plan = SlicePlan(slices=moved, first_path=[new[s.id] for s in order[: len(path)]])
+    return replace(architecture, plan=plan)
 
 
 def check_architecture(
@@ -264,7 +302,8 @@ def apply_split(
         else:
             slices.append(item)
     try:
-        return SlicePlan(slices=slices), []
+        path = [i for s in plan.first_path for i in (ids if s == slice_id else [s])]
+        return SlicePlan(slices=slices, first_path=path), []
     except ValidationError as error:
         return None, [f"invalid split: {e['msg']}" for e in error.errors()]
 

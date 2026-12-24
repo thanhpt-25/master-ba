@@ -34,6 +34,8 @@ _STALL = re.compile(
 
 # Spec 47 section 4: a gap found before the build.
 READINESS_GAP = "design readiness: design gap:"
+# Spec 47 section 5.3: the smoke case failed; its message ("Invalid credentials") follows.
+FIRST_PATH = "first path:"
 
 ADVICE: dict[StopReason, str] = {  # whole literals: the web app matches them (api.js)
     "budget": "raise impl_token_budget in the project settings, then resume the run",
@@ -48,6 +50,8 @@ def reason_of(text: str) -> StopReason:
     """The reason of one escalation text; `no_progress` when nothing else applies."""
     if text.startswith(READINESS_GAP):  # what follows is prose about the design, any word goes
         return "safety_limit"
+    if text.startswith(FIRST_PATH):
+        return "no_progress"
     if _BUDGET.search(text):
         return "budget"
     if _CREDENTIAL.search(text):
@@ -83,7 +87,7 @@ def outside(escalations: Sequence[str]) -> bool:
 _CLASSES: tuple[tuple[StopClass, re.Pattern[str]], ...] = (
     ("test", re.compile(r"^[^:]+: the (?:test|e2e) writer did not (?:reach|cover)", re.I)),
     ("design", re.compile(r"^[^:]+: design gap", re.I)),
-    ("code", re.compile(r"^(?:SL-\d+|system): (?:no progress|blockers remain)", re.I)),
+    ("code", re.compile(r"^(?:SL-\d+|system|first path): (?:no progress|blockers remain)", re.I)),
     (
         "harness limit",
         re.compile(r"token budget|re-plan of \S+ failed its check|limit of \d+ decision", re.I),

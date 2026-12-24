@@ -9,7 +9,7 @@ and pass the code gates before IT and ST run again.
 import hashlib
 import posixpath
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, fields
 from functools import partial
 from typing import Any
@@ -50,6 +50,7 @@ from masterba.llm import LLM, LLMResult
 from masterba.models import Layer, Slice
 from masterba.models.enums import Level, TestResult
 from masterba.team.impl_briefs import (
+    SMOKE_ID,
     SYSTEM_FOCUS,
     _budgeted,
     _case_line,
@@ -63,6 +64,7 @@ from masterba.team.impl_briefs import (
     _under,
     compile_brief,
     e2e_brief,
+    early_e2e_brief,
     history_block,
     level_ids,
     system_brief,
@@ -139,7 +141,7 @@ class SystemStats:
             "upgraded": list(self.upgraded),
             "questions": self.questions,
             "gate_failures": self.gate_failures,
-            "results": dict(self.results),
+            "results": {tc: r for tc, r in self.results.items() if tc != SMOKE_ID},
             "advisories": list(self.advisories),
             "clock": self.clock,
         }
@@ -337,7 +339,11 @@ def _unnamed(ctx: ImplContext, wanted: Sequence[str]) -> list[str]:
 
 
 def _write_e2e(
-    ctx: ImplContext, stats: SystemStats, st_ids: Sequence[str], first: Sequence[str] = ()
+    ctx: ImplContext,
+    stats: SystemStats,
+    st_ids: Sequence[str],
+    first: Sequence[str] = (),
+    brief: Callable[[], str] | None = None,
 ) -> list[str]:
     """Run the end-to-end writer until every ST case has a Playwright test."""
     team = ctx.team
@@ -355,7 +361,7 @@ def _write_e2e(
             upgraded,
             partial(
                 write_e2e_tests,
-                brief=e2e_brief(ctx),
+                brief=brief() if brief else e2e_brief(ctx),
                 feedback=tuple(feedback),
                 conventions=ctx.conventions,
             ),
@@ -414,6 +420,7 @@ def _answer(
     st_ids: Sequence[str],
     it_ids: Sequence[str] = (),
     extra: Sequence[str] = (),
+    brief: str | None = None,
 ) -> str:
     """ST questions go to the e2e writer, IT questions to the test writer (10.8); UT are fixed."""
     team = ctx.team
@@ -439,7 +446,7 @@ def _answer(
         False,
         partial(
             answer_questions,
-            brief=e2e_brief(ctx, extra),
+            brief=brief or e2e_brief(ctx, extra),
             questions=tuple(asked),
             prompt="impl-e2e-writer.md",
             conventions=ctx.conventions,
@@ -725,6 +732,8 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
             )
             if gap:  # spec 44 10.44: a design gap, settled by a DR before any test is written
                 raise _Stop(f"system: design gap: {gap}")
+            if _unnamed(ctx, [SMOKE_ID]) == []:  # the smoke case of the first path runs on
+                st_ids = [*st_ids, SMOKE_ID]
             kept = _e2e_files(ctx)
             stale = _existing_route_problems(ctx)  # spec 44 10.44: the whole suite is checked
             if (
@@ -735,7 +744,11 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
             ):
                 state.test_files = kept  # spec 44 10.13: a valid suite is not rewritten
             else:
-                state.test_files = _write_e2e(ctx, stats, st_ids, stale)
+                missing = [tc for tc in st_ids if _unnamed(ctx, [tc])]
+                whole = stale or len(missing) in (0, len(st_ids)) or _holds_secret_token(ctx, kept)
+                # early runs wrote the others: the writer gets only what is missing
+                make = partial(early_e2e_brief, ctx, missing, _owners(ctx, missing))
+                state.test_files = _write_e2e(ctx, stats, st_ids, stale, None if whole else make)
             team.set_status(e2e_task, TaskStatus.DONE)
         state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
         team.set_status(run_task, TaskStatus.IN_PROGRESS)

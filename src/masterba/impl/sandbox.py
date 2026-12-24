@@ -240,7 +240,11 @@ class FakeSandbox:
     ) -> SandboxResult:
         if cases:
             self.probes.append((step, tuple(cases)))
-            return self._probes.popleft() if self._probes else SandboxResult(step, 0)
+            for result in self._probes:  # the next one scripted for this step
+                if result.step is step:
+                    self._probes.remove(result)
+                    return result
+            return SandboxResult(step, 0)
         self.calls.append((workspace, step, limits))
         queue = self._script.get(step)
         if not queue:

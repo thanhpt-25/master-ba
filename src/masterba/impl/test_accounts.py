@@ -64,6 +64,13 @@ def provisioning_gap(table: Iterable[str], names: Collection[str]) -> str | None
 
 
 _REFUSAL = re.compile(r"\b403\b|forbidden|permission|権限|認可", re.IGNORECASE)
+
+
+def refused(message: str) -> bool:
+    """True when the message of a case is a refusal of permission."""
+    return _REFUSAL.search(message) is not None
+
+
 _SETUP_MIN_CASES = 10
 _SETUP_SHARE = 0.7
 
