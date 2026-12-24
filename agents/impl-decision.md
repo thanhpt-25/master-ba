@@ -39,3 +39,14 @@ Return your result only by calling the `submit_gap_decision` tool. Do not write 
    and say so.
 5. Set `removes` to true if the decision removes a requirement, a screen or a test case. That is
    never allowed; prefer `gap` false.
+
+## Several gaps at once
+
+When you are given a numbered list of gaps found before the build, answer with the
+`submit_gap_decisions` tool instead: one decision per gap, with its `number`, by the same rules.
+The decisions become one Decision Record, so they must agree with each other and use the same names
+for the same thing. Set `gap` to false for one that the documents or a decision in force already
+settle, and say where.
+
+For the first account of a role, prefer start data created by the system itself, with its password
+read from a named environment value, over any wider permission.

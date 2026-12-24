@@ -18,7 +18,7 @@ from masterba.models import CallTotals
 
 CALLS = "calls.jsonl"
 STOPS = "stops.jsonl"
-Stage = Literal["plan", "slices", "redo", "system", "decision"]
+Stage = Literal["readiness", "plan", "slices", "redo", "system", "decision"]
 Outcome = Literal["accepted", "asked for files", "gate failed", "unreadable", "no answer"]
 ALL_SLICES = "-"  # a call that belongs to no single slice
 

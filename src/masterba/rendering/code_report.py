@@ -22,6 +22,7 @@ RESULTS = {
     "failed": "不合格",
     "error": "エラー",
     "skipped": "スキップ",
+    "manual": "手動",
     "not_run": "未実施",
 }
 LAYERS = {
@@ -40,12 +41,14 @@ ROLES = {
     "reviewer": "コードレビュー",
     "e2e-writer": "E2Eテスト作成",
     "decision-agent": "設計判断",
+    "design-reader": "設計確認",
 }
 CASE_COLUMNS = (
     ("No.", 6),
     ("テストケースID", 14),
     ("テストレベル", 14),
     ("結果", 10),
+    ("手動の理由", 30),
     ("実行時間(秒)", 12),
     ("スライス", 10),
     ("テストファイル", 44),
@@ -58,6 +61,7 @@ TOTAL_COLUMNS = (
     ("不合格", 8),
     ("エラー", 8),
     ("スキップ", 8),
+    ("手動", 8),
     ("未実施", 8),
 )
 COVERAGE_COLUMNS = (("区分", 14), ("対象", 60), ("行カバレッジ(%)", 16), ("基準(%)", 10))
@@ -95,6 +99,7 @@ CALL_COLUMNS = (
 )
 CALL_BY = {"stage": "工程", "role": "役割", "slice": "スライス", "cause": "失敗原因"}
 CALL_STAGES = {
+    "readiness": "設計確認",
     "plan": "設計・計画",
     "slices": "スライス実装",
     "redo": "設計変更の反映",
@@ -207,6 +212,7 @@ def code_report_workbook(store: ProjectStore, report: CodeReport) -> Workbook:
                 c.test_id,
                 LEVELS.get(c.level, c.level),
                 RESULTS.get(c.result, c.result),
+                c.reason or None,
                 _number(c.seconds),
                 c.slice_id,
                 "\n".join(c.test_files) or None,

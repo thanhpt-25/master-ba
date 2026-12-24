@@ -133,6 +133,11 @@
           "title": "Level",
           "type": "string"
         },
+        "reason": {
+          "default": "",
+          "title": "Reason",
+          "type": "string"
+        },
         "result": {
           "title": "Result",
           "type": "string"

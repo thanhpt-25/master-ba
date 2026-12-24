@@ -116,6 +116,7 @@ class TestCaseItem(PayloadItem):
     last_result: TestResult | None = None
     run_id: RunId | None = None
     run_at: dt.datetime | None = None
+    manual_reason: str | None = None  # why a person runs it (spec 47 section 4)
 
 
 class TestExclusion(FrozenModel):

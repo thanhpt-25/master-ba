@@ -531,6 +531,18 @@ def _case_messages(result: SandboxResult, wanted: Sequence[str]) -> dict[str, st
     return out
 
 
+def _text(ctx: ImplContext, path: str) -> str:
+    return (ctx.workspace / path).read_text(encoding="utf-8", errors="replace")
+
+
+def _selected(ctx: ImplContext, wanted: Sequence[str]) -> Sequence[str]:
+    """`wanted` when the workspace still tests a manual case, else () for the whole step."""
+    manual = ctx.readiness.reasons() if ctx.readiness else {}
+    if manual and any(set(tc_ids_in(_text(ctx, p))) & manual.keys() for p in _test_layer(ctx)):
+        return wanted
+    return ()
+
+
 def _run(
     ctx: ImplContext, stats: SystemStats, it_ids: Sequence[str], st_ids: Sequence[str]
 ) -> tuple[list[str], list[str]]:
@@ -540,7 +552,7 @@ def _run(
     for step, wanted in ((SandboxStep.TEST_IT, it_ids), (SandboxStep.TEST_ST, st_ids)):
         if not wanted:
             continue
-        result = run_step(ctx, step)
+        result = run_step(ctx, step, _selected(ctx, wanted))
         if result.timed_out:
             # Spec 45 section 6: a step that ran out of time says nothing about the code; it is
             # a sandbox problem and is not given to the coder or the e2e writer.

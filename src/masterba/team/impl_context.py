@@ -9,6 +9,7 @@ from masterba.agents.qa_reviewer import Checklist
 from masterba.impl.architecture import Architecture
 from masterba.impl.design_scope import DesignScope
 from masterba.impl.ledger import RunLedger
+from masterba.impl.readiness import Readiness
 from masterba.impl.review import (
     load_checklists,
 )
@@ -117,6 +118,8 @@ class ImplContext:
     scope: DesignScope = field(default_factory=DesignScope)
     # The slices the run split after a stall (spec 45 section 4.1): at most one re-plan a run.
     replanned: tuple[str, ...] = ()
+    # Spec 47 section 4: the readiness review; `cases` holds no manual case.
+    readiness: Readiness | None = None
     # Spec 47 section 6.4: the ledger marks a request longer than this (characters).
     brief_limit: int | None = None
     # Spec 47 section 3: one line per model call; the run's folder unless one is given.

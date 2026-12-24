@@ -19,6 +19,7 @@ from masterba.models import DomainModel, StackChoice
 from masterba.models.enums import Level
 from masterba.models.sandbox_clock import SandboxClock
 from masterba.pipeline.impl import design_lines, load_inputs, scope_texts
+from masterba.pipeline.impl_readiness import manual_cases
 from masterba.team.impl_loop import failure_text, static_gates
 from masterba.trace_store import InvalidDocumentError, ProjectStore, get_config
 
@@ -139,10 +140,11 @@ def check_code(
     frontend = profile.resolve(choice).options.get("frontend", "react") != "none"
     config = get_config(store)
     bounds = replace(limits or Limits(), clock=SandboxClock(config.sandbox_clock, config.time_zone))
-    cases = load_inputs(store).cases
+    manual = {m.test_id for m in manual_cases(store)}
+    cases = [c for c in load_inputs(store).cases if c.test_id not in manual]
 
-    def run(step: SandboxStep) -> SandboxResult:
-        return sandbox.run(workspace, step, bounds)
+    def run(step: SandboxStep, only: Sequence[str] = ()) -> SandboxResult:
+        return sandbox.run(workspace, step, bounds, only)
 
     def ids(level: Level) -> list[str]:
         return sorted(c.test_id for c in cases if c.level is level)
@@ -161,7 +163,7 @@ def check_code(
         ("ST", SandboxStep.TEST_ST, ids(Level.ST) if frontend else []),
     ):
         if wanted:
-            level, failed = _tests(name, run(step), wanted)
+            level, failed = _tests(name, run(step, wanted if manual else ()), wanted)
             levels.append(level)
             failures |= failed
     return CheckReport(tuple(levels), tuple(group_causes(failures)))

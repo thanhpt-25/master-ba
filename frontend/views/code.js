@@ -5,7 +5,7 @@ import { serverText } from "../api.js";
 import { N_, t } from "../i18n.js";
 
 const LEVELS = ["UT", "IT", "ST"];
-const RESULTS = ["passed", "failed", "error", "skipped", "not_run"];
+const RESULTS = ["passed", "failed", "error", "skipped", "manual", "not_run"];
 const SLICE_BADGE = { done: "done", escalated: "escalated", pending: "not_started" };
 
 // ---- pure helpers (tested without a DOM) ----
@@ -214,7 +214,7 @@ function reportPanel({ report, model, api, pidPath, hasCode }) {
     body.push(
       h("p", { class: "muted" }, `${report.run_id} · ${report.profile} · ${fmtTime(report.run_at)}`),
       h("h3", {}, t("Tests per level")),
-      table([t("Level"), t("Passed"), t("Failed"), t("Error"), t("Skipped"), t("Not run")], levelRows(report.totals), t("Tests per level")),
+      table([t("Level"), t("Passed"), t("Failed"), t("Error"), t("Skipped"), t("Manual"), t("Not run")], levelRows(report.totals), t("Tests per level")),
       h("h3", {}, t("Coverage")),
       table([t("Scope"), t("Name"), t("Line coverage"), t("Minimum")],
         coverageRows(report).map((row) => [row.kind === "layer" ? t("Layer") : t("Context"), row.name, h("span", {}, badge(row.ok ? "done" : "failed"), ` ${row.value.toFixed(1)}%`), `${report.coverage_min}%`]),

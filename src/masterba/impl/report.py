@@ -16,6 +16,7 @@ from masterba.impl.architecture import Architecture
 from masterba.impl.decision import DECISION_AGENT
 from masterba.impl.ledger import RunLedger, call_totals, stop_counts
 from masterba.impl.paths import layer_of
+from masterba.impl.readiness import MANUAL
 from masterba.impl.stack import StackProfile
 from masterba.models import (
     AutonomousDecision,
@@ -42,7 +43,7 @@ from masterba.trace_store import (
 from masterba.trace_store.graph import build_graph
 
 NOT_RUN = "not_run"
-OUTCOMES = ("passed", "failed", "error", "skipped", NOT_RUN)
+OUTCOMES = ("passed", "failed", "error", "skipped", MANUAL, NOT_RUN)
 DESIGN_PREFIXES = ("DOC-BASIC_DESIGN-", "DOC-DETAIL_DESIGN-")
 
 
@@ -161,6 +162,7 @@ def build_report(
                 test_id=case.test_id,
                 level=level,
                 result=result,
+                reason=str(record.get("reason", "")),
                 seconds=float(record.get("seconds", 0.0)),
                 slice_id=slice_of.get(case.test_id),
                 test_files=sorted(u.path for u in active if case.test_id in u.test_ids),
@@ -259,6 +261,7 @@ def record_results(
                         "last_result": TestResult(str(record["result"])),
                         "run_id": run_id,
                         "run_at": run_at,
+                        "manual_reason": record.get("reason"),
                     }
                 )
             )

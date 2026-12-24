@@ -167,7 +167,8 @@ class CaseReport(FrozenModel):
 
     test_id: TcId
     level: str
-    result: str  # passed, failed, error, skipped or not_run
+    result: str  # passed, failed, error, skipped, manual or not_run
+    reason: str = ""  # why a manual case is manual (spec 47 section 4)
     seconds: float = 0.0
     slice_id: SliceId | None = None
     test_files: list[str] = Field(default_factory=list)

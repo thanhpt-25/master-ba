@@ -83,6 +83,18 @@
         "level": {
           "$ref": "#/$defs/Level"
         },
+        "manual_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Manual Reason"
+        },
         "precondition": {
           "title": "Precondition",
           "type": "string"
@@ -178,7 +190,8 @@
         "passed",
         "failed",
         "skipped",
-        "error"
+        "error",
+        "manual"
       ],
       "title": "TestResult",
       "type": "string"

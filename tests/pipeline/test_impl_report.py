@@ -50,7 +50,7 @@ def test_a_done_run_writes_its_report(done: ProjectStore) -> None:
     report = get_report(done)
     assert report.profile == "nestjs-react" and report.options["frontend"] == "react"
     assert report.totals["UT"]["passed"] == 5 and report.totals["UT"]["failed"] == 0
-    assert report.totals["IT"] == {"passed": 5, "failed": 0, "error": 0, "skipped": 0, "not_run": 0}
+    assert report.totals["IT"].pop("passed") == 5 and not any(report.totals["IT"].values())
     assert report.totals["ST"]["passed"] == len(ST_IDS)
     by_id = {c.test_id: c for c in report.cases}
     service = next(u for u in get_code_index(done).units if u.path == SERVICE)
@@ -65,6 +65,7 @@ def test_a_done_run_writes_its_report(done: ProjectStore) -> None:
     assert [s.id for s in report.slices] == ["SL-01", "SL-02", "SL-03"]
     assert report.slices[0].green_attempts == 1
     assert set(report.tokens_by_role) == {
+        "design-reader",
         "architect",
         "test-writer",
         "coder",
