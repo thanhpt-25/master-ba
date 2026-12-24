@@ -11,6 +11,7 @@ from implhelpers import (
     OK,
     ST_IDS,
     Reader,
+    Scout,
     code_for,
     demo_architecture,
     e2e_tests,
@@ -52,6 +53,7 @@ class Models:
             "std": FakeLLM(std),  # type: ignore[arg-type]
             "light": FakeLLM(light),  # type: ignore[arg-type]
             "reader": Reader(),
+            "scout": Scout(),
         }
 
     def picker(self) -> ModelPicker:
@@ -320,6 +322,7 @@ def test_run_impl_builds_the_image_and_runs_the_team(
         "strong": FakeLLM([demo_architecture(), OK, OK, OK, OK]),
         "std": FakeLLM([code_for(1), code_for(2), code_for(3, "order-history")]),
         "reader": Reader(),
+        "scout": Scout(),
         "light": FakeLLM([slice_tests(1), slice_tests(2), slice_tests(3, "order-history")]),
     }
     for name, value in ENV.items():

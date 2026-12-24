@@ -20,9 +20,9 @@ def test_the_distinct_models_of_all_roles_are_asked_once() -> None:
         return fakes.setdefault(name, FakeLLM([]))
 
     picker = ModelPicker(factory, ENV)
-    assert tier_models(picker) == ["strong", "light", "std", "reader"]
+    assert tier_models(picker) == ["strong", "light", "std", "reader", "scout"]
     check_models(picker)
-    assert set(fakes) == {"strong", "std", "light", "reader"}
+    assert set(fakes) == {"strong", "std", "light", "reader", "scout"}
 
 
 def test_a_model_that_does_not_answer_is_named_with_its_reason() -> None:

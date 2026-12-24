@@ -86,6 +86,7 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
                         if _is_redo(ctx, item)
                         else "The tests of this slice fail; write the code that makes them pass."
                     ],
+                    scout=_is_redo(ctx, item),
                 )
             )
             state.green = snapshot(ctx.workspace, workspace_files(ctx.workspace))

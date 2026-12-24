@@ -139,7 +139,7 @@ def _fix(ctx: ImplContext, work: _Work, feedback: list[str]) -> bool:
     saved = snapshot(ctx.workspace, workspace_files(ctx.workspace))
     work.state.gate_counts.clear()
     try:
-        _green(ctx, work.item, work.stats, work.state, work.required, feedback)
+        _green(ctx, work.item, work.stats, work.state, work.required, feedback, scout=True)
     except _Stop as stop:
         if not str(stop).startswith(f"{work.item.id}: "):
             raise  # the budget

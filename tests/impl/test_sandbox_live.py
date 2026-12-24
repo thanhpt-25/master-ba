@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from implhelpers import ENV, IT_IDS, SLICE_TESTS, ST_IDS, Reader, demo_architecture
+from implhelpers import ENV, IT_IDS, SLICE_TESTS, ST_IDS, Reader, Scout, demo_architecture
 from masterba.impl import Limits, SandboxStep, load_profile
 from masterba.impl.agents import CodeChanges, CodeReview, FileChanges, FileWrite
 from masterba.impl.docker_sandbox import DockerEngine, DockerSandbox, ensure_image
@@ -203,6 +203,7 @@ def test_the_team_loop_goes_red_then_green_in_the_real_sandbox(
         "std": FakeLLM(code),
         "light": FakeLLM([*tests, _e2e_answer()]),
         "reader": Reader(),
+        "scout": Scout(),
     }
     picker = ModelPicker(fakes.__getitem__, ENV)
     result = run_impl(chain, picker, _sandbox(profile_id), stack=StackChoice(profile=profile_id))

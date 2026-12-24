@@ -164,6 +164,17 @@ An answer of the coder replaces whole files. A file is therefore in one of three
 
 The limit of a brief is `impl_brief_limit` of the project (characters, default 100,000; the requests of the coder and the test writer). A request over it is still sent, because a missing file costs more than a long brief, and the ledger marks it.
 
+### 6.5 The files are picked before the brief is paid for
+
+Asking for files is right, and it is dear: the whole brief is paid once to learn which files are missing, and once more with them. In the redo of SL-21 of RUN-0025 (2026-12-24) five of eleven calls only asked, 268,000 of 629,000 tokens. Every file asked for was in the list of files, and what decided the choice was the error, the changed cases and that list, not the rest of the brief.
+
+A **file scout** (role `file-scout`, light tier, `agents/impl-file-scout.md`, tool `submit_file_picks`) therefore reads only these: the slice and its cases in one line each, what changed, the error, the list of files, and which files the brief shows in full anyway. It names at most 12 files; the role then gets them in full, as if it had asked for them, and may still ask.
+
+- It is called where the brief is known to miss files: the first call of the test writer and of the coder in a slice done again for a DR, a fix after a failing IT or ST case of a slice, and a fix of the system step. A slice written the first time is left as it is; there is no measure yet that says it needs this.
+- Code keeps only names that exist and are not shown already, within the budget of asked files. An unreadable answer or an empty one changes nothing.
+- The picked files stay in the briefs of that role for the slice, like asked ones; in the system step they hold for that attempt.
+- The ledger has the role, so its cost and the number of calls that still ask are read from a run. When it does not lower the tokens per finished slice, it is removed.
+
 ## 7. The harness is tested without paid runs (PR 47.5)
 
 ### 7.1 Recorded runs

@@ -28,6 +28,8 @@ class Role(StrEnum):
     DECISION_AGENT = "decision-agent"
     # Spec 47 section 4: reads the design for gaps before the architect.
     DESIGN_READER = "design-reader"
+    # Spec 47 section 6.5: names the files a role needs before its brief is paid for.
+    FILE_SCOUT = "file-scout"
 
 
 ROLE_TIERS: dict[Role, Tier] = {
@@ -38,6 +40,7 @@ ROLE_TIERS: dict[Role, Tier] = {
     Role.E2E_WRITER: Tier.STANDARD,
     Role.DECISION_AGENT: Tier.STRONG,
     Role.DESIGN_READER: Tier.STRONG,
+    Role.FILE_SCOUT: Tier.LIGHT,
 }
 # Failed attempts of one role on one slice after which it moves to the strong tier.
 UPGRADE_AFTER = 2
