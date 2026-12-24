@@ -89,6 +89,7 @@ CALL_COLUMNS = (
     ("不採用", 10),
     ("送信文字数", 14),
     ("入力トークン", 14),
+    ("うちキャッシュ", 14),
     ("出力トークン", 14),
     ("時間(秒)", 10),
 )
@@ -272,13 +273,14 @@ def code_report_workbook(store: ProjectStore, report: CodeReport) -> Workbook:
             c.refused,
             c.chars,
             c.tokens_in,
+            c.tokens_cached,
             c.tokens_out,
             round(c.seconds),
         )
         for c in report.calls
     ]
     calls += [
-        ("停止", STOP_CLASSES.get(kind, kind), n, None, None, None, None, None)
+        ("停止", STOP_CLASSES.get(kind, kind), n, None, None, None, None, None, None)
         for kind, n in report.stops.items()
     ]
     if calls:  # spec 47 section 3: reports written before it have no ledger

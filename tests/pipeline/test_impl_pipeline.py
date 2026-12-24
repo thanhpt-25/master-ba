@@ -129,7 +129,7 @@ def test_a_fake_run_goes_red_then_green_per_slice_and_commits(
     light, std = models.fakes["light"], models.fakes["std"]
     assert "Slice SL-02: Password reset" in light.calls[1].user
     assert "TC-UT-0003 [UT]" in light.calls[1].user
-    assert "Conventions: nestjs-react" in light.calls[0].user
+    assert "Conventions: nestjs-react" in light.calls[0].system
     assert 'file path="backend/test/unit/access/slice1.spec.ts"' in std.calls[0].user
     summary = json.loads((chain.path / "runs" / run_id / "team-summary.json").read_text())
     assert summary["stage"] == "CODE"

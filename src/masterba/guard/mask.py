@@ -132,7 +132,10 @@ class GuardedLLM:
             system=system, user=self._masker.mask(user), output=output, tool_name=tool_name
         )
         return LLMResult(
-            self._masker.unmask_model(result.value), result.input_tokens, result.output_tokens
+            self._masker.unmask_model(result.value),
+            result.input_tokens,
+            result.output_tokens,
+            result.cached_tokens,
         )
 
 

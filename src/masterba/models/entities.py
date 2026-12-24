@@ -171,6 +171,8 @@ class ProjectConfig(FrozenModel):
     # Spec 44: an implementation run writes code for every slice, so it has its own budget,
     # and a slice gets this many attempts of the test writer and of the coder.
     impl_token_budget: int | None = Field(default=3_000_000, ge=1)
+    # Spec 47 section 6.4: the ledger marks a request of the coder or a writer longer than this.
+    impl_brief_limit: int = Field(default=100_000, ge=10_000)
     impl_max_attempts: int = Field(default=4, ge=1, le=10)
     # Spec 35: customer questions QA may ask inside one run (5 to 10); the rest are deferred.
     qa_question_budget: int = Field(default=8, ge=5, le=10)

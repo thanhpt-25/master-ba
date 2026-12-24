@@ -17,6 +17,7 @@ from typing import Any, TypeVar
 from pydantic import BaseModel, Field
 
 from masterba.impl.agents import (
+    CodeChanges,
     CodeReview,
     CoderQuestion,
     FileChanges,
@@ -70,14 +71,18 @@ from masterba.models.enums import Level, TestResult
 from masterba.models.ids import SliceId
 from masterba.team.impl_briefs import (
     _IMPORT_SPEC,
+    Brief,
     _failing_files,
     _is_redo,
     _resolve,
     _test_layer,
+    error_files,
     named_files,
     review_brief,
     review_rules,
     slice_brief,
+    unseen,
+    wanted_files,
 )
 from masterba.team.impl_context import DEFAULT_MAX_ATTEMPTS, ImplContext, SliceStats
 from masterba.team.models import MessageType, TaskStatus
@@ -89,6 +94,7 @@ GREEN_STEPS = (SandboxStep.TYPECHECK, SandboxStep.LINT, SandboxStep.TEST_UNIT)
 MAX_QUESTIONS = 2
 MAX_TEST_FIXES = 3  # test-only type or lint failures sent to the test writer per slice
 _T = TypeVar("_T", bound=BaseModel)
+_C = TypeVar("_C", bound=FileChanges)
 GATE_STALL = 3  # green attempts in a row failing the gates without fewer problems
 
 
@@ -174,6 +180,36 @@ def _call(
         return None
     _spend(ctx, role, model, result.input_tokens + result.output_tokens)
     return _restore_written_secrets(ctx, result.value)
+
+
+def _call_with_files(
+    ctx: ImplContext,
+    role: Role,
+    upgraded: bool,
+    make: Callable[[Sequence[str]], Brief],
+    ask: Callable[[LLM, str], LLMResult[_C]],
+) -> tuple[_C | None, list[str]]:
+    """One answer of a role that may first ask for files (spec 47 section 6.4).
+
+    `make` builds the brief with the given files in full. Returns the answer and why it cannot
+    be applied: it rewrites files the role still has not seen.
+    """
+    needs: list[str] = []
+    problems: list[str] = []
+    value: _C | None = None
+    for _ in range(2):
+        brief = make(tuple(needs))
+        value = _call(ctx, role, upgraded, lambda llm, text=brief.text: ask(llm, text))  # type: ignore[misc]
+        if value is None:
+            return None, []
+        wanted = wanted_files(ctx, value, brief.full)
+        if not wanted:
+            return value, []
+        problems = unseen([p for p in wanted if any(f.path == p for f in value.files)])
+        ctx.ledger.refused(role.value, "asked for files")
+        ctx.team.log(f"{role.value}-asks", "\n".join(wanted))
+        needs = wanted
+    return value, problems
 
 
 def _restore_written_secrets(ctx: ImplContext, value: _T) -> _T:
@@ -292,6 +328,57 @@ def _unnamed_test_files(ctx: ImplContext, item: Slice, files: Sequence[str]) -> 
     return out
 
 
+def _test_brief(
+    ctx: ImplContext, item: Slice, seen: Sequence[str], retry: bool, needs: Sequence[str]
+) -> Brief:
+    """The brief of the test writer; `seen`: the tests it wrote and the files an error names."""
+    own = [p for p in _test_layer(ctx) if set(item.test_ids) & tests_naming(ctx.workspace, [p])]
+    return slice_brief(ctx, item, must=[*needs, *seen], tests=own, coder=False, retry=retry)
+
+
+def _write_tests(
+    ctx: ImplContext, feedback: Sequence[str], llm: LLM, brief: str
+) -> LLMResult[FileChanges]:
+    return write_tests(llm, brief=brief, feedback=feedback, conventions=ctx.conventions)
+
+
+def _answer_with(
+    ctx: ImplContext, questions: Sequence[CoderQuestion], llm: LLM, brief: str
+) -> LLMResult[FileChanges]:
+    return answer_questions(llm, brief=brief, questions=questions, conventions=ctx.conventions)
+
+
+def write_code_with(
+    ctx: ImplContext, feedback: Sequence[str], llm: LLM, brief: str
+) -> LLMResult[CodeChanges]:
+    return write_code(
+        llm,
+        brief=brief,
+        feedback=feedback,
+        rules=review_rules(ctx),
+        conventions=ctx.conventions,
+    )
+
+
+def _coder_brief(
+    ctx: ImplContext,
+    item: Slice,
+    state: "_SliceState",
+    feedback: Sequence[str],
+    needs: Sequence[str],
+) -> Brief:
+    changed = _touched(ctx, state)
+    return slice_brief(
+        ctx,
+        item,
+        must=[*needs, *error_files(ctx, feedback)],
+        tests=state.test_files,
+        changed=[p for p in changed if layer_of(ctx.profile, p) is not Layer.TEST],
+        # the first call of a slice sees what it may call; a later one what it has to change
+        retry=any(layer_of(ctx.profile, p) is not Layer.TEST for p in changed),
+    )
+
+
 def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
     """Run the test writer until the slice's tests are a valid red; returns the test files."""
     team = ctx.team
@@ -310,18 +397,21 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
         if upgraded and "test-writer" not in stats.upgraded:
             stats.upgraded.append("test-writer")
             team.emit(f"{team.run_id} {item.id}: test writer moved to the strong tier")
-        brief = slice_brief(ctx, item, written)
-        changes = _call(
+        seen = [*error_files(ctx, feedback), *written]
+        changes, problems = _call_with_files(
             ctx,
             Role.TEST_WRITER,
             upgraded,
-            partial(write_tests, brief=brief, feedback=tuple(feedback)),
+            partial(_test_brief, ctx, item, seen, attempt > 1),
+            partial(_write_tests, ctx, tuple(feedback)),
         )
         if changes is None:
             feedback = ["your answer could not be read; call the tool with files and paths"]
             continue
         team.log("test-writer-files", changes.model_dump_json(indent=2))
-        touched, problems = _apply(ctx, TEST_WRITER, changes)
+        touched: list[str] = []
+        if not problems:
+            touched, problems = _apply(ctx, TEST_WRITER, changes)
         written = list(dict.fromkeys([*written, *touched]))
         named = tests_naming(ctx.workspace, written)
         problems += [f"{tc} has no test named after it" for tc in wanted if tc not in named]
@@ -399,29 +489,25 @@ def _answer(
     asked_files = [
         p for p in _test_layer(ctx) if asked_ids & tests_naming(ctx.workspace, [p])
     ] + sorted(_failing_files(ctx, " ".join(q.question for q in questions)))
-    brief = slice_brief(ctx, item, list(dict.fromkeys([*asked_files, *state.test_files])))
-    answer = _call(
-        ctx,
-        Role.TEST_WRITER,
-        False,
-        partial(answer_questions, brief=brief, questions=tuple(questions)),
+    make = partial(_test_brief, ctx, item, [*asked_files, *state.test_files], False)
+    answer, problems = _call_with_files(
+        ctx, Role.TEST_WRITER, False, make, partial(_answer_with, ctx, tuple(questions))
     )
     if answer is None:
         return "The test writer could not answer; make the tests pass as they are."
     if _empty_change(answer):
         # spec 44 section 10.2: a change described in words only is asked for once more
         team.log("test-writer-answer", answer.model_dump_json(indent=2))
-        again = _call(
+        missing = (
+            "\n\n## Your last answer had no files\n\nIf a test must change, return the "
+            "corrected test files in `files`; otherwise begin `note` with KEEP."
+        )
+        again, problems = _call_with_files(
             ctx,
             Role.TEST_WRITER,
             False,
-            partial(
-                answer_questions,
-                brief=brief
-                + "\n\n## Your last answer had no files\n\nIf a test must change, return the "
-                "corrected test files in `files`; otherwise begin `note` with KEEP.",
-                questions=tuple(questions),
-            ),
+            make,
+            lambda llm, text: _answer_with(ctx, tuple(questions), llm, text + missing),
         )
         if again is not None:
             answer = again
@@ -432,7 +518,7 @@ def _answer(
             )
     team.log("test-writer-answer", answer.model_dump_json(indent=2))
     note = answer.note.strip() or "(no explanation)"
-    problems = change_problems(ctx.profile, TEST_WRITER, answer)
+    problems = problems or change_problems(ctx.profile, TEST_WRITER, answer)
     if not problems:
         names: set[str] = set()
         changed = {f.path for f in answer.files}
@@ -615,19 +701,19 @@ def _green(
         if upgraded and "coder" not in stats.upgraded:
             stats.upgraded.append("coder")
             team.emit(f"{team.run_id} {item.id}: coder moved to the strong tier")
-        shown = [*named_files(ctx, feedback), *state.test_files]
-        brief = slice_brief(ctx, item, list(dict.fromkeys(shown)))
-        changes = _call(
+        changes, problems = _call_with_files(
             ctx,
             Role.CODER,
             upgraded,
-            partial(write_code, brief=brief, feedback=tuple(feedback), rules=review_rules(ctx)),
+            partial(_coder_brief, ctx, item, state, feedback),
+            partial(write_code_with, ctx, tuple(feedback)),
         )
         if changes is None:
             feedback = ["your answer could not be read; call the tool with files and paths"]
             continue
         team.log("coder-files", changes.model_dump_json(indent=2))
-        problems = [*dangling_deletes(ctx, changes), *shrunk_rewrites(ctx, changes)]
+        if not problems:
+            problems = [*dangling_deletes(ctx, changes), *shrunk_rewrites(ctx, changes)]
         if not problems:
             _, problems = _apply(ctx, CODER, changes)
         answer = _answer(ctx, item, stats, state, changes.questions) if changes.questions else ""

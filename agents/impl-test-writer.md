@@ -40,3 +40,7 @@ Return your result only by calling the tool you are given (`submit_tests` for te
    checked through a query, a round trip or the public options, and a property you are not sure
    exists is not used. A test that asserts something the framework never gives cannot be made
    green by any code.
+9. Production files are shown as their public surface: names, signatures and types without bodies.
+   Use exactly these names and signatures. When you need a file in full, or want to change a test
+   file that is not shown in full, return no files and list the paths in `needs`: you are asked
+   again with these files. Ask once, for every file you need.

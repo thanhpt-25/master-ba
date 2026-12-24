@@ -2,26 +2,30 @@
 
 import posixpath
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+from masterba.impl.agents import FileChanges
 from masterba.impl.causes import Cause
 from masterba.impl.code_gates import (
     is_test_file,
     snapshot,
 )
 from masterba.impl.e2e_routes import route_table
-from masterba.impl.paths import is_junk, layer_of
+from masterba.impl.paths import glob_match, is_junk, layer_of
 from masterba.impl.review import (
     diff_text,
 )
 from masterba.impl.sandbox import cut, tc_ids_in
+from masterba.impl.surface import surface
 from masterba.impl.test_accounts import account_names
 from masterba.impl.workspace import (
     files_view,
+    scan_workspace,
     workspace_files,
 )
+from masterba.llm.base import STABLE_END
 from masterba.models import DomainModel, Layer, Slice, TestCaseItem
 from masterba.models.enums import Level
 from masterba.team.impl_context import ImplContext
@@ -30,8 +34,23 @@ from masterba.team.impl_context import ImplContext
 DECISION_LIMIT = 30_000  # questions of the coder to the test writer per slice
 
 
-def decision_lines(ctx: ImplContext) -> list[str]:
-    """The block of decisions in force for a brief (spec 44 10.16); empty without any."""
+def _decision_refs(ctx: ImplContext, item: Slice) -> set[str]:
+    """What a decision may name to concern this slice: its items, their sources, its cases."""
+    refs = {*item.design_refs, *item.domain_refs, *item.test_ids}
+    todo = list(item.design_refs)
+    while todo:
+        for up in ctx.links.get(todo.pop(), ()):
+            if up not in refs:
+                refs.add(up)
+                todo.append(up)
+    return refs
+
+
+def decision_lines(ctx: ImplContext, item: Slice | None = None) -> list[str]:
+    """The block of decisions in force for a brief (spec 44 10.16); empty without any.
+
+    For a slice, a decision that names only items of other slices is counted, not shown.
+    """
     if not ctx.decisions:
         return []
     out = [
@@ -40,12 +59,20 @@ def decision_lines(ctx: ImplContext) -> list[str]:
         "A decision wins over the Basic Design when the two differ. Keep what it says.",
         "",
     ]
+    refs = _decision_refs(ctx, item) if item else set()
     used = 0
+    skipped = 0
     for line in ctx.decisions:
+        about = ctx.decision_items.get(line.split(":", 1)[0], ())
+        if item and about and not refs & set(about):
+            skipped += 1
+            continue
         if used + len(line) > DECISION_LIMIT:
             break
         used += len(line)
         out.append(f"- {line}")
+    if skipped:
+        out.append(f"- ({skipped} more decision(s) concern other parts of the design only)")
     return [*out, ""]
 
 
@@ -54,10 +81,6 @@ def _contexts_of(model: DomainModel, item: Slice) -> list[str]:
         c.name for c in model.contexts if any(r.startswith(f"{c.id}#") for r in item.domain_refs)
     ]
     return names or [c.name for c in model.contexts]
-
-
-def _relevant_files(ctx: ImplContext, item: Slice) -> list[str]:
-    return _context_files(ctx, _contexts_of(ctx.architecture.model, item), tests=True)
 
 
 def _context_files(ctx: ImplContext, names: Sequence[str], *, tests: bool) -> list[str]:
@@ -97,39 +120,6 @@ def _is_kit_source(ctx: ImplContext, path: str) -> bool:
     )
 
 
-def _show_rank(ctx: ImplContext, path: str, extra_files: Sequence[str]) -> int:
-    """Spec 44 10.10: what the size limit of the brief drops last comes first."""
-    if path in extra_files:
-        return 0
-    rules = ctx.profile.workspace
-    if _is_kit_source(ctx, path):
-        return 1
-    if ctx.frontend:
-        root = rules.frontend_root + "/"
-        shared = [f"{root}{folder}/" for folder in rules.frontend_shared]
-        if (path.startswith(root) and "/" not in path[len(root) :]) or path.startswith(
-            tuple(shared)
-        ):
-            return 1
-    return 3 if layer_of(ctx.profile, path) is Layer.TEST else 2
-
-
-def _dependency_files(ctx: ImplContext, item: Slice) -> list[str]:
-    """Production files of the slices `item` builds on, transitively (spec 44 10.5)."""
-    slices = {s.id: s for s in ctx.architecture.plan.slices}
-    seen: dict[str, Slice] = {}
-    todo = list(item.depends_on)
-    while todo:
-        dep = slices.get(todo.pop())
-        if dep is not None and dep.id not in seen and dep.id != item.id:
-            seen[dep.id] = dep
-            todo += dep.depends_on
-    names = list(
-        dict.fromkeys(n for dep in seen.values() for n in _contexts_of(ctx.architecture.model, dep))
-    )
-    return _context_files(ctx, names, tests=False)
-
-
 def _case_line(case: TestCaseItem) -> str:
     steps = " ".join(f"{n}. {s}" for n, s in enumerate(case.steps, start=1))
     return (
@@ -139,8 +129,213 @@ def _case_line(case: TestCaseItem) -> str:
     )
 
 
-def slice_brief(ctx: ImplContext, item: Slice, extra_files: Sequence[str] = ()) -> str:
-    """What the test writer and the coder see of one slice."""
+# Characters of the files a brief shows in full without an error naming them, and of the public
+# surfaces around them (spec 47 section 6.4).
+FULL_BUDGET = 40_000
+SURFACE_BUDGET = 20_000
+# Files one question may ask for.
+MAX_NEEDS = 8
+
+
+@dataclass(frozen=True)
+class Brief:
+    """The text of a brief and the files it shows in full, which are the ones to change."""
+
+    text: str
+    full: frozenset[str] = frozenset()
+
+
+def _source(ctx: ImplContext, path: str) -> str:
+    return (ctx.workspace / path).read_text(encoding="utf-8", errors="replace")
+
+
+def file_list(ctx: ImplContext) -> list[str]:
+    """The workspace files, one line per folder."""
+    folders: dict[str, list[str]] = {}
+    for path in workspace_files(ctx.workspace):
+        folder, _, name = path.rpartition("/")
+        if name != ".gitkeep":
+            folders.setdefault(folder, []).append(name)
+    return [f"{folder or '.'}/: {', '.join(names)}" for folder, names in sorted(folders.items())]
+
+
+def shown_files(
+    ctx: ImplContext,
+    must: Sequence[str],
+    full: Sequence[str],
+    around: Sequence[str],
+    budget: int = FULL_BUDGET,
+) -> tuple[list[str], frozenset[str]]:
+    """The file part of a brief: `must` and what fits of `full` in full, `around` as surface."""
+    files = set(workspace_files(ctx.workspace))
+    chosen = [p for p in dict.fromkeys(must) if p in files]
+    named: list[str] = []  # known to matter, but over a budget
+    used = 0
+    for path in dict.fromkeys(full):
+        if path not in files or path in chosen:
+            continue
+        size = len(_source(ctx, path))
+        if used + size > budget:
+            named.append(path)
+            continue
+        used += size
+        chosen.append(path)
+    blocks: list[str] = []
+    room = SURFACE_BUDGET
+    # what had no room in full is worth its surface before the rest
+    for path in dict.fromkeys([*named, *around]):
+        if path not in files or path in chosen:
+            continue
+        text = surface(path, _source(ctx, path))
+        if text is None:  # not readable as a surface: the file itself, never a guess
+            text = _source(ctx, path)
+        if not text.strip():
+            continue
+        block = f'<surface path="{path}">\n{text}\n</surface>'
+        if len(block) > room:
+            if path not in named:
+                named.append(path)
+            continue
+        room -= len(block)
+        blocks.append(block)
+    lines = [
+        "## File contents",
+        "",
+        "These files are shown in full. You may change them.",
+        "",
+        files_view(ctx.workspace, chosen),
+        "",
+    ]
+    if blocks:
+        lines += [
+            "## Public surface of other files",
+            "",
+            "These files exist already and are shown without their bodies. Call them by the names",
+            "they export and do not invent another signature. To change one, or to see how it",
+            "works, ask for it in `needs`.",
+            "",
+            *blocks,
+            "",
+        ]
+    left = [p for p in named if f'<surface path="{p}">' not in "\n".join(blocks)]
+    if left:
+        lines += [f"Not shown for their size; ask for them in `needs`: {', '.join(left)}", ""]
+    return lines, frozenset(chosen)
+
+
+def imports_of(ctx: ImplContext, paths: Sequence[str]) -> list[str]:
+    """The workspace files these files import."""
+    files = set(workspace_files(ctx.workspace))
+    found: dict[str, None] = {}
+    for path in paths:
+        if path not in files:
+            continue
+        for m in _IMPORT_SPEC.finditer(_source(ctx, path)):
+            target = _resolve(files, path, m.group(1) or m.group(2))
+            if target and target not in paths:
+                found[target] = None
+        for m in _ABSOLUTE_IMPORT.finditer(_source(ctx, path)):
+            target = _resolve_absolute(ctx, files, m.group(1))
+            if target and target not in paths:
+                found[target] = None
+    return list(found)
+
+
+_ABSOLUTE_IMPORT = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)", re.MULTILINE)
+
+
+def _resolve_absolute(ctx: ImplContext, files: set[str], name: str) -> str | None:
+    """The file of an absolute import such as `app.identity.domain.user` (Python stacks)."""
+    root, _, rest = name.partition(".")
+    base = ctx.profile.workspace.import_roots.get(root)
+    if base is None:
+        return None
+    target = "/".join([base, *(p for p in rest.split(".") if p)])
+    return next((t for t in (f"{target}.py", f"{target}/__init__.py") if t in files), None)
+
+
+def _wiring(ctx: ImplContext, item: Slice, screens: bool) -> list[str]:
+    """The files nearly every slice has to extend: modules, the app, the API client."""
+    rules = ctx.profile.workspace
+    own = [rules.context_root.format(context=rules.folder(n)) + "/" for n in _names(ctx, item)]
+    head = rules.context_root.split("{context}", 1)[0]
+    out: list[str] = []
+    for path in workspace_files(ctx.workspace):
+        if not any(glob_match(path, g) for g in rules.wiring):
+            continue
+        if path.startswith(rules.frontend_root + "/"):
+            if screens and ctx.frontend:
+                out.append(path)
+        elif not (path.startswith(head) and "/" in path[len(head) :]) or path.startswith(
+            tuple(own)
+        ):
+            out.append(path)
+    return out
+
+
+def _names(ctx: ImplContext, item: Slice) -> list[str]:
+    return _contexts_of(ctx.architecture.model, item)
+
+
+def _traced(ctx: ImplContext, item: Slice) -> list[str]:
+    """Production files whose trace header names the slice's design items or domain elements."""
+    design, domain = set(item.design_refs), set(item.domain_refs)
+    return [
+        f.path
+        for f in scan_workspace(ctx.workspace, ctx.profile)
+        if f.layer is not Layer.TEST
+        and (design & set(f.design_refs) or domain & set(f.domain_refs))
+    ]
+
+
+def _production_of(ctx: ImplContext, paths: Sequence[str]) -> list[str]:
+    return [p for p in paths if layer_of(ctx.profile, p) is not Layer.TEST]
+
+
+def _around(ctx: ImplContext, item: Slice) -> list[str]:
+    """The files a slice may call: its contexts, then the slices it builds on directly."""
+    plan = {s.id: s for s in ctx.architecture.plan.slices}
+    own = _context_files(ctx, _names(ctx, item), tests=True)
+    names = [n for dep in item.depends_on if dep in plan for n in _names(ctx, plan[dep])]
+    others = _context_files(ctx, list(dict.fromkeys(names)), tests=False)
+    kit = [p for p in own if _is_kit_source(ctx, p)]
+    wiring = _wiring(ctx, item, True)
+    return [p for p in [*wiring, *kit, *own, *others] if not is_test_file(p)]
+
+
+def slice_brief(
+    ctx: ImplContext,
+    item: Slice,
+    *,
+    must: Sequence[str] = (),
+    tests: Sequence[str] = (),
+    changed: Sequence[str] = (),
+    coder: bool = True,
+    retry: bool = False,
+) -> Brief:
+    """What the test writer and the coder see of one slice (spec 47 section 6.4).
+
+    `must`: files an error names or the role asked for; `tests`: the slice's test files;
+    `changed`: production files the slice wrote; `retry`: the role saw this slice before.
+    """
+    lines = slice_view(ctx, item)
+    lines += [STABLE_END, "", "## Workspace files", "", *file_list(ctx), ""]
+    full = list(tests)
+    if coder:
+        full += [
+            *changed,
+            *_production_of(ctx, imports_of(ctx, tests)),
+            *_wiring(ctx, item, bool(_screen_lines(ctx, item))),
+            *_traced(ctx, item),
+        ]
+    near = imports_of(ctx, list(dict.fromkeys([*must, *full])))
+    around = near if retry and near else [*near, *_around(ctx, item)]
+    shown, names = shown_files(ctx, must, full, around)
+    return Brief("\n".join([*lines, *shown]), names)
+
+
+def slice_view(ctx: ImplContext, item: Slice) -> list[str]:
+    """The slice, its design and its test cases: the same in every attempt."""
     model = ctx.architecture.model
     elements = {e.ref: e for e in model.elements()}
     lines = [f"## Slice {item.id}: {item.title}", ""]
@@ -163,24 +358,26 @@ def slice_brief(ctx: ImplContext, item: Slice, extra_files: Sequence[str] = ()) 
     lines += [_case_line(ctx.cases[tc]) for tc in item.test_ids if tc in ctx.cases]
     lines += ["</test_cases>", ""]
     lines += _change_lines(ctx, item)
-    lines += decision_lines(ctx)
-    lines += ["## Stack conventions", "", ctx.conventions, ""]
-    lines += ["## Workspace files", "", *workspace_files(ctx.workspace), ""]
-    shown = list(dict.fromkeys([*extra_files, *_relevant_files(ctx, item)]))
-    shown += [f for f in _dependency_files(ctx, item) if f not in shown]
-    shown.sort(key=lambda f: _show_rank(ctx, f, extra_files))
-    if item.depends_on:
-        lines += [
-            "## File contents",
-            "",
-            "The files of the slices this one builds on are included. They exist already: call",
-            "them by the names they export and do not invent another signature.",
-            "",
-        ]
-    else:
-        lines += ["## File contents", ""]
-    lines += [files_view(ctx.workspace, shown)]
-    return "\n".join(lines)
+    return [*lines, *decision_lines(ctx, item)]
+
+
+def wanted_files(ctx: ImplContext, changes: FileChanges, full: Collection[str]) -> list[str]:
+    """The files an answer asks for, or rewrites without having seen them in full."""
+    files = set(workspace_files(ctx.workspace))
+    blind = [f.path for f in changes.files if f.path in files and f.path not in full]
+    blind = [p for p in blind if _source(ctx, p).strip()]
+    asked = [p for p in changes.needs if p in files and p not in full]
+    if changes.files and not blind:
+        return []  # the answer stands; what it also asked for is not needed
+    return list(dict.fromkeys([*blind, *asked[:MAX_NEEDS]]))
+
+
+def unseen(wanted: Sequence[str]) -> list[str]:
+    return [
+        f"{path} exists and was not shown to you in full, so your version of it was not applied; "
+        "it is shown now"
+        for path in wanted
+    ]
 
 
 SCOPE_RULE = (
@@ -284,23 +481,38 @@ def _resolve(files: set[str], base: str, spec: str) -> str | None:
     return None
 
 
-def named_files(ctx: ImplContext, texts: Sequence[str]) -> list[str]:
-    """Spec 44 10.21: the files an error or a review names, then the ones that import them
-    and the ones they import, so the coder sees the code it has to change."""
+def _error_files(ctx: ImplContext, texts: Sequence[str]) -> tuple[list[str], list[str]]:
     output = "\n".join(texts)
     named = sorted(_failing_files(ctx, output))
-    files = set(workspace_files(ctx.workspace))
     wanted = set(_TYPE_NAME.findall(output))
     declared: list[str] = []
-    for rel in sorted(files):
+    for rel in workspace_files(ctx.workspace):
         if rel in named or layer_of(ctx.profile, rel) is Layer.TEST or len(declared) >= DECLARED:
             continue
-        if wanted & set(_DECLARATION.findall((ctx.workspace / rel).read_text(errors="replace"))):
+        if wanted & set(_DECLARATION.findall(_source(ctx, rel))):
             declared.append(rel)
+    return named, declared
+
+
+def error_files(ctx: ImplContext, texts: Sequence[str]) -> list[str]:
+    """The files an error or a review names, then those that declare a type it names."""
+    named, declared = _error_files(ctx, texts)
+    return [*named, *declared]
+
+
+def neighbours(ctx: ImplContext, texts: Sequence[str]) -> list[str]:
+    """Spec 44 10.21: the files that import the files of an error, and those they import."""
+    named, declared = _error_files(ctx, texts)
     shown = [*named, *declared]
+    files = set(workspace_files(ctx.workspace))
     near = _neighbours(ctx, files, named, shown)
     near += [n for n in _neighbours(ctx, files, declared, shown) if n not in near]
-    return [*shown, *near[:NEIGHBOURS]]
+    return near[:NEIGHBOURS]
+
+
+def named_files(ctx: ImplContext, texts: Sequence[str]) -> list[str]:
+    """The files of an error with their neighbours."""
+    return [*error_files(ctx, texts), *neighbours(ctx, texts)]
 
 
 def _neighbours(
@@ -328,13 +540,14 @@ def _neighbours(
 
 def review_brief(ctx: ImplContext, item: Slice) -> str:
     """The slice as the reviewer sees it: no file contents (the diff carries the code)."""
-    brief = slice_brief(ctx, item)
-    return brief.split("\n## Workspace files\n", 1)[0]
+    return "\n".join([*slice_view(ctx, item), "## Stack conventions", "", ctx.conventions])
 
 
 BASIC_PREFIX = "DOC-BASIC_DESIGN-"
 # Slices whose failing cases one fix attempt names (spec 44 10.13).
 SYSTEM_FOCUS = 2
+# Characters of production files and failing tests in full in a system brief (spec 47 6.4).
+SYSTEM_BUDGET = 60_000
 # Production characters one context may take of the system brief (spec 44 10.16).
 CONTEXT_BUDGET = 40_000
 # Production characters one of the other contexts may take (spec 44 10.18).
@@ -402,18 +615,17 @@ def _screens(ctx: ImplContext) -> list[str]:
 
 
 def _view(ctx: ImplContext, title: str, cases: Sequence[str], design: Sequence[str]) -> list[str]:
+    """The cases, the design and the decisions of a system brief."""
     lines = [title, "", "<test_cases>"]
     lines += [_case_line(ctx.cases[tc]) for tc in cases if tc in ctx.cases]
     lines += ["</test_cases>", "", "<design>", *design, "</design>", ""]
-    lines += decision_lines(ctx)
-    lines += ["## Stack conventions", "", ctx.conventions, ""]
-    lines += ["## Workspace files", "", *workspace_files(ctx.workspace), ""]
-    return lines
+    return [*lines, *decision_lines(ctx)]
 
 
 def e2e_brief(ctx: ImplContext, extra: Sequence[str] = ()) -> str:
     """What the end-to-end writer sees: the ST cases, the screens and the frontend."""
     lines = _view(ctx, "## System test cases (ST)", level_ids(ctx, Level.ST), _screens(ctx))
+    lines += [STABLE_END, "", "## Workspace files", "", *file_list(ctx), ""]
     routes = route_table(ctx.workspace, ctx.profile, workspace_files(ctx.workspace))
     if routes:  # spec 44 10.43: the routes and roles the test may call, from the code itself
         lines += [
@@ -533,32 +745,35 @@ def history_block(ctx: ImplContext, before: dict[str, str]) -> str:
     )
 
 
-def compile_brief(ctx: ImplContext, feedback: Sequence[str]) -> str:
+def compile_brief(ctx: ImplContext, feedback: Sequence[str], needs: Sequence[str] = ()) -> Brief:
     """Spec 44 10.27: what the coder sees while the code does not compile."""
     lines = [
+        STABLE_END,
         "## System step: the code does not compile",
         "",
         "Fix the compile errors below and nothing else. Do not rewrite a file that is not named;",
         "call the functions and exports of the other files as they are.",
         "",
-        *feedback,
-        "",
-        "## Stack conventions",
-        "",
-        ctx.conventions,
-        "",
         "## Workspace files",
         "",
-        *workspace_files(ctx.workspace),
-        "",
-        "## File contents",
+        *file_list(ctx),
         "",
     ]
-    shown = named_files(ctx, feedback) or _budgeted(
-        ctx,
-        [n for s in ctx.architecture.plan.slices for n in _contexts_of(ctx.architecture.model, s)],
+    named = [*needs, *error_files(ctx, feedback)]
+    production = (
+        []
+        if named
+        else _budgeted(
+            ctx,
+            [
+                n
+                for s in ctx.architecture.plan.slices
+                for n in _contexts_of(ctx.architecture.model, s)
+            ],
+        )
     )
-    return "\n".join([*lines, files_view(ctx.workspace, list(dict.fromkeys(shown)))])
+    shown, full = shown_files(ctx, named, production, neighbours(ctx, feedback))
+    return Brief("\n".join([*lines, *shown]), full)
 
 
 def system_brief(
@@ -567,12 +782,14 @@ def system_brief(
     unit_output: str = "",
     feedback: Sequence[str] = (),
     digest: Sequence[str] = (),
-) -> str:
+    needs: Sequence[str] = (),
+) -> Brief:
     """What the coder sees to fix failing IT or ST cases: their slices, tests and screens."""
     named = target.shown
+    st = any(tc.startswith("TC-ST-") for tc in named)
     focus = _ranked_owners(ctx, target.cases)[:SYSTEM_FOCUS]
     design = [ctx.design_lines.get(ref, ref) for s in focus for ref in s.design_refs]
-    if any(tc.startswith("TC-ST-") for tc in named):
+    if st:
         design += _screens(ctx)
     title = (
         "## System step\n\nEvery slice is green, but these integration (IT) or system (ST) "
@@ -585,37 +802,30 @@ def system_brief(
         title += f"\n\n{target.note()}"
     if unit_output:
         title += f"\n\nUnit cases that already fail, with the runner output:\n{unit_output}"
-    lines = _view(ctx, title, named, list(dict.fromkeys(design)))
+    lines = [STABLE_END, *_view(ctx, title, named, list(dict.fromkeys(design)))]
+    lines += ["## Workspace files", "", *file_list(ctx), ""]
     if digest:  # spec 44 10.37: the message of every case of this group, from the report
         lines += ["## What each of these cases reported", "", *digest, ""]
-    tests = [
-        p
-        for p in _test_layer(ctx)
-        if set(tc_ids_in((ctx.workspace / p).read_text(encoding="utf-8", errors="replace")))
-        & set(named)
-    ]
-    names = list(dict.fromkeys(n for s in focus for n in _contexts_of(ctx.architecture.model, s)))
+    tests = [p for p in _test_layer(ctx) if set(tc_ids_in(_source(ctx, p))) & set(named)]
+    model, plan = ctx.architecture.model, ctx.architecture.plan.slices
+    names = list(dict.fromkeys(n for s in focus for n in _contexts_of(model, s)))
     production = _budgeted(ctx, names)
-    others = [
-        n
-        for s in ctx.architecture.plan.slices
-        for n in _contexts_of(ctx.architecture.model, s)
-        if n not in names
-    ]
+    others = [n for s in plan for n in _contexts_of(model, s) if n not in names]
     rest = _budgeted(ctx, list(dict.fromkeys(others)), OTHER_BUDGET)
-    counterparts = (
-        api_counterparts(ctx, feedback) if any(tc.startswith("TC-ST-") for tc in named) else []
-    )
-    shown = [
-        *named_files(ctx, feedback),
-        *counterparts,
-        *production,
-        *tests,
-        *rest,
-        *_frontend_files(ctx),
-    ]
-    lines += ["## File contents", "", files_view(ctx.workspace, list(dict.fromkeys(shown)))]
-    return "\n".join(lines)
+    errors = error_files(ctx, [*feedback, *digest])
+    frontend = _frontend_files(ctx)
+    if not named or st:
+        counterparts = api_counterparts(ctx, feedback) if st else []
+    else:  # an IT case says nothing about the screens
+        counterparts = []
+        errors, production, rest = (
+            [p for p in paths if p not in frontend] for paths in (errors, production, rest)
+        )
+        frontend = []
+    must = [*needs, *errors, *counterparts]
+    around = [*neighbours(ctx, [*feedback, *digest]), *rest, *frontend]
+    shown, full = shown_files(ctx, must, [*tests, *production], around, SYSTEM_BUDGET)
+    return Brief("\n".join([*lines, *shown]), full)
 
 
 _LAYER_ORDER = (Layer.INTERFACE, Layer.INFRASTRUCTURE, Layer.APPLICATION, Layer.DOMAIN)

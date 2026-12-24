@@ -15,10 +15,10 @@ from functools import partial
 from typing import Any
 
 from masterba.impl.agents import (
+    CodeChanges,
     CoderQuestion,
     FileChanges,
     answer_questions,
-    write_code,
     write_e2e_tests,
 )
 from masterba.impl.causes import cause_lines, group_causes, signature
@@ -46,6 +46,7 @@ from masterba.impl.workspace import (
     workspace_files,
 )
 from masterba.impl.workspace import Role as WriteRole
+from masterba.llm import LLM, LLMResult
 from masterba.models import Layer, Slice
 from masterba.models.enums import Level, TestResult
 from masterba.team.impl_briefs import (
@@ -64,7 +65,6 @@ from masterba.team.impl_briefs import (
     e2e_brief,
     history_block,
     level_ids,
-    review_rules,
     system_brief,
 )
 from masterba.team.impl_context import (
@@ -78,6 +78,7 @@ from masterba.team.impl_loop import (
     MAX_TEST_FIXES,
     _apply,
     _call,
+    _call_with_files,
     _gates,
     _only_in_tests,
     _review,
@@ -87,6 +88,7 @@ from masterba.team.impl_loop import (
     failure_text,
     run_step,
     shrunk_rewrites,
+    write_code_with,
 )
 from masterba.team.impl_loop import (
     _answer as _slice_answer,
@@ -168,6 +170,8 @@ def _groups(ctx: ImplContext, failing: Sequence[str]) -> list[list[str]]:
 
 # Cases of a cause that run before the whole of IT and ST (section 6.2).
 FIRST_CASES = 2
+# A text of the last run in the feedback when the brief has the messages of the cause.
+FEEDBACK_CHARS = 6_000
 # Fixes in a row without more passing cases that end the step (section 6.3).
 NO_GAIN_LIMIT = 2
 
@@ -349,7 +353,12 @@ def _write_e2e(
             ctx,
             Role.E2E_WRITER,
             upgraded,
-            partial(write_e2e_tests, brief=e2e_brief(ctx), feedback=tuple(feedback)),
+            partial(
+                write_e2e_tests,
+                brief=e2e_brief(ctx),
+                feedback=tuple(feedback),
+                conventions=ctx.conventions,
+            ),
         )
         if changes is None:
             feedback = ["your answer could not be read; call the tool with files and paths"]
@@ -433,6 +442,7 @@ def _answer(
             brief=e2e_brief(ctx, extra),
             questions=tuple(asked),
             prompt="impl-e2e-writer.md",
+            conventions=ctx.conventions,
         ),
     )
     if answer is None:
@@ -1035,10 +1045,7 @@ def _fix(
     target = _target(ctx, stats, failing)
     ctx.ledger.cause = target.key if state.compiles else "the code does not compile"
     if not state.compiles:  # spec 44 10.27: the build first, with the files the errors name
-        brief = compile_brief(ctx, feedback)
-        history = history_block(ctx, state.before)
-        if history:
-            brief += "\n\n" + history
+        make = partial(compile_brief, ctx, feedback)
     else:
         reported = _review_e2e(ctx, stats, state, target, st_ids, feedback) if ctx.frontend else ""
         if reported:  # spec 44 10.38: the writer's diagnosis of the app is read by the coder
@@ -1046,22 +1053,23 @@ def _fix(
         digest = stats.digest(target.shown)
         if target.cases and not digest:
             digest = ["(the report holds no message for these cases)"]
-        brief = system_brief(ctx, target, unit_output, feedback, digest)
-        history = history_block(ctx, state.before)
-        if history:
-            brief += "\n\n" + history
+        if target.cause:  # the digest has the messages; the end of the output is enough
+            feedback = [cut(f, FEEDBACK_CHARS) for f in feedback]
+        make = partial(system_brief, ctx, target, unit_output, feedback, digest)
         stats.tried[target.key] = stats.tried.get(target.key, 0) + 1
-    changes = _call(
-        ctx,
-        Role.CODER,
-        upgraded,
-        partial(write_code, brief=brief, feedback=tuple(feedback), rules=review_rules(ctx)),
-    )
+    history = history_block(ctx, state.before)
+
+    def ask(llm: LLM, brief: str) -> LLMResult[CodeChanges]:
+        text = f"{brief}\n\n{history}" if history else brief
+        return write_code_with(ctx, tuple(feedback), llm, text)
+
+    changes, problems = _call_with_files(ctx, Role.CODER, upgraded, make, ask)
     if changes is None:
         return failing, ["your answer could not be read; call the tool with files and paths"]
     team.log("coder-files", changes.model_dump_json(indent=2))
     before = snapshot(ctx.workspace, workspace_files(ctx.workspace))
-    problems = [*dangling_deletes(ctx, changes), *shrunk_rewrites(ctx, changes)]
+    if not problems:
+        problems = [*dangling_deletes(ctx, changes), *shrunk_rewrites(ctx, changes)]
     if not problems:
         _, problems = _apply(ctx, CODER, changes)
     answer = (

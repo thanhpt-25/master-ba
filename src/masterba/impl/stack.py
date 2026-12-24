@@ -59,6 +59,8 @@ class WorkspaceRules(FrozenModel):
     frontend_root: str = "frontend/src"
     # Shared frontend folders every slice sees (the API client), besides the root's own files.
     frontend_shared: list[str] = Field(default_factory=lambda: ["api"])
+    # Files nearly every slice extends (modules, the app, the API client): in full in its brief.
+    wiring: list[str] = Field(default_factory=list)
     # The design kit folder under the frontend root; its sources are in every screen brief (46.2.1).
     frontend_kit: str = "ui"
     # Where the end-to-end writer puts the Playwright tests of the ST cases.

@@ -109,17 +109,21 @@ class ImplContext:
     change: ChangeBrief | None = None
     # Approved decisions, one line each (spec 44 10.16): they win over the Basic Design.
     decisions: tuple[str, ...] = ()
+    # The items each decision names, by the id of the decision (spec 47 section 6.4).
+    decision_items: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # Trace links of the design items: item to what it realizes or refines (spec 44 10.18).
     links: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # The routes and role codes the documents name (spec 45 section 5): the scope gate.
     scope: DesignScope = field(default_factory=DesignScope)
     # The slices the run split after a stall (spec 45 section 4.1): at most one re-plan a run.
     replanned: tuple[str, ...] = ()
+    # Spec 47 section 6.4: the ledger marks a request longer than this (characters).
+    brief_limit: int | None = None
     # Spec 47 section 3: one line per model call; the run's folder unless one is given.
     calls: RunLedger | None = None
 
     @property
     def ledger(self) -> RunLedger:
         if self.calls is None:
-            self.calls = RunLedger(self.team.run_dir)
+            self.calls = RunLedger(self.team.run_dir, limit=self.brief_limit)
         return self.calls

@@ -92,8 +92,10 @@ class FileChanges(FrozenModel):
     files: list[FileWrite] = Field(default_factory=list)
     delete: list[str] = Field(default_factory=list)
     note: str = ""
+    # Files to see in full before answering (spec 47 section 6.4).
+    needs: list[str] = Field(default_factory=list)
 
-    @field_validator("files", "delete", mode="before")
+    @field_validator("files", "delete", "needs", mode="before")
     @classmethod
     def _json_text(cls, value: object) -> object:
         """Some models write the list as JSON text; read it before the schema check."""
@@ -158,16 +160,24 @@ def split_slice(
     return llm.generate(system=system, user=user, output=SliceSplit, tool_name=SPLIT_TOOL)
 
 
-def write_tests(llm: LLM, *, brief: str, feedback: Sequence[str] = ()) -> LLMResult[FileChanges]:
-    system = load_system_prompt(PROMPTS / "impl-test-writer.md")
+def _with_conventions(prompt: str, conventions: str) -> str:
+    """The prompt and the conventions: the same in every call, so they come first."""
+    system = load_system_prompt(PROMPTS / prompt)
+    return f"{system}\n\n## Stack conventions\n\n{conventions}" if conventions else system
+
+
+def write_tests(
+    llm: LLM, *, brief: str, feedback: Sequence[str] = (), conventions: str = ""
+) -> LLMResult[FileChanges]:
+    system = _with_conventions("impl-test-writer.md", conventions)
     user = brief + _feedback(feedback, "Your previous tests were sent back")
     return llm.generate(system=system, user=user, output=FileChanges, tool_name=TESTS_TOOL)
 
 
 def write_code(
-    llm: LLM, *, brief: str, feedback: Sequence[str] = (), rules: str = ""
+    llm: LLM, *, brief: str, feedback: Sequence[str] = (), rules: str = "", conventions: str = ""
 ) -> LLMResult[CodeChanges]:
-    system = load_system_prompt(PROMPTS / "impl-coder.md")
+    system = _with_conventions("impl-coder.md", conventions)
     if rules:
         system += f"\n\n## What the reviewer will check\n\n{rules}"
     user = brief + _feedback(feedback, "Fix these before anything else")
@@ -175,10 +185,10 @@ def write_code(
 
 
 def write_e2e_tests(
-    llm: LLM, *, brief: str, feedback: Sequence[str] = ()
+    llm: LLM, *, brief: str, feedback: Sequence[str] = (), conventions: str = ""
 ) -> LLMResult[FileChanges]:
     """The end-to-end writer: Playwright tests of the ST cases, after the last slice."""
-    system = load_system_prompt(PROMPTS / "impl-e2e-writer.md")
+    system = _with_conventions("impl-e2e-writer.md", conventions)
     user = brief + _feedback(feedback, "Your previous tests were sent back")
     return llm.generate(system=system, user=user, output=FileChanges, tool_name=TESTS_TOOL)
 
@@ -189,9 +199,10 @@ def answer_questions(
     brief: str,
     questions: Sequence[CoderQuestion],
     prompt: str = "impl-test-writer.md",
+    conventions: str = "",
 ) -> LLMResult[FileChanges]:
     """The test writer (or the e2e writer) answers the coder: a note, and changed test files."""
-    system = load_system_prompt(PROMPTS / prompt)
+    system = _with_conventions(prompt, conventions)
     asked = "\n".join(f"- {q.test_id}: {q.question}" for q in questions)
     user = (
         f"{brief}\n\n## Questions of the coder about your tests\n\n{asked}\n\n"

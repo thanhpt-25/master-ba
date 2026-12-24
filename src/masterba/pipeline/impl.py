@@ -200,6 +200,15 @@ def decision_texts(store: ProjectStore) -> tuple[str, ...]:
     return tuple(lines)
 
 
+def decision_items(store: ProjectStore) -> dict[str, tuple[str, ...]]:
+    """The items each decision in force names (spec 47 section 6.4)."""
+    return {
+        dr.id: tuple(dr.impacted_items)
+        for dr in list_decision_records(store)
+        if dr.status in (DrStatus.APPROVED, DrStatus.PROPAGATED)
+    }
+
+
 def scope_texts(store: ProjectStore, inputs: Inputs, lines: dict[str, str]) -> list[str]:
     """Every text that may name a route or a role (spec 45 section 5): design, cases, DRs."""
     texts = list(lines.values())
@@ -787,6 +796,8 @@ def run_impl(
         tokens_by_role=tokens_by_role,
         change=brief,
         decisions=decision_texts(store),
+        decision_items=decision_items(store),
+        brief_limit=config.impl_brief_limit,
         scope=design_scope(scope_texts(store, inputs, lines)),
         links=design_links(inputs),
         replanned=replanned,

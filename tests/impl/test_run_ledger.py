@@ -84,3 +84,16 @@ def test_stops_are_counted_by_class(tmp_path: Path) -> None:
     ledger.stopped("unknown", "y", "y")
     ledger.stopped("design", "z", "z")
     assert stop_counts(ledger.stops()) == {"design": 2, "unknown": 1}
+
+
+def test_a_long_request_and_cached_tokens_are_marked(tmp_path: Path) -> None:
+    """Spec 47 section 6.4."""
+    ledger = RunLedger(tmp_path, limit=6)
+    ask(ledger, FakeLLM([YES]))
+    ledger.refused("coder", "asked for files")
+    ledger.add("coder", "m", 5, (100, 1), 0.1, "accepted", cached=60)
+    first, second = ledger.calls()
+    assert first["over_limit"] is True and "tokens_cached" not in first
+    assert "over_limit" not in second and second["tokens_cached"] == 60
+    total = next(t for t in call_totals(ledger.calls()) if t.by == "role")
+    assert (total.calls, total.refused, total.tokens_cached) == (2, 0, 60)

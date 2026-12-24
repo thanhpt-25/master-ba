@@ -336,7 +336,7 @@ def test_a_slice_sees_the_code_of_the_slice_it_builds_on_in_another_context(
     sandbox.add(*system_green())
     result = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert result.status is TeamRunStatus.DONE, result.escalations
-    dependency = '<file path="backend/src/access/application/slice1.service.ts">'
+    dependency = '<surface path="backend/src/access/application/slice1.service.ts">'
     briefs = [c.user for c in models.fakes["std"].calls]
     assert dependency not in briefs[0]
     assert dependency in briefs[2]  # slice 3: another context, but it builds on slice 1
@@ -435,7 +435,8 @@ def test_the_app_and_the_api_client_come_before_the_files_of_the_contexts(
     models, sandbox = happy_models_and_sandbox()
     result = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert result.status is TeamRunStatus.DONE, result.escalations
-    app, service = '<file path="frontend/src/App.tsx">', '<file path="backend/src/access/'
+    app = '<surface path="frontend/src/App.tsx">'
+    service = '<surface path="backend/src/access/'
     both = [c.user for c in models.fakes["std"].calls if app in c.user and service in c.user]
     assert both, "no brief shows both the app and a service"
     assert all(c.index(app) < c.index(service) for c in both)

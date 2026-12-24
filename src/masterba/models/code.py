@@ -217,6 +217,7 @@ class CallTotals(FrozenModel):
     chars: int = 0  # characters sent
     tokens_in: int = 0
     tokens_out: int = 0
+    tokens_cached: int = 0  # of `tokens_in`, read from the prompt cache
     seconds: float = 0.0
 
 
