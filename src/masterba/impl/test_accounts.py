@@ -40,7 +40,7 @@ def account_password() -> str:
 
 
 def account_values(names: Collection[str]) -> dict[str, str]:
-    """A generated test value for each key: `u` plus hex for a login id, a password by `account_password`."""
+    """A generated value per key: `u` plus hex for a login id, else `account_password`."""
     return {
         name: "u" + secrets.token_hex(6) if name.endswith("_LOGIN_ID") else account_password()
         for name in names
