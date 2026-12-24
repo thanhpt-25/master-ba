@@ -34,12 +34,15 @@ def account_names(workspace: Path, files: Iterable[str]) -> list[str]:
     return sorted(found)[:_LIMIT]
 
 
+def account_password() -> str:
+    """A random password of 16 characters that the usual password rules accept (all four kinds)."""
+    return "Aa1!" + secrets.token_hex(6)
+
+
 def account_values(names: Collection[str]) -> dict[str, str]:
-    """A generated test value for each key: `u` plus hex for a login id, a token for a password."""
+    """A generated test value for each key: `u` plus hex for a login id, a password by `account_password`."""
     return {
-        name: "u" + secrets.token_hex(6)
-        if name.endswith("_LOGIN_ID")
-        else secrets.token_urlsafe(18)
+        name: "u" + secrets.token_hex(6) if name.endswith("_LOGIN_ID") else account_password()
         for name in names
     }
 

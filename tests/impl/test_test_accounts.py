@@ -1,6 +1,11 @@
 from pathlib import Path
 
-from masterba.impl.test_accounts import account_names, account_values, provisioning_gap
+from masterba.impl.test_accounts import (
+    account_names,
+    account_password,
+    account_values,
+    provisioning_gap,
+)
 
 TABLE = ["GET /a (roles: ADMIN)", "GET /b (roles: EMPLOYEE, MANAGER)"]
 
@@ -45,3 +50,11 @@ def test_one_refusal_behind_most_st_failures_is_a_design_gap() -> None:
     assert setup_refusal(refused, st[:9]) is None
     assert setup_refusal({tc: "timeout 30000ms" for tc in st[:12]}, st) is None
     assert setup_refusal({st[0]: "403 Forbidden"}, st) is None  # fewer than half fail
+
+
+def test_a_generated_password_meets_a_password_rule_of_the_design() -> None:
+    """Spec 44 10.44: a seed that checks its password must never refuse it by chance."""
+    password = account_password()
+    assert len(password) == 16 and password != account_password()
+    kinds = (str.isupper, str.islower, str.isdigit, lambda c: not c.isalnum())
+    assert all(any(kind(c) for c in password) for kind in kinds)

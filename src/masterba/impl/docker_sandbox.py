@@ -38,7 +38,7 @@ from masterba.impl.sandbox import (
     selected_command,
 )
 from masterba.impl.stack import StackProfile
-from masterba.impl.test_accounts import account_names, account_values
+from masterba.impl.test_accounts import account_names, account_password, account_values
 from masterba.models.sandbox_clock import faketime_env
 
 SANDBOX_UID = 1000
@@ -493,7 +493,7 @@ class DockerSandbox:
             "DATABASE_URL": system.database_url.format(password=password),
             "JWT_SECRET": secrets.token_hex(32),
             "ADMIN_LOGIN_ID": "admin",
-            "ADMIN_PASSWORD": secrets.token_urlsafe(18),
+            "ADMIN_PASSWORD": account_password(),
             # spec 44 10.33: the database of the step is empty and thrown away afterwards
             "DB_SYNC": "true",
             "FRONTEND_ORIGIN": system.app_url,
