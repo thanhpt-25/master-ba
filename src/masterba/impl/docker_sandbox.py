@@ -374,27 +374,43 @@ def _glob_root(pattern: str) -> str:
     return "/".join(fixed)
 
 
+def _declares_only(value: dict[str, Any]) -> bool:
+    """No function body and no branch in the file: an interface with its token, a `Protocol`.
+
+    False when the report does not say (an older coverage.py without `functions`).
+    """
+    functions = value.get("functions")
+    if not isinstance(functions, dict):
+        return False
+    if "branches" in value or "total" in functions:  # Istanbul: totals per kind
+        branches = value.get("branches")
+        return functions.get("total") == 0 and (branches or {}).get("total") == 0
+    named = [f for name, f in functions.items() if name]  # coverage.py: "" is the module itself
+    return all(f.get("summary", {}).get("num_statements") == 0 for f in named)
+
+
 def coverage_lines(text: str, result_path: str, workspace: str = WORKSPACE) -> dict[str, float]:
     """Line coverage per file, keyed by the path relative to the workspace.
 
     Reads an Istanbul `coverage-summary.json` (Jest, Vitest; absolute paths) or a coverage.py
     `coverage json` report (paths relative to the folder the tests ran in, taken as the first
-    folder of `result_path`, for example `backend`).
+    folder of `result_path`, for example `backend`). A file that only declares things is left out:
+    it has nothing a unit test could reach (spec 44 section 7).
     """
     data = json.loads(text)
     out: dict[str, float] = {}
     if isinstance(data.get("files"), dict) and "meta" in data:
         base = PurePosixPath(result_path).parts[0]
         for key, value in data["files"].items():
-            pct = (
-                value.get("summary", {}).get("percent_covered") if isinstance(value, dict) else None
-            )
+            if not isinstance(value, dict) or _declares_only(value):
+                continue
+            pct = value.get("summary", {}).get("percent_covered")
             if isinstance(pct, int | float):
                 out[f"{base}/{key}"] = round(float(pct), 2)
         return out
     prefix = workspace.rstrip("/") + "/"
     for key, value in data.items():
-        if key == "total" or not isinstance(value, dict):
+        if key == "total" or not isinstance(value, dict) or _declares_only(value):
             continue
         pct = value.get("lines", {}).get("pct")
         if isinstance(pct, int | float):

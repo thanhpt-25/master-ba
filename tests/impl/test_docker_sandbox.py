@@ -215,6 +215,38 @@ def test_coverage_py_reports_are_relative_to_their_folder() -> None:
     assert coverage_lines(json.dumps(report), path) == {"backend/app/x/domain/a.py": 87.5}
 
 
+def test_files_that_only_declare_have_no_coverage() -> None:
+    """Spec 44 section 7: a repository interface beside its token is not 0 % covered code."""
+
+    def file(functions: int, branches: int) -> dict[str, object]:
+        return {
+            "lines": {"total": 1, "pct": 0},
+            "functions": {"total": functions},
+            "branches": {"total": branches},
+        }
+
+    istanbul = {
+        "/workspace/backend/src/x/domain/x-repository.ts": file(0, 0),
+        "/workspace/backend/src/x/domain/x.ts": file(1, 0),
+        "/workspace/backend/src/x/domain/y.ts": file(0, 2),
+    }
+    path = "backend/reports/coverage/coverage-summary.json"
+    assert coverage_lines(json.dumps(istanbul), path) == {
+        "backend/src/x/domain/x.ts": 0.0,
+        "backend/src/x/domain/y.ts": 0.0,
+    }
+
+    def module(**statements: int) -> dict[str, object]:
+        functions = {n: {"summary": {"num_statements": c}} for n, c in statements.items()}
+        functions[""] = {"summary": {"num_statements": 4}}
+        return {"summary": {"percent_covered": 0.0}, "functions": functions}
+
+    report = {"meta": {}, "files": {"app/repo.py": module(find=0), "app/rule.py": module(f=3)}}
+    assert coverage_lines(json.dumps(report), "backend/reports/coverage/coverage.json") == {
+        "backend/app/rule.py": 0.0
+    }
+
+
 def test_it_and_st_run_on_an_internal_network_with_a_throwaway_database(
     workspace: Path,
 ) -> None:
