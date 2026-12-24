@@ -14,9 +14,9 @@ A model name that starts with `claude-code:` selects the new backend; the rest i
 
 `ClaudeCodeLLM.generate` runs, in an empty temporary folder (so no project instructions are read):
 
-`claude -p --model <m> --output-format json --json-schema <the output model's JSON schema> --system-prompt <system> --tools "" --no-session-persistence --strict-mcp-config --disable-slash-commands`
+`claude -p --model <m> --output-format json --json-schema <the output model's JSON schema> --system-prompt <system> --tools "" --no-session-persistence --strict-mcp-config --disable-slash-commands --safe-mode`
 
-with the user prompt on standard input. No tools, no MCP servers, no saved session. `MASTERBA_CLAUDE_BIN` names the program (default `claude`). The time limit is `MASTERBA_REQUEST_TIMEOUT` (spec 11).
+with the user prompt on standard input. No tools, no MCP servers, no saved session. `--safe-mode` leaves out what the person set up for their own work (their `CLAUDE.md`, plugins, hooks); the sign-in stays. Without it that text went along with every call: 25,900 tokens for a two-word question instead of 1,400 (measured 2026-12-24, Claude Code 2.1.337), and it could steer the agents. A CLI that does not know the flag refuses the call; update Claude Code. `MASTERBA_CLAUDE_BIN` names the program (default `claude`). The time limit is `MASTERBA_REQUEST_TIMEOUT` (spec 11).
 
 ## 3. The answer
 

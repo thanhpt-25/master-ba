@@ -51,7 +51,7 @@ The run was resumed 40 times; all of IT and all of ST ran 60 times each. The fir
 - `run impl` sends one small forced-tool request to every distinct model of the tiers before it opens or resumes the run. A model that does not answer stops the command with the reason `unreachable` and the name of the model; no run is opened and no checkpoint is touched. The probe has its own deadline of 60 seconds.
 - `masterba impl-check --project PRJ-###` runs the type check, lint, unit tests, code gates, IT and ST on the workspace as it is, **with no model call**. It prints the results per level and the failures grouped by cause (section 6.1). The code gates compare the workspace with the scaffold of the stack, so every file the team wrote is checked. It writes nothing to the project.
 - **Ledger.** Every model call writes one line to `runs/RUN-####/calls.jsonl`: stage, slice, role, model, attempt, characters sent, tokens in and out as reported, seconds, and the result of the answer (accepted, gate failed, unreadable). The report sums it by stage, role and slice.
-- One line of the ledger is written when the answer arrives and its result is corrected when a gate or a test step refuses that answer. The propagation of a Decision Record is a run of its own and keeps its own token count. The ledger stays local like the transcripts; the report carries its sums.
+- One line of the ledger is written when the answer arrives and its result is corrected when a gate or a test step refuses that answer. The propagation of a Decision Record is a run of its own and keeps its own token count; its tokens are added to the run that made the Decision Record (section 4). The ledger stays local like the transcripts; the report carries its sums.
 - **Cause of a stop.** Every stop names one class: test, code, design, environment, model or harness limit, with the evidence it was read from; `unknown` is allowed and counted. Every stop, also one after which the run is resumed, adds a line to `runs/RUN-####/stops.jsonl`, and the report counts the classes. A slice or a system step that only used up its attempts is `unknown`: the text of the stop does not say what is wrong.
 - Working rule: after a change of the harness, `impl-check` on the stopped workspace comes first. A paid resume starts only when the check shows that the cause of the last stop is gone, or that only a model can remove it.
 
@@ -67,6 +67,8 @@ Before the architect of a new run, and before the first resume of a run that has
 
 The answer (`agents/impl-readiness.md`, role `design-reader`, strong tier) is a list of gaps, each with its check and the design items it concerns, and a list of manual cases. Code checks that the items and cases exist; an answer with unknown ones goes back, and what is still unknown after the last attempt is dropped with a note in the run's messages.
 
+The reader also gets the conventions of the chosen stack. What the stack fixes (the names of the environment values of the scaffold, the first administrator) is no gap: a design document does not repeat it.
+
 **Where it runs.** Inside the run, after it is opened and before the architect, so its tokens are in the budget and in the ledger (stage `readiness`). The result is kept in the checkpoint; the review is not repeated on a resume. A run started for a Decision Record on finished code does not repeat it either: it takes the manual cases from the last report.
 
 **Gaps.** A run with gaps stops with one reason per gap (`design readiness: design gap: ...`, class `design`). The decision agent then settles them **in one decision step**: it answers every gap, and code applies the fail-closed checks of spec 45 to each answer.
@@ -74,6 +76,10 @@ The answer (`agents/impl-readiness.md`, role `design-reader`, strong tier) is a 
 - An answer "this is no gap" drops that gap: the second reading wins.
 - When every other answer may stand, they become **one DR**, propagated once. It counts as one decision for `autonomous_dr_limit`.
 - When one answer may not stand, no DR is made and the run stays stopped with that gap as its known gap, before any code is paid for. A plain resume asks the decision agent again; a person can settle the gap with a Decision Record of their own and start a new run.
+
+**What a DR costs.** The calls of the decision agent and of the propagation are written to the ledger of the run that stopped (stage `decision`) and added to its tokens, so `impl_token_budget` covers them. Each revised document keeps its own limit, `team_token_budget`.
+
+**A propagation that stops half way** leaves the DR approved. The known gap then names the document run that stopped and why. A resume does not ask for a second decision: it finishes that DR first (the documents already revised are kept) and then goes on.
 
 After the DR the same run goes on: with the new document versions and the architect when it has no plan yet, otherwise as any DR applied to a stopped run.
 
@@ -160,11 +166,23 @@ The limit of a brief is `impl_brief_limit` of the project (characters, default 1
 
 ### 7.2 A small reference project
 
-`reference/equipment-loan/` holds a complete small system (equipment loans) in Japanese: two roles, one master, one transaction, ten ST cases, about four slices. The customer's text and the answers of the document agents are kept as TOML. `masterba reference-project --project PRJ-###` creates the project and runs the four document stages with those answers, so every gate, link, version and workbook is real and no model is called.
+`reference/equipment-loan/` holds a complete small system (equipment loans) in Japanese: two roles, one master, one transaction, ten ST cases, about four slices. The customer's text and the answers of the document agents are kept as TOML. `masterba reference-project --project PRJ-###`, in a work tree that `masterba doctor --init` prepared, creates the project and runs the four document stages with those answers, so every gate, link, version and workbook is real and no model is called.
 
 The design settles what earlier runs stopped on: the paths of every API, the first account of each role, the start data, the error contract. A run that stops there shows a fault of the harness, not of the design.
 
 A change of the harness is proven on it before a run on a large project: `masterba run impl` on the reference project is the paid step, and its report gives the measures of section 10.
+
+### 7.3 First runs of the reference project
+
+**2026-12-24, RUN-0005** (Claude through Claude Code: Opus 5.6, Sonnet 5.6, Haiku 5.5). Stopped after two minutes, before any code, at about 240,000 tokens. What it showed:
+
+| Finding | Kind | Fix |
+|---|---|---|
+| Every call carried about 24,500 tokens of the person's own Claude Code set-up; a brief of 14,000 characters was counted as 41,000 tokens | harness | `--safe-mode` (spec 42) |
+| The message of a failed sign-in was in no document | reference design | the message is in the Basic and the Detail Design |
+| The names of the database address and of the signing secret were reported as a gap, although the scaffold fixes them | harness | the reader gets the stack conventions, which name them |
+| The propagation of DR-0001 stopped at the second document on `team_token_budget`; the stop did not say so, the tokens were not in the run's count, and a resume would have asked for a new decision | harness | section 4, "What a DR costs" and "A propagation that stops half way" |
+| A relative `--root` and a work tree without templates failed with an error that did not help | harness | the root is resolved; the command names `doctor --init` |
 
 ## 8. Refactoring
 
