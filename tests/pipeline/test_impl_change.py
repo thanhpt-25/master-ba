@@ -7,6 +7,7 @@ import pytest
 
 from implhelpers import (
     OK,
+    Scout,
     code_for,
     d,
     demo_architecture,
@@ -17,9 +18,17 @@ from implhelpers import (
     system_green,
     ut,
 )
-from masterba.impl.agents import CodeChanges, FileChanges, FileWrite, SlicePart, SliceSplit
+from masterba.impl.agents import (
+    CodeChanges,
+    FileChanges,
+    FilePicks,
+    FileWrite,
+    SlicePart,
+    SliceSplit,
+)
 from masterba.impl.changes import read_baseline, read_slice_plan
 from masterba.impl.sandbox import FakeSandbox, SandboxStep
+from masterba.llm import LLMOutputError
 from masterba.models import DecisionRecord, DetailDesignContent, TestSpecContent
 from masterba.models.enums import DrStatus, DrTrigger, TeamRunStatus
 from masterba.pipeline import Resume, run_impl
@@ -198,6 +207,25 @@ def test_a_file_with_a_changed_case_is_in_full_whatever_the_budget(
     asked = models.fakes["light"].calls[0].user
     assert f'<file path="{unit.path}">' in asked
     assert f'<file path="{it.path}">' not in asked
+
+
+def test_a_redo_has_its_files_picked_and_a_scout_that_fails_changes_nothing(
+    chain: ProjectStore,
+) -> None:
+    """Spec 47 section 6.5: the test writer and the coder of a slice done again."""
+    first_run(chain)
+    change_password_reset(chain)
+    propagated_dr(chain)
+    models = Models(strong=[OK, OK], std=[code_for(2)], light=[slice_tests(2), e2e_tests()])
+    main = "backend/src/main.ts"
+    models.fakes["scout"] = Scout(LLMOutputError("not a list"), FilePicks(files=[main]))
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, passed=ut(1, 3), failed=ut(2)), *green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, from_dr="DR-0001")
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert "## What changed" in models.fakes["scout"].calls[0].user
+    assert f'<file path="{main}">' not in models.fakes["light"].calls[0].user
+    assert f'<file path="{main}">' in models.fakes["std"].calls[0].user
 
 
 def test_a_dr_that_changes_nothing_the_code_uses_re_runs_nothing(chain: ProjectStore) -> None:

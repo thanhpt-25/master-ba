@@ -22,6 +22,7 @@ from masterba.impl.agents import (
     CoderQuestion,
     FileChanges,
     answer_questions,
+    pick_files,
     review_code,
     write_code,
     write_tests,
@@ -73,7 +74,9 @@ from masterba.models.enums import Level, TestResult
 from masterba.models.ids import SliceId
 from masterba.team.impl_briefs import (
     _IMPORT_SPEC,
+    MAX_PICKS,
     Brief,
+    _change_lines,
     _failing_files,
     _is_redo,
     _resolve,
@@ -83,6 +86,7 @@ from masterba.team.impl_briefs import (
     files_to_create,
     named_files,
     only_asks,
+    pick_brief,
     review_brief,
     review_rules,
     slice_brief,
@@ -192,6 +196,26 @@ def _call(
     return _restore_written_secrets(ctx, result.value)
 
 
+def _scout(ctx: ImplContext, brief: str, shown: Collection[str]) -> list[str]:
+    """The files the file scout names that exist and are not shown yet (spec 47 section 6.5)."""
+    answer = _call(ctx, Role.FILE_SCOUT, False, lambda llm: pick_files(llm, brief=brief))
+    if answer is None:
+        return []
+    files = set(workspace_files(ctx.workspace)).difference(shown)
+    picked = [p for p in dict.fromkeys(answer.files) if p in files][:MAX_PICKS]
+    if picked:
+        ctx.team.log("file-scout-picks", "\n".join(picked))
+    return picked
+
+
+def _slice_pick(
+    ctx: ImplContext, item: Slice, feedback: Sequence[str], shown: Collection[str]
+) -> str:
+    """The scout's brief for one slice."""
+    title, changed = f"{item.id} {item.title}", _change_lines(ctx, item)
+    return pick_brief(ctx, title, item.test_ids, feedback, shown, changed)
+
+
 def _call_with_files(
     ctx: ImplContext,
     role: Role,
@@ -199,12 +223,14 @@ def _call_with_files(
     make: Callable[[Sequence[str]], Brief],
     ask: Callable[[LLM, str], LLMResult[_C]],
     slice_id: str | None = None,
+    pick: Callable[[Collection[str]], str] | None = None,
 ) -> tuple[_C | None, list[str]]:
     """One answer of a role that may first ask for files (spec 47 section 6.4).
 
     `make` builds the brief with the given files in full. Returns the answer and why it cannot
     be applied: it rewrites files the role still has not seen. With a `slice_id` the files stay
-    in the briefs of this role for the rest of the slice.
+    in the briefs of this role for the rest of the slice. `pick` makes the brief of the file
+    scout from the files shown anyway; the files it names are given before the first call.
     """
     known: list[str] = []
     if slice_id is not None:
@@ -214,8 +240,15 @@ def _call_with_files(
     problems: list[str] = []
     value: _C | None = None
     closing = ""
+    first: frozenset[str] = frozenset()  # what the scout was told is shown stays shown
+    if pick is not None:
+        first = make(tuple(needs)).full
+        picked = _scout(ctx, pick(first), first)
+        if picked:
+            needs, _ = within_budget(ctx, list(dict.fromkeys([*picked, *known])))
+            known[:] = needs
     for turn in range(3):
-        brief = make(tuple(needs))
+        brief = make((*needs, *sorted(first.difference(needs))))
         text = brief.text + closing
         value = _call(ctx, role, upgraded, lambda llm, text=text: ask(llm, text))  # type: ignore[misc]
         if value is None:
@@ -243,12 +276,11 @@ def _call_with_files(
 
 def _restore_written_secrets(ctx: ImplContext, value: _T) -> _T:
     """Spec 44 10.41: a masked secret that is already in the file it is written back to returns."""
-    files = getattr(value, "files", None)
-    if not files or not hasattr(value, "model_copy"):
+    if not isinstance(value, FileChanges) or not value.files:
         return value
     masker = ctx.team.masker
     fixed = []
-    for item in files:
+    for item in value.files:
         path = ctx.workspace / item.path
         source = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
         content = masker.restore_secrets(item.content, source) if source else item.content
@@ -430,7 +462,8 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
     written: list[str] = []
     feedback: list[str] = []
     last_built: frozenset[str] = frozenset()
-    old = _holding(ctx, wanted) if _is_redo(ctx, item) else {}
+    redo = _is_redo(ctx, item)
+    old = _holding(ctx, wanted) if redo else {}
     for attempt in range(1, ctx.max_attempts + 1):
         stats.red_attempts = attempt
         upgraded = attempt > UPGRADE_AFTER
@@ -445,6 +478,7 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
             partial(_test_brief, ctx, item, seen, attempt > 1),
             partial(_write_tests, ctx, tuple(feedback)),
             item.id,
+            partial(_slice_pick, ctx, item, feedback) if redo and attempt == 1 else None,
         )
         if changes is None:
             feedback = ["your answer could not be read; call the tool with files and paths"]
@@ -743,8 +777,12 @@ def _green(
     state: _SliceState,
     required: list[str],
     feedback: list[str],
+    scout: bool = False,
 ) -> list[str]:
-    """Run the coder until the tests and the code gates pass; returns the gate advisories."""
+    """Run the coder until the tests and the code gates pass; returns the gate advisories.
+
+    `scout`: the first call has its files picked (spec 47 section 6.5).
+    """
     team = ctx.team
     for attempt in range(1, ctx.max_attempts + 1):
         stats.green_attempts += 1
@@ -759,6 +797,7 @@ def _green(
             partial(_coder_brief, ctx, item, state, feedback),
             partial(write_code_with, ctx, tuple(feedback)),
             item.id,
+            partial(_slice_pick, ctx, item, feedback) if scout and attempt == 1 else None,
         )
         if changes is None:
             feedback = ["your answer could not be read; call the tool with files and paths"]

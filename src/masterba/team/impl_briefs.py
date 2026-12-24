@@ -459,6 +459,28 @@ def only_asks(changes: FileChanges) -> bool:
     )
 
 
+MAX_PICKS = 12
+PICK_ERROR_CHARS = 6_000
+
+
+def pick_brief(
+    ctx: ImplContext,
+    title: str,
+    cases: Sequence[str],
+    feedback: Sequence[str],
+    shown: Collection[str],
+    changed: Sequence[str] = (),
+) -> str:
+    """What the file scout reads (spec 47 section 6.5): the work, the error, the file names."""
+    lines = [f"## The work: {title}", "", "<test_cases>"]
+    lines += [_case_line(ctx.cases[tc]) for tc in cases if tc in ctx.cases]
+    lines += ["</test_cases>", "", *changed]
+    if feedback:
+        lines += ["## The error", "", cut("\n".join(feedback), PICK_ERROR_CHARS), ""]
+    lines += ["## Shown to the developer already", "", *(f"- {p}" for p in sorted(shown)), ""]
+    return "\n".join([*lines, "## Workspace files", "", *file_list(ctx)])
+
+
 def within_budget(ctx: ImplContext, wanted: Sequence[str]) -> tuple[list[str], list[str]]:
     """The asked files that fit in `NEEDS_BUDGET`, and the rest."""
     given: list[str] = []

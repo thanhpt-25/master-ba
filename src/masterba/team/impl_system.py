@@ -67,6 +67,7 @@ from masterba.team.impl_briefs import (
     early_e2e_brief,
     history_block,
     level_ids,
+    pick_brief,
     system_brief,
 )
 from masterba.team.impl_context import (
@@ -1088,7 +1089,11 @@ def _fix(
         text = f"{brief}\n\n{history}" if history else brief
         return write_code_with(ctx, tuple(feedback), llm, text)
 
-    changes, problems = _call_with_files(ctx, Role.CODER, upgraded, make, ask)
+    pick = None
+    if state.compiles:  # a build error names its files itself
+        errors = [*digest, *feedback]
+        pick = partial(pick_brief, ctx, "a fix of the system step", target.shown, errors)
+    changes, problems = _call_with_files(ctx, Role.CODER, upgraded, make, ask, pick=pick)
     if changes is None:
         return failing, ["your answer could not be read; call the tool with files and paths"]
     team.log("coder-files", changes.model_dump_json(indent=2))

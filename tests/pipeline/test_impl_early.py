@@ -10,6 +10,7 @@ from implhelpers import (
     OK,
     SLICE_TESTS,
     ST_IDS,
+    Scout,
     blocker,
     code_for,
     demo_architecture,
@@ -20,7 +21,7 @@ from implhelpers import (
     system_green,
     ut,
 )
-from masterba.impl.agents import ArchitectDraft, CodeChanges, FileChanges, FileWrite
+from masterba.impl.agents import ArchitectDraft, CodeChanges, FileChanges, FilePicks, FileWrite
 from masterba.impl.architecture import Architecture, apply_split, assign_architecture, path_first
 from masterba.impl.changes import read_slice_plan
 from masterba.impl.report import get_report
@@ -130,7 +131,7 @@ def test_a_failing_it_case_is_fixed_with_the_brief_of_its_slice(chain: ProjectSt
         json.loads(line)
         for line in (chain.path / "runs" / result.run_id / "calls.jsonl").read_text().splitlines()
     ]
-    assert [r["role"] for r in rows if r["stage"] == "early"] == ["coder"]
+    assert [r["role"] for r in rows if r["stage"] == "early"] == ["file-scout", "coder"]
     assert {(c.by, c.name) for c in get_report(chain).calls} >= {("stage", "early")}
 
 
@@ -206,6 +207,25 @@ def test_a_review_that_changes_the_code_runs_the_cases_again(chain: ProjectStore
         "left to the system step after the review: TC-IT-0001"  # type: ignore[operator]
         in (result.stats["SL-01"]["advisories"])
     )
+
+
+def test_the_scout_picks_the_files_of_a_failing_it_case(chain: ProjectStore) -> None:
+    """Spec 47 section 6.5: the coder gets them before its first call, and need not ask."""
+    models, sandbox = happy_models(), FakeSandbox()
+    main = "backend/src/main.ts"
+    models.fakes["scout"] = Scout(FilePicks(files=["backend/src/nowhere.ts", main]))
+    models.fakes["std"].responses = [code_for(1), *models.fakes["std"].responses]
+    sandbox.add_probe(failing_it("TC-IT-0002"), run(IT, passed=READY_IT))
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1), *green(1))
+    sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    asked = models.fakes["scout"].calls[0].user
+    assert "TC-IT-0002" in asked and "main.ts" in asked and "<file path" not in asked
+    first, fix = (c.user for c in models.fakes["std"].calls[:2])
+    assert f'<file path="{main}">' not in first and f'<file path="{main}">' in fix
+    assert "nowhere.ts" not in fix
 
 
 def test_a_green_slice_survives_a_stop_for_the_budget(chain: ProjectStore) -> None:

@@ -11,6 +11,7 @@ from masterba.impl.agents import (
     DraftElement,
     DraftSlice,
     FileChanges,
+    FilePicks,
     FileWrite,
     LeftOut,
 )
@@ -32,6 +33,8 @@ ENV = {
     "MASTERBA_IMPL_E2E_WRITER_MODEL": "light",
     # the readiness review (spec 47 section 4) finds nothing unless a test scripts it
     "MASTERBA_IMPL_DESIGN_READER_MODEL": "reader",
+    # the file scout (spec 47 section 6.5) names nothing unless a test scripts it
+    "MASTERBA_IMPL_FILE_SCOUT_MODEL": "scout",
 }
 # The UT and IT cases of each demo slice.
 SLICE_TESTS = {
@@ -209,6 +212,13 @@ def e2e_tests(ids: Iterable[str] = ST_IDS) -> FileChanges:
 def system_green() -> list[SandboxResult]:
     """IT and ST runs where every case of the demo chain passes."""
     return [run(SandboxStep.TEST_IT, passed=IT_IDS), run(SandboxStep.TEST_ST, passed=ST_IDS)]
+
+
+class Scout(FakeLLM):
+    """The file scout: scripted picks, then "nothing is missing" for every other call."""
+
+    def __init__(self, *picks: FilePicks | Exception) -> None:
+        super().__init__([*picks, *(FilePicks() for _ in range(60))])
 
 
 class Reader(FakeLLM):

@@ -23,6 +23,7 @@ TESTS_TOOL = "submit_tests"
 CODE_TOOL = "submit_code"
 ANSWER_TOOL = "submit_answer"
 REVIEW_TOOL = "submit_code_review"
+PICKS_TOOL = "submit_file_picks"
 _KEY = r"^[a-z][a-z0-9_]{0,39}$"
 
 
@@ -88,6 +89,16 @@ class FileWrite(FrozenModel):
     content: str
 
 
+def _read_json_text(value: object) -> object:
+    """Some models write a list as JSON text; read it before the schema check."""
+    if isinstance(value, str):
+        try:
+            return json.loads(value, strict=False)
+        except ValueError:
+            return value
+    return value
+
+
 class FileChanges(FrozenModel):
     """Whole files to write and paths to delete, relative to the workspace root."""
 
@@ -100,13 +111,18 @@ class FileChanges(FrozenModel):
     @field_validator("files", "delete", "needs", mode="before")
     @classmethod
     def _json_text(cls, value: object) -> object:
-        """Some models write the list as JSON text; read it before the schema check."""
-        if isinstance(value, str):
-            try:
-                return json.loads(value, strict=False)
-            except ValueError:
-                return value
-        return value
+        return _read_json_text(value)
+
+
+class FilePicks(FrozenModel):
+    """The files a role has to see in full, the most useful first (spec 47 section 6.5)."""
+
+    files: list[str] = Field(default_factory=list)
+
+    @field_validator("files", mode="before")
+    @classmethod
+    def _json_text(cls, value: object) -> object:
+        return _read_json_text(value)
 
 
 class CoderQuestion(FrozenModel):
@@ -166,6 +182,12 @@ def _with_conventions(prompt: str, conventions: str) -> str:
     """The prompt and the conventions: the same in every call, so they come first."""
     system = load_system_prompt(PROMPTS / prompt)
     return f"{system}\n\n## Stack conventions\n\n{conventions}" if conventions else system
+
+
+def pick_files(llm: LLM, *, brief: str) -> LLMResult[FilePicks]:
+    """The file scout: which files a role needs, from a short brief (spec 47 section 6.5)."""
+    system = load_system_prompt(PROMPTS / "impl-file-scout.md")
+    return llm.generate(system=system, user=brief, output=FilePicks, tool_name=PICKS_TOOL)
 
 
 def write_tests(

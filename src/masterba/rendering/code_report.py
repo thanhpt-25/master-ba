@@ -42,6 +42,7 @@ ROLES = {
     "e2e-writer": "E2Eテスト作成",
     "decision-agent": "設計判断",
     "design-reader": "設計確認",
+    "file-scout": "参照ファイル選定",
 }
 CASE_COLUMNS = (
     ("No.", 6),
