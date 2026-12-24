@@ -23,6 +23,7 @@ from masterba.trace_store import (
     build_graph,
     query_impact,
     rtm,
+    upstream_nodes,
 )
 
 SRS = doc_id(DocType.SRS)
@@ -82,6 +83,14 @@ def test_both_directions_from_the_middle(chain: ProjectStore) -> None:
 def test_impact_ignores_document_containment(chain: ProjectStore) -> None:
     ids = {n.node_id for n in query_impact(chain, TEST_ITEM, "upstream")}
     assert not ids & {SRS, BASIC, TEST_IT}
+
+
+def test_upstream_nodes_follow_trace_links_only(chain: ProjectStore) -> None:
+    assert upstream_nodes(chain, [TEST_ITEM, "REQ-0001", "REQ-9999"]) == {
+        TEST_ITEM: {BASIC_ITEM, SRS_ITEM, "REQ-0001"},
+        "REQ-0001": set(),
+        "REQ-9999": set(),
+    }
 
 
 def test_impact_of_unknown_node_fails(chain: ProjectStore) -> None:

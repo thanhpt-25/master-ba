@@ -8,7 +8,7 @@ from masterba.trace_store.errors import (
     NotFoundError,
     TraceStoreError,
 )
-from masterba.trace_store.graph import ImpactNode, build_graph, query_impact, rtm
+from masterba.trace_store.graph import ImpactNode, build_graph, query_impact, rtm, upstream_nodes
 from masterba.trace_store.store import (
     ProjectStore,
     add_decision_record,
@@ -98,5 +98,6 @@ __all__ = [
     "set_document_status",
     "set_config",
     "update_requirement",
+    "upstream_nodes",
     "write_dr_extra",
 ]

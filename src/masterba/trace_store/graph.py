@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import deque
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -121,6 +122,12 @@ def query_impact(
     if direction in ("upstream", "both"):
         found += _walk(view, start, "upstream")
     return found
+
+
+def upstream_nodes(store: ProjectStore, node_ids: Iterable[str]) -> dict[str, set[str]]:
+    """Every trace node above each given node (item refs, not test ids); the graph is built once."""
+    view = _trace_view(build_graph(store))
+    return {n: set(nx.ancestors(view, n)) if n in view else set() for n in node_ids}
 
 
 def rtm(store: ProjectStore, req_id: str) -> list[list[str]]:
