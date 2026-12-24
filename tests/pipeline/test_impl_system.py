@@ -733,7 +733,9 @@ def test_a_stop_puts_back_the_last_green_copy_when_the_code_does_not_compile(
         sandbox=sandbox,
         limits=None,
         results={},
-        team=SimpleNamespace(log=lambda *args: None),
+        team=SimpleNamespace(
+            log=lambda *args: None, run_dir=tmp_path, masker=SimpleNamespace(redact=str)
+        ),
     )
     state = _SliceState(before={}, good={"a.ts": "good"})
     note = _restored(ctx, state)  # type: ignore[arg-type]

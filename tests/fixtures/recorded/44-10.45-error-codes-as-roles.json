@@ -1,0 +1,15 @@
+{
+ "finding": "spec 44 section 10.45",
+ "source": "RUN-0025 on a copy, slice SL-18, transcripts 1443 and 1444 (the refused lines of the file); `documents` is shortened",
+ "gate": "scope",
+ "documents": [
+  "ロール: HR_STAFF は従業員情報を登録できる"
+ ],
+ "apis": [],
+ "files": {
+  "backend/src/identity/domain/user-account-provisioning.ts": "export const SYSTEM_ADMIN_ROLE = 'SYSTEM_ADMIN' as const;\n        'INVALID_PROVISIONING_ROLES',\n      throw new DomainError('INVALID_STORED_USER_ROLE', 'ロールが不正です');\n      throw new DomainError('INVALID_ACCOUNT_ASSIGNMENT', 'ロールが不正です');\n"
+ },
+ "problems": [
+  "the role SYSTEM_ADMIN is not named"
+ ]
+}

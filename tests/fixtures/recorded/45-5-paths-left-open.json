@@ -1,0 +1,21 @@
+{
+ "finding": "spec 45 section 5, routes",
+ "source": "RUN-0025 on a copy, `impl-check` of 2026-12-24: the 18 routes it refused, as declarations of their controllers; `documents` holds the only path of all documents and the only `api` item",
+ "gate": "scope",
+ "documents": [
+  "POST /auth/usersは認証済みのシステム管理者だけが利用できる利用者作成APIである"
+ ],
+ "apis": [
+  "DOC-DETAIL_DESIGN-0001#item.23 [api] 従業員番号参照API: パスの具体値は未確定である"
+ ],
+ "files": {
+  "backend/src/audit-log/interface/operation-log.controller.ts": "@Controller('operation-logs')\n  @Get()\n",
+  "backend/src/change-request/interface/change-request.controller.ts": "@Controller('change-requests')\n  @Get('self-information')\n  @Post()\n  @Patch(':id/resubmit')\n  @Post(':id/withdraw')\n",
+  "backend/src/data-migration/interface/data-migration.controller.ts": "@Controller('migration/csv')\n  @Post('validate')\n  @Post(':id/import')\n",
+  "backend/src/organization/interface/organization.controller.ts": "@Controller('organization')\n  @Get('masters')\n  @Post('departments')\n  @Patch('departments/:id')\n  @Post('positions')\n  @Patch('positions/:id')\n",
+  "backend/src/workforce/interface/employee.controller.ts": "@Controller('employees')\n  @Post()\n  @Patch(':id')\n  @Post(':id/retirement')\n",
+  "backend/src/workforce/interface/manager-employee.controller.ts": "@Controller('manager/employees')\n  @Get()\n  @Get(':id')\n",
+  "backend/src/workforce/interface/transfer-history.controller.ts": "@Controller('employees/:id/transfer-histories')\n  @Get()\n"
+ },
+ "problems": []
+}

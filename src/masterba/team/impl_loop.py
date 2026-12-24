@@ -42,6 +42,7 @@ from masterba.impl.code_gates import (
 from masterba.impl.design_scope import DesignScope, check_scope
 from masterba.impl.paths import layer_of
 from masterba.impl.readiness import Readiness
+from masterba.impl.recorded import keep
 from masterba.impl.review import (
     MAX_REVIEW_ROUNDS,
     diff_text,
@@ -138,6 +139,8 @@ RESULT_STEPS = (SandboxStep.TEST_UNIT, SandboxStep.TEST_IT, SandboxStep.TEST_ST)
 def run_step(ctx: ImplContext, step: SandboxStep, cases: Sequence[str] = ()) -> SandboxResult:
     """Run one sandbox step and keep its case results and coverage for the run's report."""
     result = ctx.sandbox.run(ctx.workspace, step, ctx.limits, cases)
+    if not result.passed:
+        keep(ctx.team.run_dir, result, ctx.team.masker.redact)
     if step in RESULT_STEPS:
         seconds: dict[str, float] = {}
         for case in result.cases:

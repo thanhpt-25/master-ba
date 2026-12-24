@@ -11,6 +11,7 @@ node_modules/
 .DS_Store
 ~$*.xlsx
 projects/*/runs/*/transcripts/
+projects/*/runs/*/sandbox/
 .masterba/
 templates/companies/*/*.preview.xlsx
 # customer samples of calibrated templates stay on the server (spec 30)

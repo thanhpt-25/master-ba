@@ -20,6 +20,7 @@ uv run python -m masterba.schema_export   # regenerate schemas/*.schema.json aft
 uv run python -m masterba.rendering.shells # regenerate templates/default/* after editing rendering/catalog.py
 uv run python -m masterba.rendering.md_shells # regenerate templates/default/*.md (Markdown templates) too
 uv run pytest -m sandbox tests/impl          # the real Docker sandbox of spec 44 (needs Docker)
+uv run masterba --root DIR reference-project --project PRJ-002   # small finished design to try the implementation phase on; no model call
 ```
 
 ## Architecture (current state)

@@ -1,0 +1,90 @@
+[[ut_cases]]
+precondition = "同じログインIDのアカウントがない。"
+input = "ログインID、パスワード、役割 staff"
+steps = ["ensureAccount を呼ぶ"]
+expected = "役割 staff のアカウントが1件保存される。"
+verifies = ["DOC-DETAIL_DESIGN-0001#item.1"]
+
+[[ut_cases]]
+precondition = "同じログインIDのアカウントがある。"
+input = "ログインID、別のパスワード、役割 staff"
+steps = ["ensureAccount を呼ぶ"]
+expected = "何も保存されず、既存のアカウントは変わらない。"
+verifies = ["DOC-DETAIL_DESIGN-0001#item.1"]
+
+[[ut_cases]]
+precondition = "アカウントが登録されている。"
+input = "誤ったパスワード"
+steps = ["ログイン処理を呼ぶ"]
+expected = "認証情報は発行されず、認証エラーになる。"
+verifies = ["DOC-DETAIL_DESIGN-0001#item.2"]
+
+[[ut_cases]]
+precondition = "備品番号 PC-001 は未登録である。"
+input = "備品番号「 PC-001 」、備品名「ノートPC」"
+steps = ["備品登録処理を呼ぶ"]
+expected = "前後の空白を除いた PC-001 で登録される。"
+verifies = ["DOC-DETAIL_DESIGN-0001#item.3", "DOC-DETAIL_DESIGN-0001#item.4"]
+
+[[ut_cases]]
+precondition = "備品番号 PC-001 は登録済みである。"
+input = "備品番号「PC-001」、備品名「別の備品」"
+steps = ["備品登録処理を呼ぶ"]
+expected = "重複エラー「この備品番号は登録済みです」になり、登録されない。"
+verifies = ["DOC-DETAIL_DESIGN-0001#item.3"]
+
+[[ut_cases]]
+precondition = "備品番号は未登録である。"
+input = "21文字の備品番号"
+steps = ["備品登録処理を呼ぶ"]
+expected = "入力エラーになり、登録されない。"
+verifies = ["DOC-DETAIL_DESIGN-0001#item.3"]
+
+[[ut_cases]]
+precondition = "備品が3件あり、1件は REQUESTED、1件は LENT、1件は RETURNED の貸出を持つ。"
+input = "なし"
+steps = ["備品一覧の処理を呼ぶ"]
+expected = "貸出状況は順に REQUESTED、LENT、AVAILABLE になる。"
+verifies = ["DOC-DETAIL_DESIGN-0001#item.5"]
+
+[[ut_cases]]
+precondition = "備品に未完了の貸出がない。"
+input = "返却予定日が当日"
+steps = ["貸出申請処理を呼ぶ"]
+expected = "状態 REQUESTED で登録され、申請者はログイン中の社員になる。"
+verifies = ["DOC-DETAIL_DESIGN-0001#item.6", "DOC-DETAIL_DESIGN-0001#item.8"]
+
+[[ut_cases]]
+precondition = "備品に未完了の貸出がない。"
+input = "返却予定日が前日"
+steps = ["貸出申請処理を呼ぶ"]
+expected = "入力エラーになり、登録されない。"
+verifies = ["DOC-DETAIL_DESIGN-0001#item.6"]
+
+[[ut_cases]]
+precondition = "備品に状態 LENT の貸出がある。"
+input = "返却予定日が翌日"
+steps = ["貸出申請処理を呼ぶ"]
+expected = "「この備品は貸出できません」のエラーになり、登録されない。"
+verifies = ["DOC-DETAIL_DESIGN-0001#item.6"]
+
+[[ut_cases]]
+precondition = "2人の社員がそれぞれ申請している。"
+input = "一方の社員の認証情報"
+steps = ["貸出一覧の処理を呼ぶ"]
+expected = "その社員の申請だけが返る。"
+verifies = ["DOC-DETAIL_DESIGN-0001#item.9"]
+
+[[ut_cases]]
+precondition = "状態 REQUESTED の貸出がある。"
+input = "承認、続けて返却"
+steps = ["承認する", "返却する"]
+expected = "状態は LENT、RETURNED の順に変わる。"
+verifies = ["DOC-DETAIL_DESIGN-0001#item.7", "DOC-DETAIL_DESIGN-0001#item.10"]
+
+[[ut_cases]]
+precondition = "状態 REJECTED の貸出がある。"
+input = "承認"
+steps = ["承認する"]
+expected = "「この申請は処理できません」のエラーになり、状態は REJECTED のままである。"
+verifies = ["DOC-DETAIL_DESIGN-0001#item.7"]

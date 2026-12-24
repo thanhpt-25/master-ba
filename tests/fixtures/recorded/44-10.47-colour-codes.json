@@ -1,0 +1,37 @@
+{
+ "finding": "spec 44 section 10.47",
+ "source": "RUN-0025 on a copy, slice SL-19, transcript 1550-round-63-red-run (excerpt); the two cases passed in an older file",
+ "gate": "red",
+ "test_file": "backend/test/unit/identity/login-access.slice19.spec.ts",
+ "test_ids": [
+  "TC-UT-0071",
+  "TC-UT-0072"
+ ],
+ "result": {
+  "step": "test_unit",
+  "exit_code": 1,
+  "stdout": "    \u001b[96mtest/unit/identity/login-access.slice19.spec.ts\u001b[0m:\u001b[93m226\u001b[0m:\u001b[93m29\u001b[0m - \u001b[91merror\u001b[0m\u001b[90m TS2554: \u001b[0mExpected 1 arguments, but got 2.\n\n    \u001b[7m226\u001b[0m         expect(result.next, label).toHaveBeenCalledTimes(1);\n    \u001b[7m   \u001b[0m \u001b[91m                            ~~~~~\u001b[0m\n    \u001b[96mtest/unit/identity/login-access.slice19.spec.ts\u001b[0m:\u001b[93m227\u001b[0m:\u001b[93m29\u001b[0m - \u001b[91merror\u001b[0m\u001b[90m TS2554: \u001b[0mExpected 1 arguments, but got 2.\n\n    \u001b[7m227\u001b[0m         expect(result.body, label).not.toContain(OUT_OF_SERVICE_MESSAGE);\n    \u001b[7m   \u001b[0m \u001b[91m                            ~~~~~\u001b[0m\n\nFAIL test/unit/identity/login-access.slice19.spec.ts\n  ● Test suite failed to run\nTest Suites: 1 failed, 34 passed, 35 total\nTests:       189 passed, 189 total\n",
+  "cases": [
+   {
+    "name": "TC-UT-0071 (older file)",
+    "classname": "unit",
+    "result": "passed",
+    "tc_ids": [
+     "TC-UT-0071"
+    ]
+   },
+   {
+    "name": "TC-UT-0072 (older file)",
+    "classname": "unit",
+    "result": "passed",
+    "tc_ids": [
+     "TC-UT-0072"
+    ]
+   }
+  ]
+ },
+ "problems": [],
+ "shown": [
+  "test/unit/identity/login-access.slice19.spec.ts:226:29 - error TS2554: Expected 1 arguments, but got 2."
+ ]
+}
