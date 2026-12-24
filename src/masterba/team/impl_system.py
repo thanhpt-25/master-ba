@@ -6,10 +6,11 @@ against the started system. Failures go to the coder, whose fixes must keep the 
 and pass the code gates before IT and ST run again.
 """
 
+import hashlib
 import posixpath
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from functools import partial
 from pathlib import PurePosixPath
 from typing import Any
@@ -21,6 +22,7 @@ from masterba.impl.agents import (
     write_code,
     write_e2e_tests,
 )
+from masterba.impl.causes import Cause, cause_lines, group_causes, signature
 from masterba.impl.code_gates import check_auth_contract, hashes, snapshot
 from masterba.impl.docker_sandbox import SandboxUnavailableError
 from masterba.impl.e2e_routes import app_routes, route_problems, route_table
@@ -37,6 +39,7 @@ from masterba.impl.review import (
 from masterba.impl.sandbox import SandboxResult, SandboxStep, cut, tc_ids_in
 from masterba.impl.test_accounts import account_names, provisioning_gap, setup_refusal
 from masterba.impl.tiers import UPGRADE_AFTER, Role
+from masterba.impl.version import harness_version
 from masterba.impl.workspace import (
     CODER,
     SECRET_TOKEN,
@@ -102,8 +105,12 @@ _ENV_READ = re.compile(
 class SystemStats:
     e2e_attempts: int = 0
     fix_attempts: int = 0
-    # Fix attempts of the whole step, across resumes: the group of 10.19 (spec 44).
-    rotation: int = 0
+    # Spec 47 section 6: how often each cause was given to the coder, the most passing cases,
+    # the fixes in a row without more of them, and what these counts depend on. Across resumes.
+    tried: dict[str, int] = field(default_factory=dict)
+    best: int = 0
+    no_gain: int = 0
+    basis: str = ""
     upgraded: list[str] = field(default_factory=list)
     questions: int = 0
     gate_failures: int = 0
@@ -119,7 +126,10 @@ class SystemStats:
         return {
             "e2e_attempts": self.e2e_attempts,
             "fix_attempts": self.fix_attempts,
-            "rotation": self.rotation,
+            "tried": dict(self.tried),
+            "best": self.best,
+            "no_gain": self.no_gain,
+            "basis": self.basis,
             "upgraded": list(self.upgraded),
             "questions": self.questions,
             "gate_failures": self.gate_failures,
@@ -277,6 +287,49 @@ def _groups(ctx: ImplContext, failing: Sequence[str]) -> list[list[str]]:
     return [*groups, rest] if rest else groups
 
 
+# Cases of one cause that a brief shows in full (spec 47 section 6.1); the rest by id.
+SHOWN_CASES = 3
+# Cases of a cause that run before the whole of IT and ST (section 6.2).
+FIRST_CASES = 2
+# Fixes in a row without more passing cases that end the step (section 6.3).
+NO_GAIN_LIMIT = 2
+
+
+@dataclass(frozen=True)
+class _Target:
+    """What one fix is about: a cause and the cases it explains, or cases with no message."""
+
+    key: str
+    cases: tuple[str, ...]
+    cause: Cause | None = None
+
+    @property
+    def shown(self) -> tuple[str, ...]:
+        return self.cases[:SHOWN_CASES] if self.cause else self.cases
+
+    def note(self) -> str:
+        if self.cause is None:
+            return ""
+        rest = self.cases[SHOWN_CASES:]
+        text = f"One cause explains {len(self.cases)} failing case(s): {self.cause.example}"
+        if self.cause.signature.step == "setup":
+            text += "\nIt fails while the test prepares its data, before the case itself."
+        if rest:
+            text += f"\nThe same cause fails these cases, not shown here: {', '.join(rest)}"
+        return text
+
+
+def _target(ctx: ImplContext, stats: SystemStats, failing: Sequence[str]) -> _Target:
+    """The cause tried the fewest times, then the one with the most cases (section 6.1)."""
+    known = {tc: stats.failures[tc] for tc in failing if tc in stats.failures}
+    targets = [_Target(c.key, c.cases, c) for c in group_causes(known)]
+    for group in _groups(ctx, [tc for tc in failing if tc not in known]):
+        targets.append(_Target(f"cases {', '.join(group[:3])}", tuple(group)))
+    if not targets:
+        return _Target("review", ())
+    return min(targets, key=lambda t: stats.tried.get(t.key, 0))  # a tie keeps the order
+
+
 def _ranked_owners(ctx: ImplContext, cases: Sequence[str]) -> list[Slice]:
     """The slices that own most of the cases first; a tie keeps the plan order."""
     plan = ctx.architecture.plan.slices
@@ -381,17 +434,14 @@ def compile_brief(ctx: ImplContext, feedback: Sequence[str]) -> str:
 
 def system_brief(
     ctx: ImplContext,
-    failing: Sequence[str],
-    attempt: int = 0,
+    target: _Target,
     unit_output: str = "",
     feedback: Sequence[str] = (),
     digest: Sequence[str] = (),
 ) -> str:
     """What the coder sees to fix failing IT or ST cases: their slices, tests and screens."""
-    # spec 44 10.19: one group of failing cases (one test file) per attempt, then the next
-    groups = _groups(ctx, failing)
-    named = groups[attempt % len(groups)] if groups else list(failing)
-    focus = _ranked_owners(ctx, named)[:SYSTEM_FOCUS]
+    named = target.shown
+    focus = _ranked_owners(ctx, target.cases)[:SYSTEM_FOCUS]
     design = [ctx.design_lines.get(ref, ref) for s in focus for ref in s.design_refs]
     if any(tc.startswith("TC-ST-") for tc in named):
         design += _screens(ctx)
@@ -402,6 +452,8 @@ def system_brief(
         "or an access rule (for example a token without a claim the design requires), do not "
         "loosen the production code: ask the test writer through a question that names the test id."
     )
+    if target.note():
+        title += f"\n\n{target.note()}"
     if unit_output:
         title += f"\n\nUnit cases that already fail, with the runner output:\n{unit_output}"
     lines = _view(ctx, title, named, list(dict.fromkeys(design)))
@@ -710,15 +762,13 @@ def _review_e2e(
     ctx: ImplContext,
     stats: SystemStats,
     state: _SliceState,
-    failing: Sequence[str],
+    target: _Target,
     st_ids: Sequence[str],
     feedback: Sequence[str],
 ) -> str:
     """Spec 44 10.19: the e2e writer sees the app's code for a failing ST group, first.
     Returns its answer, which the coder reads (spec 44 10.38)."""
-    groups = _groups(ctx, failing)
-    group = groups[stats.rotation % len(groups)] if groups else []
-    cases = [tc for tc in group if tc in st_ids]
+    cases = [tc for tc in target.shown if tc in st_ids]
     if not cases:
         return ""
     focus = _ranked_owners(ctx, cases)[:SYSTEM_FOCUS]
@@ -824,6 +874,96 @@ def _run(
     return failing, texts
 
 
+def _first_cases(
+    ctx: ImplContext, target: _Target, it_ids: Sequence[str], st_ids: Sequence[str]
+) -> str | None:
+    """Section 6.2: run one or two cases of the cause; the output when the fix did not help.
+
+    None when all of IT and ST must run: the cases pass, fail for another reason, or cannot run
+    on their own.
+    """
+    if target.cause is None:
+        return None
+    cases = [tc for tc in target.cases if tc in it_ids or tc in st_ids][:FIRST_CASES]
+    if not cases:
+        return None
+    step = SandboxStep.TEST_IT if cases[0] in it_ids else SandboxStep.TEST_ST
+    result = ctx.sandbox.run(ctx.workspace, step, ctx.limits, cases=cases)
+    if result.timed_out:
+        return None
+    messages = _case_messages(result, cases)
+    same = [tc for tc in cases if tc in messages]
+    if len(same) != len(cases) or any(
+        signature(tc, messages[tc]) != target.cause.signature for tc in same
+    ):
+        return None
+    text = failure_text(result)
+    ctx.team.log(f"system-first-{step.value}", text)
+    return (
+        f"{', '.join(cases)} ran first and still fail for the same reason, so your last change "
+        f"did not remove the cause:\n{text}"
+    )
+
+
+def _passing(ctx: ImplContext, stats: SystemStats, ut_ids: Sequence[str]) -> int:
+    """The unit, IT and ST cases that pass in the latest results."""
+    units = len(ut_ids) - len(_unit_red(ctx, ut_ids))
+    return units + sum(1 for result in stats.results.values() if result == "passed")
+
+
+def _basis(ctx: ImplContext) -> str:
+    """What the count of fixes without gain depends on: design, harness version and models."""
+    parts = [harness_version(), *ctx.decisions]
+    parts += [f"{ref} {text}" for ref, text in sorted(ctx.design_lines.items())]
+    parts += [_case_line(case) for _, case in sorted(ctx.cases.items())]
+    parts += [
+        ctx.picker.model(role, upgraded)
+        for role in (Role.CODER, Role.E2E_WRITER, Role.TEST_WRITER)
+        for upgraded in (False, True)
+    ]
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
+
+
+def _checked(ctx: ImplContext, state: _SliceState) -> None:
+    """IT and ST ran on the workspace as it is."""
+    state.proven = True
+    state.checked = snapshot(ctx.workspace, workspace_files(ctx.workspace))
+
+
+def _start_gain(
+    ctx: ImplContext, stats: SystemStats, state: _SliceState, ut_ids: Sequence[str]
+) -> None:
+    """The state the step starts from; a resume keeps the count unless its basis changed."""
+    _checked(ctx, state)
+    now, basis = _passing(ctx, stats, ut_ids), _basis(ctx)
+    if basis != stats.basis or now > stats.best:
+        stats.no_gain = 0
+        if basis != stats.basis:
+            stats.tried = {}
+    stats.basis, stats.best = basis, now
+    state.best = state.checked if state.compiles else None
+
+
+def _count_gain(
+    ctx: ImplContext,
+    stats: SystemStats,
+    state: _SliceState,
+    ut_ids: Sequence[str],
+    counted: bool,
+) -> None:
+    """Section 6.3: keep the best state, and count a tested fix that brought no more cases."""
+    if not state.tested:
+        return
+    now = _passing(ctx, stats, ut_ids)
+    if state.proven and now >= stats.best and state.compiles:
+        state.best = state.checked
+    started = any(result != "not run" for result in stats.results.values())
+    if now > stats.best:
+        stats.best, stats.no_gain = now, 0
+    elif counted and started:
+        stats.no_gain += 1
+
+
 def _unit_red(ctx: ImplContext, ut_ids: Sequence[str]) -> list[str]:
     """The unit cases that do not pass in the latest results (spec 44 10.13)."""
     return [tc for tc in ut_ids if ctx.results.get(tc, {}).get("result") != "passed"]
@@ -837,6 +977,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     if not it_ids and not st_ids:
         return []
     ctx.ledger.at("system")
+    ctx.ledger.cause = ""
     stats.questions = 0  # spec 44 10.12: the quota is per resume, not for the whole run
     ut_ids = sorted(
         tc
@@ -877,6 +1018,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
         broken = not start.passed and start.result_error is None
         state.compiles = not broken
         failing, feedback = _run(ctx, stats, it_ids, st_ids)
+        _start_gain(ctx, stats, state, ut_ids)
         if broken:  # spec 44 10.26: the first feedback is the compile error
             feedback = [failure_text(start), *feedback]
         failing = [*_unit_red(ctx, ut_ids), *failing]
@@ -891,6 +1033,13 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
                 refusal = setup_refusal(stats.failures, st_ids)
                 if refusal:  # spec 44 10.48: one refusal behind most ST failures
                     raise _Stop(f"system: design gap: {refusal}")
+                if failing and stats.no_gain >= NO_GAIN_LIMIT:
+                    total = len(ut_ids) + len(it_ids) + len(st_ids)
+                    raise _Stop(
+                        f"system: {stats.no_gain} fixes in a row without more passing cases "
+                        f"({stats.best} of {total} pass); still failing: "
+                        f"{', '.join(failing[:10])}"
+                    )
                 extra = 0 if state.compiles else COMPILE_EXTRA
                 if attempt == ctx.max_attempts + extra:
                     raise _Stop(
@@ -899,17 +1048,20 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
                     )
                 attempt += 1
                 stats.fix_attempts = attempt
+                counted = bool(failing)
                 failing, feedback = _fix(
                     ctx, stats, state, failing, feedback, ut_ids, it_ids, st_ids
                 )
+                ctx.ledger.cause = ""
                 owed = not state.proven
+                _count_gain(ctx, stats, state, ut_ids, counted)
                 if failing or owed:
                     ctx.ledger.refused(Role.CODER.value)
             if access_lines:  # spec 44 10.36: the fixed behaviour gets its IT tests
                 lines, access_lines = access_lines, []
                 if _access_tests(ctx, stats, state, lines):
                     failing, feedback = _run(ctx, stats, it_ids, st_ids)
-                    state.proven = True
+                    _checked(ctx, state)
                     continue
             contract = _contract_problems(ctx)
             if contract:  # spec 44 10.38: no token claim the token does not carry, in any file
@@ -925,10 +1077,14 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
             if any(_ABOUT_ACCESS.search(line) for line in blockers):
                 access_lines = [line for line in blockers if _ABOUT_ACCESS.search(line)]
             failing, feedback = _fix(ctx, stats, state, [], blockers, ut_ids, it_ids, st_ids)
+            ctx.ledger.cause = ""
             owed = not state.proven
     except _Stop as stop:
+        for line in cause_lines(stats.failures, limit=8):
+            team.log("system-cause", line)
         return [str(stop) + _restored(ctx, state)]
     except SandboxUnavailableError as error:
+        _restored(ctx, state)
         return [f"system: the sandbox was lost: {error}"]
     except Exception:
         _put_back(ctx, state.before)  # spec 44 10.35: a bug does not leave a half change
@@ -964,7 +1120,13 @@ def _put_back(ctx: ImplContext, files: dict[str, str]) -> None:
 
 
 def _restored(ctx: ImplContext, state: _SliceState) -> str:
-    """Spec 44 10.34: a stop leaves code that compiles; returns a note for the stop reason."""
+    """A stop leaves the best state that IT and ST ran on (spec 47 section 6.3), and code that
+    compiles (spec 44 10.34); returns a note for the stop reason."""
+    if state.best is not None:
+        if not state.proven:
+            _put_back(ctx, state.best)
+            ctx.team.log("system-restore", "the last change was not proven; the best state is back")
+        return ""
     if state.good is None:
         return ""
     try:
@@ -1160,32 +1322,32 @@ def _fix(
     if upgraded and "coder" not in stats.upgraded:
         stats.upgraded.append("coder")
         team.emit(f"{team.run_id} system: coder moved to the strong tier")
-    prior = dict(stats.results)
-    state.proven = False
+    prior, prior_failures = dict(stats.results), dict(stats.failures)
+    state.proven = state.tested = False
     feedback = _remember(state, feedback)
     red_before = set(_unit_red(ctx, ut_ids))
     unit_output = (
         cut(failure_text(run_step(ctx, SandboxStep.TEST_UNIT)), 3000) if red_before else ""
     )
+    target = _target(ctx, stats, failing)
+    ctx.ledger.cause = target.key if state.compiles else "the code does not compile"
     if not state.compiles:  # spec 44 10.27: the build first, with the files the errors name
         brief = compile_brief(ctx, feedback)
         history = history_block(ctx, state.before)
         if history:
             brief += "\n\n" + history
     else:
-        reported = _review_e2e(ctx, stats, state, failing, st_ids, feedback) if ctx.frontend else ""
+        reported = _review_e2e(ctx, stats, state, target, st_ids, feedback) if ctx.frontend else ""
         if reported:  # spec 44 10.38: the writer's diagnosis of the app is read by the coder
             feedback = [f"The e2e writer reports about the app: {reported}", *feedback]
-        group = _groups(ctx, failing)
-        named = group[stats.rotation % len(group)] if group else list(failing)
-        digest = stats.digest(named)
-        if named and not digest:
+        digest = stats.digest(target.shown)
+        if target.cases and not digest:
             digest = ["(the report holds no message for these cases)"]
-        brief = system_brief(ctx, failing, stats.rotation, unit_output, feedback, digest)
+        brief = system_brief(ctx, target, unit_output, feedback, digest)
         history = history_block(ctx, state.before)
         if history:
             brief += "\n\n" + history
-        stats.rotation += 1
+        stats.tried[target.key] = stats.tried.get(target.key, 0) + 1
     changes = _call(
         ctx,
         Role.CODER,
@@ -1263,18 +1425,25 @@ def _fix(
                 *extra,
             ]
         stats.advise(gates.advisories)
+    state.tested = True
+    unhelped = _first_cases(ctx, target, it_ids, st_ids)
+    if unhelped is not None:
+        return failing, [unhelped, *extra]
     still, texts = _run(ctx, stats, it_ids, st_ids)
     state.proven = True
     regressed = [tc for tc in still if tc in (*it_ids, *st_ids) and prior.get(tc) == "passed"]
     if regressed:  # spec 44 10.29: a fix may not break an IT or ST case that passed
         team.log("system-regression", ", ".join(regressed))
-        if _undo_noting(ctx, state, before):
+        # what the first cases did not show may come from an earlier fix: back to the last full run
+        if _undo_noting(ctx, state, state.checked or before):
             stats.results.update({tc: prior[tc] for tc in (*it_ids, *st_ids) if tc in prior})
+            stats.failures = prior_failures
             return failing, [
                 f"Your change was undone because {', '.join(regressed)} passed before it and "
                 "fail with it; make it again without breaking them.",
                 *extra,
             ]
+    _checked(ctx, state)
     still = [*red_now, *still]
     if not texts and red_now:  # spec 44 10.35: IT and ST are green, the unit tests are not
         texts = [
@@ -1312,7 +1481,9 @@ def _undo(ctx: ImplContext, before: dict[str, str]) -> bool:
 
 
 def system_stats_from(data: dict[str, Any] | None) -> SystemStats:
-    return SystemStats(**data) if data else SystemStats()
+    """The stats of a checkpoint; a field of an older harness is left out."""
+    known = {f.name for f in fields(SystemStats)}
+    return SystemStats(**{k: v for k, v in (data or {}).items() if k in known})
 
 
 __all__ = [

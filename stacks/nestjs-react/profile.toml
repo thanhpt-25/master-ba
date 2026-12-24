@@ -14,6 +14,12 @@ test_it = "cd backend && npm run --silent test:it"
 test_st = "cd e2e && npm run --silent test:st"
 coverage = "cd backend && npm run --silent coverage; b=$?; cd ../frontend && npm run --silent coverage; f=$?; exit $((b | f))"
 
+# The same steps for some test cases only (spec 47 section 6.2): `{pattern}` is a regular
+# expression over the ids, `{names}` a pytest expression.
+[select]
+test_it = "cd backend && npm run --silent test:it -- -t '{pattern}'"
+test_st = "cd e2e && npm run --silent test:st -- --grep '{pattern}'"
+
 [results]
 test_unit = ["backend/reports/junit/backend-unit.xml", "frontend/reports/junit/frontend-unit.xml"]
 test_it = ["backend/reports/junit/backend-it.xml"]

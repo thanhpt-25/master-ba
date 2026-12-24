@@ -80,16 +80,17 @@ Manual cases are not given to the e2e writer, are not failures, and appear in th
 
 ### 6.1 Causes
 
-Failing cases are grouped by a signature: the level, the step that failed (setup or the case itself) and the message without ids, numbers, dates and quoted values; HTTP status codes stay, because 403 and 500 are different causes. The coder gets one cause, with the cases it explains, instead of a group of cases.
+Failing cases are grouped by a signature: the level, the step that failed (setup or the case itself) and the message without ids, numbers, dates and quoted values; HTTP status codes stay, because 403 and 500 are different causes. The coder gets one cause, with the cases it explains, instead of a group of cases: three of them in full, the others by their id. The cause tried the fewest times comes first, then the one with the most cases.
 
 ### 6.2 Run the few, then the many
 
-The sandbox takes an optional list of test case ids. After a fix, one or two cases of the cause run first. All IT and ST run only when these pass, so the check for regressions stays.
+The sandbox takes an optional list of test case ids. After a fix, one or two cases of the cause run first. When they still fail for the same cause, the fix did not help and nothing else runs. Otherwise all IT and ST run, so the check for regressions stays; a case that now fails for another reason also leads there, because a case run alone can miss data that an earlier case makes. A fix that breaks a passing case goes back to the state of the last full run.
 
 ### 6.3 Stop on no gain
 
 - The step keeps the workspace with the most passing cases. A stop restores that state, never a worse one.
-- Two fixes in a row without a higher count of passing cases end the step with the causes that are left. The count is kept in the checkpoint, so a resume does not start it again unless the design, the harness version or the models changed.
+- Only a state that IT and ST ran on counts. A change that a stop left unproven is not kept.
+- Two fixes in a row that reached the tests without a higher count of passing cases end the step with the causes that are left. A fix that a gate refused before the tests is limited by the number of attempts, and so is a fix while the system does not start at all. The count is kept in the checkpoint, so a resume does not start it again unless the design, the harness version or the models changed.
 - The report shows tokens per stage (readiness, slices, slices re-run for a DR, system) and per cause.
 
 ### 6.4 Smaller briefs (PR 47.6)

@@ -64,7 +64,7 @@
     },
     "CallTotals": {
       "additionalProperties": false,
-      "description": "The model calls of a run summed by stage, role or slice (spec 47 section 3).",
+      "description": "The model calls of a run summed by stage, role, slice or cause (spec 47 section 3).",
       "properties": {
         "by": {
           "title": "By",

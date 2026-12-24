@@ -208,9 +208,9 @@ class AutonomousDecision(FrozenModel):
 
 
 class CallTotals(FrozenModel):
-    """The model calls of a run summed by stage, role or slice (spec 47 section 3)."""
+    """The model calls of a run summed by stage, role, slice or cause (spec 47 section 3)."""
 
-    by: str  # stage, role or slice
+    by: str  # stage, role, slice or cause
     name: str
     calls: int = 0
     refused: int = 0  # answers a gate refused, unreadable ones and calls with no answer

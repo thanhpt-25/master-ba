@@ -47,6 +47,7 @@ class RunLedger:
     run_dir: Path
     stage: Stage = "plan"
     slice_id: str = ALL_SLICES
+    cause: str = ""  # what the calls of the system step are for (section 6.3)
     _attempts: dict[tuple[str, str, str], int] | None = field(default=None, repr=False)
 
     def at(self, stage: Stage, slice_id: str = ALL_SLICES) -> None:
@@ -75,6 +76,7 @@ class RunLedger:
         row = {
             "stage": self.stage,
             "slice": self.slice_id,
+            **({"cause": self.cause} if self.cause else {}),
             "role": role,
             "model": model,
             "attempt": self._attempt(role),
@@ -147,12 +149,12 @@ class _Measured:
 
 
 def call_totals(rows: Iterable[dict[str, Any]]) -> list[CallTotals]:
-    """The calls summed by stage, by role and by slice, the largest input first in each."""
+    """The calls summed by stage, role, slice and cause, the largest input first in each."""
     sums: dict[tuple[str, str], dict[str, float]] = {}
     for row in rows:
-        for by in ("stage", "role", "slice"):
+        for by in ("stage", "role", "slice", "cause"):
             key = str(row.get(by, ALL_SLICES))
-            if by == "slice" and key == ALL_SLICES:
+            if key == ALL_SLICES:
                 continue
             into = sums.setdefault((by, key), {})
             into["calls"] = into.get("calls", 0) + 1
@@ -160,7 +162,7 @@ def call_totals(rows: Iterable[dict[str, Any]]) -> list[CallTotals]:
                 into[name] = into.get(name, 0) + float(row.get(name) or 0)
             if row.get("result") != "accepted":
                 into["refused"] = into.get("refused", 0) + 1
-    order = {"stage": 0, "role": 1, "slice": 2}
+    order = {"stage": 0, "role": 1, "slice": 2, "cause": 3}
     ranked = sorted(sums.items(), key=lambda kv: (order[kv[0][0]], -kv[1]["chars"], kv[0][1]))
     return [
         CallTotals(
