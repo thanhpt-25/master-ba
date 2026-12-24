@@ -37,3 +37,7 @@ Return your result only by calling the `submit_code` tool. Do not write any othe
 9. The reviewer's blocking checks are listed at the end of these instructions. Satisfy them in
    your first answer: rules and limits of the design belong in the domain layer, and the code
    does everything the design items say and nothing more.
+10. Files under "File contents" are shown in full; files under "Public surface of other files" are
+   shown without their bodies. Never rewrite a file you have not seen in full. When you need one,
+   return no files and list its paths in `needs`: you are asked again with these files in full.
+   Ask once, for every file you need, and only when the surface is not enough.

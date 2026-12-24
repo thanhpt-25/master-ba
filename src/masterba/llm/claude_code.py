@@ -100,4 +100,6 @@ class ClaudeCodeLLM:
             raise LLMOutputError(
                 f"model output does not fit {output.__name__}: {exc}", *used
             ) from exc
-        return LLMResult(parsed, *used)
+        usage = answer.get("usage")
+        cached = usage.get("cache_read_input_tokens") if isinstance(usage, dict) else 0
+        return LLMResult(parsed, *used, int(cached or 0))

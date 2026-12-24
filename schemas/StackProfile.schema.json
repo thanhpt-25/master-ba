@@ -217,6 +217,13 @@
           "default": "backend/test/unit/{context}",
           "title": "Unit Test Root",
           "type": "string"
+        },
+        "wiring": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Wiring",
+          "type": "array"
         }
       },
       "title": "WorkspaceRules",

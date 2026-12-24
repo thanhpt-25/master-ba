@@ -19,7 +19,7 @@ from masterba.models import CallTotals
 CALLS = "calls.jsonl"
 STOPS = "stops.jsonl"
 Stage = Literal["plan", "slices", "redo", "system", "decision"]
-Outcome = Literal["accepted", "gate failed", "unreadable", "no answer"]
+Outcome = Literal["accepted", "asked for files", "gate failed", "unreadable", "no answer"]
 ALL_SLICES = "-"  # a call that belongs to no single slice
 
 
@@ -48,6 +48,7 @@ class RunLedger:
     stage: Stage = "plan"
     slice_id: str = ALL_SLICES
     cause: str = ""  # what the calls of the system step are for (section 6.3)
+    limit: int | None = None  # characters a brief should stay under (section 6.4)
     _attempts: dict[tuple[str, str, str], int] | None = field(default=None, repr=False)
 
     def at(self, stage: Stage, slice_id: str = ALL_SLICES) -> None:
@@ -72,6 +73,7 @@ class RunLedger:
         tokens: tuple[int, int],
         seconds: float,
         to: Outcome,
+        cached: int = 0,
     ) -> None:
         row = {
             "stage": self.stage,
@@ -83,6 +85,8 @@ class RunLedger:
             "chars": chars,
             "tokens_in": tokens[0],
             "tokens_out": tokens[1],
+            **({"tokens_cached": cached} if cached else {}),
+            **({"over_limit": True} if self.limit and chars > self.limit else {}),
             "seconds": round(seconds, 1),
             "result": to,
         }
@@ -90,14 +94,14 @@ class RunLedger:
         with (self.run_dir / CALLS).open("a", encoding="utf-8") as out:
             out.write(_line(row))
 
-    def refused(self, role: str) -> None:
-        """A gate or a test step refused the last answer of this role."""
+    def refused(self, role: str, to: Outcome = "gate failed") -> None:
+        """A gate or a test step refused the last answer of this role, or it asked for files."""
         rows = self.calls()
         for row in reversed(rows):
             if row.get("role") == role:
                 if row.get("result") != "accepted":
                     return
-                row["result"] = "gate failed"
+                row["result"] = to
                 text = "".join(_line(r) for r in rows)
                 (self.run_dir / CALLS).write_text(text, encoding="utf-8")
                 return
@@ -131,8 +135,9 @@ class _Measured:
         chars = len(system) + len(user)
         start = time.monotonic()
 
-        def add(tokens: tuple[int, int], to: Outcome) -> None:
-            self.ledger.add(self.role, self.model, chars, tokens, time.monotonic() - start, to)
+        def add(tokens: tuple[int, int], to: Outcome, cached: int = 0) -> None:
+            seconds = time.monotonic() - start
+            self.ledger.add(self.role, self.model, chars, tokens, seconds, to, cached)
 
         try:
             result = self.inner.generate(
@@ -144,7 +149,7 @@ class _Measured:
         except LLMError:
             add((0, 0), "no answer")
             raise
-        add((result.input_tokens, result.output_tokens), "accepted")
+        add((result.input_tokens, result.output_tokens), "accepted", result.cached_tokens)
         return result
 
 
@@ -158,9 +163,9 @@ def call_totals(rows: Iterable[dict[str, Any]]) -> list[CallTotals]:
                 continue
             into = sums.setdefault((by, key), {})
             into["calls"] = into.get("calls", 0) + 1
-            for name in ("chars", "tokens_in", "tokens_out", "seconds"):
+            for name in ("chars", "tokens_in", "tokens_out", "tokens_cached", "seconds"):
                 into[name] = into.get(name, 0) + float(row.get(name) or 0)
-            if row.get("result") != "accepted":
+            if row.get("result") not in ("accepted", "asked for files"):
                 into["refused"] = into.get("refused", 0) + 1
     order = {"stage": 0, "role": 1, "slice": 2, "cause": 3}
     ranked = sorted(sums.items(), key=lambda kv: (order[kv[0][0]], -kv[1]["chars"], kv[0][1]))
@@ -173,6 +178,7 @@ def call_totals(rows: Iterable[dict[str, Any]]) -> list[CallTotals]:
             chars=int(v["chars"]),
             tokens_in=int(v["tokens_in"]),
             tokens_out=int(v["tokens_out"]),
+            tokens_cached=int(v["tokens_cached"]),
             seconds=round(v["seconds"], 1),
         )
         for (by, name), v in ranked

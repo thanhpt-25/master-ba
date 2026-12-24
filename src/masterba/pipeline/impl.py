@@ -78,11 +78,9 @@ from masterba.pipeline.stage import Resume, document_exists
 from masterba.rendering.project import render_to_project
 from masterba.review.gates import ReviewError, phase_state
 from masterba.team import RecordingLLM, ResumeError, Team
+from masterba.team.impl_context import ChangeBrief, ImplContext, SliceStats
 from masterba.team.impl_loop import (
-    ChangeBrief,
-    ImplContext,
     ImplProgress,
-    SliceStats,
     progress_of,
     run_slices,
     stats_from,
@@ -200,6 +198,15 @@ def decision_texts(store: ProjectStore) -> tuple[str, ...]:
             text = " ".join(dr.decision.split())
             lines.append(f"{dr.id}: {text[:DECISION_LINE]}")
     return tuple(lines)
+
+
+def decision_items(store: ProjectStore) -> dict[str, tuple[str, ...]]:
+    """The items each decision in force names (spec 47 section 6.4)."""
+    return {
+        dr.id: tuple(dr.impacted_items)
+        for dr in list_decision_records(store)
+        if dr.status in (DrStatus.APPROVED, DrStatus.PROPAGATED)
+    }
 
 
 def scope_texts(store: ProjectStore, inputs: Inputs, lines: dict[str, str]) -> list[str]:
@@ -789,6 +796,8 @@ def run_impl(
         tokens_by_role=tokens_by_role,
         change=brief,
         decisions=decision_texts(store),
+        decision_items=decision_items(store),
+        brief_limit=config.impl_brief_limit,
         scope=design_scope(scope_texts(store, inputs, lines)),
         links=design_links(inputs),
         replanned=replanned,

@@ -108,12 +108,16 @@ def slice_tests(n: int, context: str = "access") -> FileChanges:
     )
 
 
+# A design item each slice of `demo_architecture` owns.
+SLICE_ITEM = {1: 1, 2: 3, 3: 5}
+
+
 def code_for(n: int, context: str = "access") -> CodeChanges:
     return CodeChanges(
         files=[
             FileWrite(
                 path=f"backend/src/{context}/application/slice{n}.service.ts",
-                content=f"// @trace {d(n)}\nexport class Slice{n} {{}}\n",
+                content=f"// @trace {d(SLICE_ITEM[n])}\nexport class Slice{n} {{}}\n",
             )
         ]
     )

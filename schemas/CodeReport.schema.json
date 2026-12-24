@@ -94,6 +94,11 @@
           "title": "Seconds",
           "type": "number"
         },
+        "tokens_cached": {
+          "default": 0,
+          "title": "Tokens Cached",
+          "type": "integer"
+        },
         "tokens_in": {
           "default": 0,
           "title": "Tokens In",

@@ -582,4 +582,4 @@ class RecordingLLM:
         result = self.inner.generate(system=system, user=user, output=output, tool_name=tool_name)
         self.team.log(f"{tool_name}-response", result.value.model_dump_json(indent=2))
         value = masker.unmask_model(result.value)
-        return LLMResult(value, result.input_tokens, result.output_tokens)
+        return LLMResult(value, result.input_tokens, result.output_tokens, result.cached_tokens)

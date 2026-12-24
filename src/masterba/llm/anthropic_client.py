@@ -11,7 +11,7 @@ from typing import Any
 import anthropic
 from pydantic import ValidationError
 
-from masterba.llm.base import LLMConfigError, LLMError, LLMOutputError, LLMResult, T
+from masterba.llm.base import STABLE_END, LLMConfigError, LLMError, LLMOutputError, LLMResult, T
 
 DEFAULT_MODEL = "claude-sonnet-5-5"
 API_KEY_ENV = "ANTHROPIC_API_KEY"
@@ -23,6 +23,7 @@ DEADLINE_ENV = "MASTERBA_REQUEST_DEADLINE"
 REQUEST_DEADLINE_SECONDS = 900.0  # spec 44 section 10.49
 DEADLINE_TRIES = 2
 MAX_TOKENS_ENV = "MASTERBA_MAX_TOKENS"
+PROMPT_CACHE_ENV = "MASTERBA_PROMPT_CACHE"  # `off` for a gateway that refuses the marks
 RETRIES_ENV = "MASTERBA_RATE_LIMIT_RETRIES"
 RATE_LIMIT_RETRIES = 3  # spec 40 section 3
 BACKOFF_SECONDS = (15.0, 30.0, 60.0)  # spec 40 section 2, without a hint
@@ -82,6 +83,18 @@ def _retries() -> int:
     if not raw.isdigit():
         raise LLMConfigError(f"{RETRIES_ENV} must be a whole number of 0 or more, got {raw!r}")
     return int(raw)
+
+
+def _prompt(system: str, user: str) -> tuple[Any, Any]:
+    """The system prompt and the user content, marked for the cache where the caller says so."""
+    head, mark, tail = user.partition(STABLE_END)
+    if not mark or os.environ.get(PROMPT_CACHE_ENV, "").strip().lower() == "off":
+        return system, user
+    cache = {"cache_control": {"type": "ephemeral"}}
+    content: list[dict[str, Any]] = [{"type": "text", "text": tail.strip() or "(nothing more)"}]
+    if head.strip():
+        content.insert(0, {"type": "text", "text": head, **cache})
+    return [{"type": "text", "text": system, **cache}], content
 
 
 def _number(value: Any) -> float | None:
@@ -214,13 +227,14 @@ class AnthropicLLM:
             "input_schema": inline_refs(output.model_json_schema()),
         }
         limit = self._max_tokens
-        spent_in = spent_out = 0
+        spent_in = spent_out = cached = 0
+        system_param, content = _prompt(system, user)
         while True:
             response = self._create(
                 model=self._model,
                 max_tokens=limit,
-                system=system,
-                messages=[{"role": "user", "content": user}],
+                system=system_param,
+                messages=[{"role": "user", "content": content}],
                 tools=[tool],
                 tool_choice={"type": "tool", "name": tool_name},
             )
@@ -228,7 +242,11 @@ class AnthropicLLM:
                 (b for b in response.content if b.type == "tool_use" and b.name == tool_name),
                 None,
             )
-            spent_in += response.usage.input_tokens
+            read = getattr(response.usage, "cache_read_input_tokens", None) or 0
+            written = getattr(response.usage, "cache_creation_input_tokens", None) or 0
+            # `input_tokens` leaves the cached part out; the budget counts all of it
+            spent_in += response.usage.input_tokens + read + written
+            cached += read
             spent_out += response.usage.output_tokens
             cut = block is None and getattr(response, "stop_reason", None) == "max_tokens"
             if cut and limit < MAX_TOKENS_CEILING:
@@ -252,4 +270,4 @@ class AnthropicLLM:
         except ValidationError as exc:
             message = f"model output does not fit {output.__name__}: {exc}"
             raise LLMOutputError(message, *used) from exc
-        return LLMResult(value, *used)
+        return LLMResult(value, *used, cached)

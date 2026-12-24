@@ -7,6 +7,11 @@ from pydantic import BaseModel
 
 T = TypeVar("T", bound=BaseModel)
 
+# A line of a user prompt: what stands before it, and the system prompt, is the same over
+# several calls (spec 47 section 6.4). A client that can cache marks both ends; the others send
+# the line as it is.
+STABLE_END = "<!-- end of the stable part -->"
+
 
 class LLMError(Exception):
     """Base class for model-access failures."""
@@ -33,6 +38,7 @@ class LLMResult(Generic[T]):
     value: T
     input_tokens: int
     output_tokens: int
+    cached_tokens: int = 0  # of `input_tokens`, those read from the prompt cache
 
 
 class LLM(Protocol):

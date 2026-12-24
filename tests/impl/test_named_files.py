@@ -116,7 +116,7 @@ def test_a_long_file_rewritten_much_shorter_is_refused(tmp_path: Path) -> None:
 
 def test_the_api_that_a_screen_file_calls_is_shown_with_it(tmp_path: Path) -> None:
     """Spec 44 10.30: the client and the login controller are seen together."""
-    from masterba.team.impl_system import api_counterparts
+    from masterba.team.impl_briefs import api_counterparts
 
     write(
         tmp_path,

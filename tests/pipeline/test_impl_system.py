@@ -87,13 +87,14 @@ def test_a_failing_it_case_goes_to_the_coder_until_it_and_st_pass(chain: Project
     assert "## System step" in brief and "TC-IT-0001 [IT]" in brief
     assert "Cases failed: TC-IT-0001 (failed)" in brief
     assert 'file path="backend/test/it/slice1.it-spec.ts"' in brief
-    assert 'file path="frontend/src/api/client.ts"' in brief
+    # the frontend says nothing about an IT case (spec 47 section 6.4)
+    assert 'path="frontend/src/api/client.ts"' not in brief
     # spec 46 section 11: the signatures of the kit parts are in a slice brief, not tests or CSS
     first = models.fakes["std"].calls[0].user.split("## File contents")[-1]
-    assert 'file path="frontend/src/ui/EmptyState.tsx"' in first
-    assert 'file path="frontend/src/ui/Field.tsx"' in first
-    assert 'file path="frontend/src/ui/ui.test.tsx"' not in first
-    assert 'file path="frontend/src/ui/base.css"' not in first
+    assert '<surface path="frontend/src/ui/EmptyState.tsx"' in first
+    assert '<surface path="frontend/src/ui/Field.tsx"' in first
+    assert 'path="frontend/src/ui/ui.test.tsx"' not in first
+    assert 'path="frontend/src/ui/base.css"' not in first
     e2e = models.fakes["light"].calls[3]
     assert e2e.system.startswith("You are the end-to-end test writer")
     assert "TC-ST-0001 [ST]" in e2e.user and 'file path="frontend/src/App.tsx"' in e2e.user
@@ -318,7 +319,7 @@ def test_a_fix_that_does_not_compile_is_undone(chain: ProjectStore) -> None:
     assert not (chain.path / "code" / "workspace" / FIX).exists()
 
 
-def test_the_fix_brief_shows_the_production_code_first_and_a_small_group(
+def test_the_fix_brief_shows_the_production_code_and_a_small_group(
     chain: ProjectStore,
 ) -> None:
     models = Models(
@@ -331,7 +332,7 @@ def test_the_fix_brief_shows_the_production_code_first_and_a_small_group(
     result = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert result.status is TeamRunStatus.DONE, result.escalations
     brief = models.fakes["std"].calls[3].user
-    assert brief.index('file path="backend/src/') < brief.index('file path="backend/test/it/')
+    assert 'file path="backend/src/' in brief and 'file path="backend/test/it/' in brief
     cases = brief.split("<test_cases>")[1].split("</test_cases>")[0]
     # one test file's cases per attempt (spec 44 10.19), not every failing case
     named = {tc for tc in IT_IDS if tc in cases}
@@ -375,7 +376,7 @@ def test_the_decisions_in_force_reach_the_fix_brief_and_every_context_is_shown(
     assert "## Decisions in force" in brief
     assert "DR-0055: A department name is unique" in brief
     # a context that owns no failing case is still shown (spec 44 10.16)
-    assert 'file path="backend/src/order-history/' in brief
+    assert '<surface path="backend/src/order-history/' in brief
     assert "DR-0055: A department name is unique" in models.fakes["std"].calls[0].user
 
 
