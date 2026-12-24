@@ -27,6 +27,10 @@ The dependencies are fixed by the sandbox image; never change `requirements*.txt
 - An integration test signs in through the real login and sends the token; it never replaces the application's
   guard or builds a request user by hand (the change is refused): a controller must work with the claims the
   token really carries.
+- The sandbox runs in UTC. A clock time of the design (opening hours, a closing date) is local time of the business: write
+  it with that offset (`2026-12-24T07:59:00+09:00` for Japan), never with `Z`.
+- Prepare the start data of an integration test the way the running system does: through its start-up seed and its API,
+  with every environment value those need set in the test file. Do not call a use case with a made-up input.
 
 ## Frontend (React)
 
