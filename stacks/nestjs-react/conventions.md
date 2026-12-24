@@ -33,6 +33,8 @@ The dependencies are fixed by the sandbox image; never change a `package.json` o
   it with that offset (`2026-12-24T07:59:00+09:00` for Japan), never with `Z`.
 - Prepare the start data of an integration test the way the running system does: through its start-up seed and its API,
   with every environment value those need set in the test file. Do not call a use case with a made-up input.
+- Check an HTTP status so that a failure also shows what the server answered:
+  `expect({ status: res.status, body: res.body }).toMatchObject({ status: 200 })`.
 
 ## Frontend (React)
 
