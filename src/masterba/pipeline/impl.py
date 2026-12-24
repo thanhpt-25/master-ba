@@ -7,7 +7,7 @@ and the system step with IT and ST (44.5). Reports follow.
 
 import datetime as dt
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -593,12 +593,53 @@ def _escalate(
         ledger.stopped(stop_class(text), "; ".join(causes) or text, text)
 
 
+def _without_lost_dr(
+    store: ProjectStore, drafts: dict[str, dict[str, Any]], known: Collection[str]
+) -> dict[str, dict[str, Any]] | None:
+    """The drafts without a DR the project no longer has, or None when they name none.
+
+    The checkpoint is not in git: a tree put back to before a DR keeps a checkpoint that applies
+    it (spec 47 section 4). `known` are the item references and test case ids there are.
+    """
+    progress = ImplProgress.model_validate(drafts.get("progress") or {})
+    dr_id = str(progress.change.get("dr_id") or "")
+    if not dr_id or "slice_plan" not in drafts:
+        return None
+    if dr_id in {dr.id for dr in list_decision_records(store)}:
+        return None
+    plan = SlicePlan.model_validate(drafts["slice_plan"])
+    built = {*progress.done, *progress.change.get("redo", [])}
+    slices = [
+        s.model_copy(
+            update={
+                "design_refs": [r for r in s.design_refs if r in known] or s.design_refs,
+                "test_ids": [t for t in s.test_ids if t in known],
+            }
+        )
+        for s in plan.slices
+    ]
+    readiness = progress.readiness
+    progress = progress.model_copy(
+        update={
+            "change": {},
+            "done": [s.id for s in slices if s.id in built],
+            "readiness": readiness and readiness.model_copy(update={"settled": False}),
+        }
+    )
+    return {
+        **drafts,
+        "progress": progress.model_dump(mode="json"),
+        "slice_plan": plan.model_copy(update={"slices": slices}).model_dump(mode="json"),
+    }
+
+
 def _open(
     store: ProjectStore,
     upstream: dict[str, int],
     resume: Resume | None,
     trigger: str = "initial",
     adopt: bool = False,
+    known: Collection[str] = (),
 ) -> tuple[Team, dict[str, dict[str, Any]]]:
     """Open or reopen the run; `adopt` takes the new document versions (a DR, section 10.3)."""
     config = get_config(store)
@@ -620,14 +661,16 @@ def _open(
         config.impl_token_budget,
         allow_done=resume.reopen_system,
     )
-    if adopt:
+    drafts = {k: v for k, v in checkpoint.drafts.items() if v is not None}
+    restored = _without_lost_dr(store, drafts, known)
+    if adopt or restored is not None:
         team.upstream = dict(upstream)
     elif _drifted(checkpoint.upstream, upstream):
         raise ResumeError(
             f"the inputs of {resume.run_id} changed since it ran "
             f"(then {checkpoint.upstream}, now {upstream}); start a new run"
         )
-    return team, {k: v for k, v in checkpoint.drafts.items() if v is not None}
+    return team, restored or drafts
 
 
 def run_impl(
@@ -684,7 +727,12 @@ def run_impl(
     if before_open is not None:
         before_open()
     team, saved = _open(
-        store, inputs.versions, resume, from_dr or "initial", adopt=stopped is not None or settled
+        store,
+        inputs.versions,
+        resume,
+        from_dr or "initial",
+        adopt=stopped is not None or settled,
+        known={*lines, *(c.test_id for c in inputs.cases)},
     )
     if resume is not None and stopped is None and team.trigger.startswith("DR-"):
         from_dr = team.trigger
@@ -729,9 +777,6 @@ def run_impl(
             tokens_by_model=tokens_by_model,
             tokens_by_role=tokens_by_role,
         )
-        if readiness is not None and readiness.gaps and _all_built(saved):
-            # the tests judge the choices of finished code; a gap that fails them stops the run
-            readiness = readiness.model_copy(update={"settled": True})
         stops = readiness is None or bool(readiness.open_gaps)
         if stops and not stack_path.is_file():  # the resume reads its stack from here
             _write_json(stack_path, choice.model_dump(mode="json"))
@@ -740,6 +785,9 @@ def run_impl(
             _escalate(team, ledger, reasons)
             run = team.finish(TeamRunStatus.ESCALATED)
             return _result(team, run, profile, None, [], {}, tokens_by_model)
+    if readiness is not None and readiness.open_gaps and _all_built(saved):
+        # the tests judge the choices of finished code; a gap that fails them stops the run
+        readiness = readiness.model_copy(update={"settled": True})
     if readiness != saved_progress.readiness:
         update = {"readiness": readiness, "tokens_by_role": tokens_by_role}
         saved_progress = saved_progress.model_copy(update=update)

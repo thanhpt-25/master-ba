@@ -316,8 +316,7 @@ def test_a_run_from_before_the_review_is_read_on_its_first_resume(chain: Project
     assert sorted(result.done) == ["SL-01", "SL-02", "SL-03"] and readings(seen) == 1
 
 
-def test_gaps_found_when_every_slice_is_built_make_no_dr(chain: ProjectStore) -> None:
-    """RUN-0025: 12 gaps read after the build became one DR that redid 20 of 21 slices."""
+def stopped_after_the_build(chain: ProjectStore) -> ImplResult:
     models, sandbox = happy_models(), FakeSandbox()
     sandbox.add(run(UNIT, failed=ut(1)), *green(1))
     sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
@@ -325,6 +324,12 @@ def test_gaps_found_when_every_slice_is_built_make_no_dr(chain: ProjectStore) ->
     sandbox.add(run(IT, passed=IT_IDS), replace(run(ST), exit_code=1, timed_out=True))
     stopped = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert stopped.status is TeamRunStatus.ESCALATED and len(stopped.done) == 3
+    return stopped
+
+
+def test_gaps_found_when_every_slice_is_built_make_no_dr(chain: ProjectStore) -> None:
+    """RUN-0025: 12 gaps read after the build became one DR that redid 20 of 21 slices."""
+    stopped = stopped_after_the_build(chain)
     forget_the_review(chain, stopped.run_id)
 
     seen = with_reader(Models([OK], [], []), GAPS)
@@ -334,6 +339,29 @@ def test_gaps_found_when_every_slice_is_built_make_no_dr(chain: ProjectStore) ->
     assert result.status is TeamRunStatus.DONE, result.escalations
     assert result.decisions == () and list_decision_records(chain) == []
     assert readings(seen) == 1  # still read, for its manual cases
+
+
+def test_a_dr_taken_back_with_the_tree_is_dropped_from_the_checkpoint(
+    chain: ProjectStore,
+) -> None:
+    """The checkpoint is not in git: it still applies a DR the project no longer has."""
+    stopped = stopped_after_the_build(chain)
+    path = chain.path / "runs" / stopped.run_id / "checkpoint.json"
+    data = json.loads(path.read_text())
+    data["upstream"] = {doc: version + 1 for doc, version in data["upstream"].items()}
+    data["drafts"]["slice_plan"]["slices"][0]["test_ids"].append("TC-UT-0999")
+    progress = data["drafts"]["progress"]
+    progress["done"], progress["change"] = [], {"dr_id": "DR-0009", "redo": list(stopped.done)}
+    progress["readiness"] = {"gaps": [CIRCLE.model_dump()], "settled": True}
+    path.write_text(json.dumps(data))
+
+    models = with_reader(Models([OK], [], []))
+    again = FakeSandbox()
+    again.add(run(IT, passed=IT_IDS), run(ST, passed=ST_IDS))
+    result = autonomous(chain, models, again, Propagation(chain), resume=Resume(stopped.run_id))
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert sorted(result.done) == ["SL-01", "SL-02", "SL-03"] and result.decisions == ()
+    assert "TC-UT-0999" not in {c.test_id for c in get_report(chain).cases}
 
 
 def test_a_half_way_propagation_is_named_paid_for_and_finished_by_a_resume(
