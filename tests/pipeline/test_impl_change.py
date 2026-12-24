@@ -176,6 +176,30 @@ def test_a_changed_case_is_corrected_in_the_file_that_holds_it(chain: ProjectSto
     assert f"{old.path} already tests TC-UT-0003" in back
 
 
+def test_a_file_with_a_changed_case_is_in_full_whatever_the_budget(
+    chain: ProjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RUN-0025: shown as a surface, the file to correct cost a call only to ask for it."""
+    first_run(chain)
+    change_password_reset(chain)
+    propagated_dr(chain)
+    monkeypatch.setattr("masterba.team.impl_briefs.FULL_BUDGET", 0)
+    unit, it = slice_tests(2).files
+    again: list[object] = [
+        code_for(2),
+        code_for(2),
+    ]  # with no budget the coder has to ask for its own file
+    light: list[object] = [FileChanges(files=[unit]), e2e_tests()]
+    models = Models(strong=[OK, OK], std=again, light=light)
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, passed=ut(1, 3), failed=ut(2)), *green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, from_dr="DR-0001")
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    asked = models.fakes["light"].calls[0].user
+    assert f'<file path="{unit.path}">' in asked
+    assert f'<file path="{it.path}">' not in asked
+
+
 def test_a_dr_that_changes_nothing_the_code_uses_re_runs_nothing(chain: ProjectStore) -> None:
     first_run(chain)
     propagated_dr(chain)

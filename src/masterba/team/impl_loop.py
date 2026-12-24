@@ -368,7 +368,11 @@ def _test_brief(
 ) -> Brief:
     """The brief of the test writer; `seen`: the tests it wrote and the files an error names."""
     own = [p for p in _test_layer(ctx) if set(item.test_ids) & tests_naming(ctx.workspace, [p])]
-    return slice_brief(ctx, item, must=[*needs, *seen], tests=own, coder=False, retry=retry)
+    # spec 47 section 6.4: a file with a changed case has to be rewritten, so it is always in full
+    changed = ctx.change.changed_tests if ctx.change is not None and _is_redo(ctx, item) else ()
+    stale = list(_holding(ctx, sorted(set(item.test_ids) & set(changed))))
+    must = [*needs, *seen, *stale]
+    return slice_brief(ctx, item, must=must, tests=own, coder=False, retry=retry)
 
 
 def _write_tests(
