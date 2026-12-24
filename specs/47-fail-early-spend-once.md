@@ -14,8 +14,30 @@ RUN-0025 (HRM, 20 slices, on a copy) used 23.91 million tokens and has not reach
 | C4 | The stop on "no gain" is kept by a person or a script outside the harness, per resume. | `run_system` counts attempts, not progress |
 | C5 | Defects of the harness itself (colour codes, masking, error codes read as roles) are found in paid runs. Their cost is the slice that stalls on them. | gates are tested with hand-written samples only |
 | C6 | A run starts without knowing that the models answer. | no check of the models at the start |
+| C7 | Every call sends the files again in full: the slice, everything it builds on (transitively), conventions, the file list. A retry sends the same brief once more. | `slice_brief`, `_dependency_files`, `system_brief`; no prompt cache is used |
+| C8 | Nobody can see where the tokens went. Only a total is kept, and most stops say "still not green" without a cause. | no ledger per call; the reasons of `_Stop` |
 
-Sections 10.2 to 10.49 fixed single symptoms. C1 to C6 are the order of the work, so they are changed here.
+Sections 10.2 to 10.49 fixed single symptoms. C1 to C8 are the way the work is done, so they are changed here.
+
+### 1.1 Measured on RUN-0025
+
+Read from the run's summary, checkpoints and 1712 transcripts (no model call). The gateway reports no output tokens, so the totals are input only. Sizes are characters of the requests.
+
+| Stage | Tokens | Share |
+|---|---|---|
+| Slices written the first time (rounds 1 to 39) | 11.37 M | 48% |
+| System step, first time (rounds 40 to 55) | 7.93 M | 33% |
+| Slices built again after DR-0137 (rounds 56 to 69) | 4.13 M | 17% |
+| System step, second time (rounds 70 and 71) | 0.48 M | 2% |
+
+| Role | Calls | Share of input characters | Mean request |
+|---|---|---|---|
+| Coder | 221 | 53% | 165,000 |
+| Test writer (with answers) | 156 | 35% | 153,000 |
+| End-to-end writer | 27 | 7% | 179,000 |
+| Reviewer | 53 | 5% | 67,000 |
+
+The run was resumed 40 times; all of IT and all of ST ran 60 times each. The first system step stopped 8 times with almost the same list of failing cases: C4 alone let most of its 7.93 M pass without a gain. About 25 stops have no cause on record (C8).
 
 ## 2. Order of a run after this spec
 
@@ -28,6 +50,8 @@ Sections 10.2 to 10.49 fixed single symptoms. C1 to C6 are the order of the work
 
 - `run impl` sends one small forced-tool request to every distinct model of the tiers before it opens or resumes the run. A model that does not answer stops the command with the reason `unreachable` and the name of the model; no run is opened and no checkpoint is touched. The probe has its own deadline of 60 seconds.
 - `masterba impl-check --project PRJ-###` runs the type check, lint, unit tests, code gates, IT and ST on the workspace as it is, **with no model call**. It prints the results per level and the failures grouped by cause (section 6.1). It writes nothing to the project.
+- **Ledger.** Every model call writes one line to `runs/RUN-####/calls.jsonl`: stage, slice, role, model, attempt, characters sent, tokens in and out as reported, seconds, and the result of the answer (accepted, gate failed, unreadable). The report sums it by stage, role and slice.
+- **Cause of a stop.** Every stop names one class: test, code, design, environment, model or harness limit, with the evidence it was read from; `unknown` is allowed and counted.
 - Working rule: after a change of the harness, `impl-check` on the stopped workspace comes first. A paid resume starts only when the check shows that the cause of the last stop is gone, or that only a model can remove it.
 
 ## 4. Design readiness (PR 47.2)
@@ -67,6 +91,18 @@ The sandbox takes an optional list of test case ids. After a fix, one or two cas
 - Two fixes in a row without a higher count of passing cases end the step with the causes that are left. The count is kept in the checkpoint, so a resume does not start it again unless the design, the harness version or the models changed.
 - The report shows tokens per stage (readiness, slices, slices re-run for a DR, system) and per cause.
 
+### 6.4 Smaller briefs (PR 47.6)
+
+Slices written the first time are the largest part of the cost, and their cost is the size of the brief times the number of attempts.
+
+- Files a slice builds on are shown as their **public surface** (exported names, signatures, types, route decorators), not in full. The files the slice changes, and the files an error names, stay in full.
+- The dependency files are those the slice imports or names, not every earlier slice transitively.
+- A retry sends the design lines and test cases it needs, the changed files and the errors. What did not change since the last attempt is not explained again.
+- The stable part of a request (prompt, conventions, design) comes first and is marked for the prompt cache; whether the gateway honours it is read from the ledger, not assumed.
+- The role may ask for a file by name once per attempt; it is then shown in full. This keeps a small brief from turning into invented signatures (10.5).
+
+The size limit per role is a setting. A brief over it is a defect to look at, and the ledger shows it.
+
 ## 7. The harness is tested without paid runs (PR 47.5)
 
 - **Recorded runs.** Real outputs of a stopped run (sandbox output, model answers, changed files), with secrets masked, are kept as test fixtures under `tests/fixtures/recorded/`. Each new finding adds its record first; the gate must fail on it before the fix. The findings of 10.45, 10.47 and 10.48 are the first records.
@@ -90,17 +126,18 @@ Each split is a commit of its own, and the existing tests pass unchanged.
 
 | PR | Content | Done when |
 |---|---|---|
-| 47.1 | Preflight, `impl-check`, `impl/causes.py` | a dead model stops the command before a run is opened; the check runs on a stopped workspace with no model configured |
+| 47.1 | Preflight, `impl-check`, `impl/causes.py`, ledger, cause of a stop | a dead model stops the command before a run is opened; the check runs on a stopped workspace with no model configured |
 | 47.4 | System step by cause, selected cases, best state, stop on no gain | a fake run with one cause behind many cases runs the few first; a worse state is never kept |
+| 47.6 | Smaller briefs | on the recorded requests of RUN-0025 the mean coder request is at most half as long, and no file an error names is missing |
 | 47.2 | Design readiness, one DR for all gaps, manual cases | the HR account circle is found on a design that has it, before the architect |
 | 47.3 | Early IT and ST | a sign-in fault stops the run at the first path, not after the last slice |
 | 47.5 | Recorded runs, reference project | the three records fail on the old gates and pass on the new ones |
 
-47.4 comes before 47.2 because the stopped run RUN-0025 already has all its code and gains from it at once.
+The PRs are built in the order of the table. 47.4 comes early because the stopped run RUN-0025 already has all its code and gains from it at once.
 
 ## 10. How the effect is measured
 
-No saving is claimed here; it is measured. On the reference project, before and after: tokens to `done`, number of resumes, tokens per stage, and the slice at which the first IT and ST result is known. For RUN-0025 the measure is passing ST cases per million tokens from 23.91 million on.
+No total saving is claimed here; it is measured. The base is section 1.1. On the reference project, before and after: tokens to `done`, number of resumes, tokens per stage, and the slice at which the first IT and ST result is known. For RUN-0025 the measure is passing ST cases per million tokens from 23.91 million on.
 
 ## 11. Limits
 
