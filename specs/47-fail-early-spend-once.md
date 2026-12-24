@@ -193,6 +193,8 @@ A change of the harness is proven on it before a run on a large project: `master
 
 **2026-12-24, third run.** SL-01 to SL-03 became green. Calls were lost on three things the harness could have said before: the role code in another case than the design's (spec 45 section 5), the coverage of a repository interface (spec 44 section 7), and, on every new screen, the lint rule against setting state directly in an effect. For the last one the conventions of both stacks now show how a screen loads its data; the example passes the scaffold's lint and type check.
 
+**2026-12-24, RUN-0025 on a copy.** The redo of 7 slices after a narrow DR stopped at the token cap after three. An integration test of the service hours failed twice for its own mistakes, about 80,000 tokens each: its instants were in UTC (`07:59Z` is 16:59 in Japan), and it called a seed use case with an input it no longer takes. The conventions of both stacks now say both. Of the 1.02 million tokens, 379,000 went to seven calls that only asked for files, each for other files than before; most of them had been shown by name only. A cheaper way to pick the files before the full brief is sent is open.
+
 ## 8. Refactoring
 
 `team/impl_system.py` and `team/impl_loop.py` hold the loop, the briefs, the gates and the fixes of 48 findings together. They are split along the lines above, with no change of behaviour in the split itself:
