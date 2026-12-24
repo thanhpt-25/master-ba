@@ -99,6 +99,10 @@ def test_each_role_writes_only_its_files(tmp_path: Path) -> None:
     assert "may not change tests" in change_problems(NEST, CODER, _changes(test))[0]
     assert "may not change tests" in change_problems(NEST, CODER, _changes(delete=(test,)))[0]
     assert "protected" in change_problems(NEST, CODER, _changes("backend/package.json"))[0]
+    assert (
+        "outside the project folders (backend/, e2e/, frontend/)"
+        in (change_problems(NEST, CODER, _changes("src/App.ts"))[0])
+    )
     assert "twice" in change_problems(NEST, CODER, _changes(code, code))[0]
     big = FileChanges(files=[FileWrite(path=code, content="x" * 70_000)])
     assert "longer than" in change_problems(NEST, CODER, big)[0]

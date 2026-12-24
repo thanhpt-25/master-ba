@@ -25,7 +25,15 @@ from masterba.impl.stack import STACKS_DIR
 from masterba.models import StackChoice
 from masterba.models.enums import TeamRunStatus
 from masterba.pipeline.impl import run_impl
-from masterba.team.impl_briefs import decision_lines, file_list, shown_files, wanted_files
+from masterba.team.impl_briefs import (
+    answer_now,
+    decision_lines,
+    file_list,
+    files_to_create,
+    shown_files,
+    wanted_files,
+    within_budget,
+)
 from masterba.trace_store import ProjectStore
 from pipeline.test_impl_pipeline import Models
 
@@ -185,3 +193,114 @@ def test_the_files_are_listed_by_folder(tmp_path: Path) -> None:
     for name in ("src/a/x.ts", "src/a/y.ts", "src/a/.gitkeep", "readme.md"):
         write(tmp_path, name, "x")
     assert file_list(fake_ctx(tmp_path)) == ["./: readme.md", "src/a/: x.ts, y.ts"]
+
+
+def test_the_files_the_tests_import_are_listed_with_their_names(tmp_path: Path) -> None:
+    unit = "backend/test/unit/identity/ensure.spec.ts"
+    write(tmp_path, "backend/src/identity/domain/user.ts", "export class User {}\n")
+    write(
+        tmp_path,
+        unit,
+        "import { User } from '../../../src/identity/domain/user';\n"
+        "import {\n  EnsureAccountService,\n  type Role as R,\n}"
+        " from '../../../src/identity/application/ensure-account.service';\n"
+        "import { fakes } from './in-memory';\nimport { it } from '@jest/globals';\n",
+    )
+    screen = "frontend/src/loan/LoanPage.test.tsx"
+    write(tmp_path, screen, "import { LoanPage } from './LoanPage';\nimport './loan.css';\n")
+    ctx = fake_ctx(tmp_path)
+    assert files_to_create(ctx, [unit, screen]) == {
+        "backend/src/identity/application/ensure-account.service.ts": [
+            "EnsureAccountService",
+            "type Role",
+        ],
+        "frontend/src/loan/LoanPage.tsx": ["LoanPage"],
+    }
+    ctx.profile = load_profile(STACKS_DIR, "fastapi-react")
+    python = "backend/tests/unit/loan/test_loan.py"
+    write(tmp_path, python, "import pytest\nfrom app.loan.domain.loan import Loan, Status\n")
+    assert files_to_create(ctx, [python]) == {"backend/app/loan/domain/loan.py": ["Loan", "Status"]}
+
+
+def test_a_missing_file_goes_back_to_the_coder_before_the_sandbox_runs(
+    chain: ProjectStore,
+) -> None:
+    tests = slice_tests(2)
+    unit = tests.files[0]
+    line = "import { Slice2 } from '../../../src/access/application/slice2.service';\n"
+    tests = tests.model_copy(
+        update={
+            "files": [
+                unit.model_copy(update={"content": line + unit.content}),
+                *tests.files[1:],
+            ]
+        }
+    )
+    other = CodeChanges(
+        files=[
+            FileWrite(
+                path="backend/src/access/domain/other.ts",
+                content=f"// @trace {d(3)}\nexport class Other {{}}\n",
+            )
+        ]
+    )
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, OK],
+        std=[code_for(1), other, code_for(2), code_for(3, "order-history")],
+        light=[slice_tests(1), tests, slice_tests(3, "order-history"), e2e_tests()],
+    )
+    # the sandbox has no answer for a run of the incomplete code
+    result = run_impl(chain, models.picker(), sandbox_for_three(), stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    first, second = (c.user for c in models.fakes["std"].calls[1:3])
+    path = "backend/src/access/application/slice2.service.ts"
+    assert f"- `{path}` exports Slice2" in first
+    assert f"{path} still does not exist, and the tests import Slice2 from it" in second
+
+
+def test_a_coder_that_keeps_asking_must_write_and_no_test_runs_without_code(
+    chain: ProjectStore,
+) -> None:
+    ask = CodeChanges(needs=[FIRST])
+    # the second attempt runs the sandbox once more for nothing if the empty answer counted
+    models, result = run_three(chain, [ask, ask, ask, ask, ask, code_for(2)])
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    calls = [c.user for c in models.fakes["std"].calls[1:7]]
+    assert "## Write your answer now" not in calls[0] and "## Write your answer now" in calls[1]
+    assert "your answer had no files" in calls[3] and "## Write your answer now" not in calls[3]
+    assert result.stats["SL-02"]["green_attempts"] == 2
+
+
+def test_asked_files_are_given_up_to_a_budget_and_the_rest_is_named(tmp_path: Path) -> None:
+    write(tmp_path, "a.ts", "x" * 50_000)
+    write(tmp_path, "b.ts", "x" * 20_000)
+    write(tmp_path, "c.ts", "x" * 9_000)
+    given, left = within_budget(fake_ctx(tmp_path), ["a.ts", "b.ts", "c.ts"])
+    assert (given, left) == (["a.ts", "c.ts"], ["b.ts"])
+    assert "not shown: b.ts" in answer_now(left) and "did not fit" not in answer_now([])
+
+
+def test_the_coder_sees_the_scaffold_context_its_tests_reach_into(chain: ProjectStore) -> None:
+    """A slice on `identity`: no domain model names that context (reference run, 2026-12-24)."""
+    tests = slice_tests(1)
+    line = "import { Ensure } from '../../../src/identity/application/ensure.service';\n"
+    unit = tests.files[0].model_copy(update={"content": line + tests.files[0].content})
+    tests = tests.model_copy(update={"files": [unit, *tests.files[1:]]})
+    made = FileWrite(
+        path="backend/src/identity/application/ensure.service.ts",
+        content=f"// @trace {d(1)}\nexport class Ensure {{}}\n",
+    )
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, OK],
+        std=[
+            CodeChanges(files=[*code_for(1).files, made]),
+            code_for(2),
+            code_for(3, "order-history"),
+        ],
+        light=[tests, slice_tests(2), slice_tests(3, "order-history"), e2e_tests()],
+    )
+    result = run_impl(chain, models.picker(), sandbox_for_three(), stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    asked = models.fakes["std"].calls[0].user
+    assert '<surface path="backend/src/identity/application/seed-admin.service.ts">' in asked
+    assert '<surface path="backend/src/identity/interface/auth.controller.ts">' in asked

@@ -150,9 +150,29 @@ def _is_it_file(path: str) -> bool:
     return ".it-spec." in path or "/it/" in path
 
 
+def project_folders(profile: StackProfile) -> list[str]:
+    """The top folders of the stack (`backend/`, `e2e/`, `frontend/`)."""
+    rules = profile.workspace
+    roots = (
+        rules.context_root,
+        rules.unit_test_root,
+        rules.it_test_root,
+        rules.frontend_root,
+        rules.e2e_root,
+    )
+    return sorted({root.split("/", 1)[0] + "/" for root in roots})
+
+
+def outside_project(profile: StackProfile, path: str) -> bool:
+    """A source file beside the project folders, such as `src/App.ts` (spec 47 section 6.4)."""
+    source = path.endswith((".ts", ".tsx", ".py", ".css"))
+    return source and not path.startswith(tuple(project_folders(profile)))
+
+
 def change_problems(profile: StackProfile, role: Role, changes: FileChanges) -> list[str]:
     problems: list[str] = []
-    paths = [f.path for f in changes.files] + list(changes.delete)
+    written = [f.path for f in changes.files]
+    paths = written + list(changes.delete)
     if len(paths) != len(set(paths)):
         problems.append("a path is written or deleted twice")
     for path in paths:
@@ -160,6 +180,11 @@ def change_problems(profile: StackProfile, role: Role, changes: FileChanges) -> 
         if problem:
             problems.append(problem)
             continue
+        if path in written and outside_project(profile, path):
+            problems.append(
+                f"{path} is outside the project folders ({', '.join(project_folders(profile))}); "
+                "write every path from the workspace root"
+            )
         if protected(profile, path):
             problems.append(f"{path} is protected (manifests and lockfiles are fixed)")
         is_test = layer_of(profile, path) is Layer.TEST

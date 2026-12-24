@@ -150,8 +150,8 @@ def _case_line(case: TestCaseItem) -> str:
 # section 6.4); a retry has half of each.
 FULL_BUDGET = 40_000
 SURFACE_BUDGET = 20_000
-# Files one question may ask for.
-MAX_NEEDS = 8
+# Characters of the files one question may ask for.
+NEEDS_BUDGET = 60_000
 
 
 @dataclass(frozen=True)
@@ -259,6 +259,64 @@ def imports_of(ctx: ImplContext, paths: Sequence[str]) -> list[str]:
     return list(found)
 
 
+_NAMED_IMPORT = re.compile(
+    r"""import\s+(?:type\s+)?([^'";]*?)\s+from\s+['"](\.[^'"]*)['"]|"""
+    r"""^\s*from\s+([\w.]+)\s+import\s+(\([^)]*\)|[^\n#]+)""",
+    re.MULTILINE,
+)
+
+
+def files_to_create(
+    ctx: ImplContext, tests: Sequence[str], written: Collection[str] = ()
+) -> dict[str, list[str]]:
+    """The production files these tests import and nobody wrote yet, with the names they need."""
+    files = {*workspace_files(ctx.workspace), *written}
+    out: dict[str, list[str]] = {}
+    for test in tests:
+        if not (ctx.workspace / test).is_file():
+            continue
+        for m in _NAMED_IMPORT.finditer(_source(ctx, test)):
+            if m.group(2):
+                spec, names = m.group(2), m.group(1)
+                if _resolve(files, test, spec):
+                    continue
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(test), spec))
+                if posixpath.splitext(target)[1] not in (".ts", ".tsx"):
+                    if posixpath.splitext(target)[1] in (".css", ".json", ".svg"):
+                        continue
+                    screen = target.startswith(ctx.profile.workspace.frontend_root + "/")
+                    target += ".tsx" if screen and test.endswith(".tsx") else ".ts"
+            else:
+                module, names = m.group(3), m.group(4)
+                root, _, rest = module.partition(".")
+                base = ctx.profile.workspace.import_roots.get(root)
+                if base is None or not rest or _resolve_absolute(ctx, files, module):
+                    continue
+                target = "/".join([base, *rest.split(".")]) + ".py"
+                if any(f.startswith(target.removesuffix(".py") + "/") for f in files):
+                    continue  # a package without `__init__.py`
+            if layer_of(ctx.profile, target) is Layer.TEST:
+                continue
+            words = [w.split(" as ")[0].strip() for w in re.split(r"[{}(),\s]*[{},()]\s*", names)]
+            known = out.setdefault(target, [])
+            known += [w for w in words if w and w not in known]
+    return out
+
+
+def _create_lines(ctx: ImplContext, tests: Sequence[str]) -> list[str]:
+    todo = files_to_create(ctx, tests)
+    if not todo:
+        return []
+    return [
+        "## Files to create",
+        "",
+        "The tests import these files and they do not exist yet. Create each at exactly this path:",
+        "",
+        *(f"- `{path}` exports {', '.join(names) or 'a default'}" for path, names in todo.items()),
+        "",
+    ]
+
+
 _ABSOLUTE_IMPORT = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)", re.MULTILINE)
 
 
@@ -321,6 +379,18 @@ def _around(ctx: ImplContext, item: Slice) -> list[str]:
     return [p for p in [*wiring, *kit, *own, *others] if not is_test_file(p)]
 
 
+def _beside(ctx: ImplContext, paths: Sequence[str]) -> list[str]:
+    """The production files of the contexts these files belong to, the scaffold's included."""
+    head = ctx.profile.workspace.context_root.split("{context}", 1)[0]
+    folders = {head + p[len(head) :].split("/", 1)[0] + "/" for p in paths if p.startswith(head)}
+    files = workspace_files(ctx.workspace)
+    return [
+        p
+        for p in files
+        if p.startswith(tuple(folders)) and layer_of(ctx.profile, p) is not Layer.TEST
+    ]
+
+
 def slice_brief(
     ctx: ImplContext,
     item: Slice,
@@ -347,10 +417,13 @@ def slice_brief(
             *_traced(ctx, item),
         ]
     near = imports_of(ctx, list(dict.fromkeys([*must, *full])))
+    if coder:
+        near += _beside(ctx, [*imports_of(ctx, tests), *files_to_create(ctx, tests)])
     around = near if retry and near else [*near, *_around(ctx, item)]
     part = 2 if retry else 1
     shown, names = shown_files(ctx, must, full, around, FULL_BUDGET // part, SURFACE_BUDGET // part)
-    return Brief("\n".join([*lines, *shown]), names)
+    create = _create_lines(ctx, tests) if coder else []
+    return Brief("\n".join([*lines, *shown, *create]), names)
 
 
 def slice_view(ctx: ImplContext, item: Slice) -> list[str]:
@@ -380,6 +453,40 @@ def slice_view(ctx: ImplContext, item: Slice) -> list[str]:
     return [*lines, *decision_lines(ctx, [item])]
 
 
+def only_asks(changes: FileChanges) -> bool:
+    """An answer that asks for files and gives nothing else."""
+    return bool(changes.needs) and not (
+        changes.files
+        or changes.delete
+        or getattr(changes, "questions", None)
+        or changes.note.lstrip().upper().startswith("KEEP")
+    )
+
+
+def within_budget(ctx: ImplContext, wanted: Sequence[str]) -> tuple[list[str], list[str]]:
+    """The asked files that fit in `NEEDS_BUDGET`, and the rest."""
+    given: list[str] = []
+    left: list[str] = []
+    used = 0
+    for path in wanted:
+        size = len(_source(ctx, path))
+        fits = used + size <= NEEDS_BUDGET
+        (given if fits else left).append(path)
+        used += size if fits else 0
+    return given, left
+
+
+def answer_now(left: Sequence[str]) -> str:
+    """What closes the brief of a role that has asked for its files."""
+    more = f" These did not fit and are not shown: {', '.join(left)}." if left else ""
+    return (
+        "\n\n## Write your answer now\n\n"
+        f"You asked for files; they are shown above in full.{more} There is no other round of "
+        "questions: `needs` is not read any more. Return the files you write. Do not rewrite a "
+        "file you have not seen in full; use it as its surface or its name shows it."
+    )
+
+
 def wanted_files(ctx: ImplContext, changes: FileChanges, full: Collection[str]) -> list[str]:
     """The files an answer asks for, or rewrites without having seen them in full."""
     files = set(workspace_files(ctx.workspace))
@@ -388,7 +495,7 @@ def wanted_files(ctx: ImplContext, changes: FileChanges, full: Collection[str]) 
     asked = [p for p in changes.needs if p in files and p not in full]
     if changes.files and not blind:
         return []  # the answer stands; what it also asked for is not needed
-    return list(dict.fromkeys([*blind, *asked[:MAX_NEEDS]]))
+    return list(dict.fromkeys([*blind, *asked]))
 
 
 def unseen(wanted: Sequence[str]) -> list[str]:

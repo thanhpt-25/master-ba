@@ -78,13 +78,17 @@ from masterba.team.impl_briefs import (
     _is_redo,
     _resolve,
     _test_layer,
+    answer_now,
     error_files,
+    files_to_create,
     named_files,
+    only_asks,
     review_brief,
     review_rules,
     slice_brief,
     unseen,
     wanted_files,
+    within_budget,
 )
 from masterba.team.impl_context import DEFAULT_MAX_ATTEMPTS, ImplContext, SliceStats
 from masterba.team.models import MessageType
@@ -201,18 +205,28 @@ def _call_with_files(
     needs: list[str] = []
     problems: list[str] = []
     value: _C | None = None
-    for _ in range(2):
+    closing = ""
+    for turn in range(3):
         brief = make(tuple(needs))
-        value = _call(ctx, role, upgraded, lambda llm, text=brief.text: ask(llm, text))  # type: ignore[misc]
+        text = brief.text + closing
+        value = _call(ctx, role, upgraded, lambda llm, text=text: ask(llm, text))  # type: ignore[misc]
         if value is None:
             return None, []
-        wanted = wanted_files(ctx, value, brief.full)
-        if not wanted:
+        wanted, asks = wanted_files(ctx, value, brief.full), only_asks(value)
+        if not wanted and not asks:
             return value, []
         problems = unseen([p for p in wanted if any(f.path == p for f in value.files)])
         ctx.ledger.refused(role.value, "asked for files")
         ctx.team.log(f"{role.value}-asks", "\n".join(wanted))
-        needs = wanted
+        if turn and not asks:
+            break  # it rewrites unseen files again: the next attempt shows them
+        if asks:
+            problems = [
+                "your answer had no files, only a question for more of them; nothing was "
+                "written and no test was run"
+            ]
+        needs, left = within_budget(ctx, list(dict.fromkeys([*needs, *wanted])))
+        closing = answer_now(left)
     return value, problems
 
 
@@ -720,6 +734,12 @@ def _green(
             problems = [*dangling_deletes(ctx, changes), *shrunk_rewrites(ctx, changes)]
         if not problems:
             _, problems = _apply(ctx, CODER, changes)
+        if not problems and not changes.questions:  # the sandbox could only say the same
+            problems = [
+                f"{path} still does not exist, and the tests import {', '.join(names) or 'it'} "
+                "from it: create it at exactly this path"
+                for path, names in files_to_create(ctx, state.test_files).items()
+            ]
         answer = _answer(ctx, item, stats, state, changes.questions) if changes.questions else ""
         if problems:
             ctx.ledger.refused(Role.CODER.value)

@@ -40,4 +40,7 @@ Return your result only by calling the `submit_code` tool. Do not write any othe
 10. Files under "File contents" are shown in full; files under "Public surface of other files" are
    shown without their bodies. Never rewrite a file you have not seen in full. When you need one,
    return no files and list its paths in `needs`: you are asked again with these files in full.
-   Ask once, for every file you need, and only when the surface is not enough.
+   Ask once, only for files you are going to change, and only when the surface is not enough;
+   then write. An answer without files builds nothing.
+11. Create every file listed under "Files to create" at exactly the path given. Write all paths from
+   the workspace root, as the file list shows them (`backend/...`, `frontend/...`).
