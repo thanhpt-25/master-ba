@@ -34,6 +34,8 @@ _ROLE_LINE = re.compile(r"role|ロール|権限|役割", re.IGNORECASE)
 _CODE = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*\b")
 _QUOTED_CODE = re.compile(r"""['"`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)['"`]""")
 MIN_CODE = 3
+# Any word of a role line, to give the coder the documents' own spelling (`admin`, not `ADMIN`).
+_WORD = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9_]*(?![A-Za-z0-9_])")
 # Spec 44 10.33: error and status codes are quoted next to role words too; they are not roles.
 _NOT_A_ROLE = re.compile(
     r"^(?:FORBIDDEN|UNAUTHORIZED|CONFLICT|ERROR)$"
@@ -97,6 +99,12 @@ class DesignScope:
     codes: frozenset[str] = frozenset()
     # False when the design leaves paths open: an `api` item names none, or there is no such item.
     settled: bool = True
+    # The words of the role lines as written; a role code in another case is told the right one.
+    words: frozenset[str] = frozenset()
+
+    def spelling(self, code: str) -> str | None:
+        """How the documents write `code` when they write it in another case."""
+        return min((w for w in self.words if w.lower() == code.lower()), default=None)
 
     def covers(self, route: Route) -> bool:
         return any(_covers(known, route) for known in self.routes)
@@ -114,6 +122,7 @@ def design_scope(texts: Iterable[str], apis: Iterable[str] | None = None) -> Des
     routes: set[Route] = set()
     roles: set[str] = set()
     codes: set[str] = set()
+    words: set[str] = set()
     for text in texts:
         for method, path in _DOC_ROUTE.findall(text):
             routes.add((method, segments(path)))
@@ -122,9 +131,12 @@ def design_scope(texts: Iterable[str], apis: Iterable[str] | None = None) -> Des
             codes |= found
             if _ROLE_LINE.search(line):
                 roles |= found - set(METHODS)
+                words |= set(_WORD.findall(line))
     items = None if apis is None else list(apis)
     settled = items is None or (bool(items) and all(_DOC_ROUTE.search(t) for t in items))
-    return DesignScope(frozenset(routes), frozenset(roles), frozenset(codes), settled)
+    return DesignScope(
+        frozenset(routes), frozenset(roles), frozenset(codes), settled, frozenset(words)
+    )
 
 
 def _join(*parts: str) -> tuple[str, ...]:
@@ -203,6 +215,12 @@ def check_scope(
                     continue
                 if not scope.roles:
                     unchecked_roles = True
+                    continue
+                if written := scope.spelling(code):
+                    problems.append(
+                        f"{path}: the documents write the role {code} as `{written}`; use exactly "
+                        "that spelling, a role compares by its exact text"
+                    )
                     continue
                 problems.append(
                     f"{path}: the role {code} is not named by the design or a decision in force; "

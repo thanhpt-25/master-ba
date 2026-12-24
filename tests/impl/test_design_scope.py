@@ -190,3 +190,14 @@ def test_a_design_whose_apis_all_name_a_path_is_settled(tmp_path: Path) -> None:
     _write(tmp_path, PATH, CONTROLLER.replace("timesheets", "employees"))
     scope = design_scope(DESIGN, DESIGN[:2])
     assert len(check_scope(tmp_path, profile, [PATH], {}, scope).problems) == 2
+
+
+def test_a_role_in_another_case_is_told_the_spelling_of_the_design(tmp_path: Path) -> None:
+    """Spec 45 section 5: `'ADMIN'` for the design's `admin` cost two calls in a live run."""
+    profile = load_profile(STACKS_DIR, "nestjs-react")
+    scope = design_scope([*DESIGN, "利用者のロールは admin（管理者）と staff（担当者）である"])
+    _write(tmp_path, PATH, CONTROLLER.replace("list() {}", "list() { return { role: 'ADMIN' }; }"))
+    report = check_scope(tmp_path, profile, [PATH], {PATH: CONTROLLER}, scope)
+    assert len(report.problems) == 1 and "as `admin`" in report.problems[0]
+    _write(tmp_path, PATH, CONTROLLER.replace("list() {}", "list() { return { role: 'admin' }; }"))
+    assert check_scope(tmp_path, profile, [PATH], {PATH: CONTROLLER}, scope).passed
