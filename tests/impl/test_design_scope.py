@@ -157,3 +157,36 @@ def test_error_codes_with_an_error_prefix_are_not_roles(tmp_path: Path) -> None:
     _write(tmp_path, PATH, named)
     report = check_scope(tmp_path, profile, [PATH], {PATH: CONTROLLER}, design_scope(DESIGN))
     assert not report.passed
+
+
+# RUN-0025 (2026-12-24): one DR named the only path of all documents, an `api` item says its path
+# is not decided, and the code has the routes of the business functions.
+OPEN_DESIGN = [
+    "DOC-DETAIL_DESIGN-0001#item.10 [module] 従業員登録: 従業員の登録、変更、退職を扱う",
+    "DOC-DETAIL_DESIGN-0001#item.23 [api] 従業員番号参照API: パスの具体値は未確定である",
+    "POST /auth/usersは認証済みのシステム管理者だけが利用できる利用者作成APIである",
+]
+
+
+@pytest.mark.parametrize("apis", [OPEN_DESIGN[1:2], []])
+def test_a_design_that_leaves_paths_open_does_not_refuse_them(
+    tmp_path: Path, apis: list[str]
+) -> None:
+    profile = load_profile(STACKS_DIR, "nestjs-react")
+    employees = CONTROLLER.replace("timesheets", "employees")
+    _write(tmp_path, PATH, employees)
+    scope = design_scope(OPEN_DESIGN, apis)
+    report = check_scope(tmp_path, profile, [PATH], {}, scope)
+    assert report.passed, report.problems
+    assert "POST /employees/{}/approve" in report.advisories[0]
+    # another path of the resource the documents name is still beyond the design
+    _write(tmp_path, PATH, CONTROLLER.replace("'timesheets'", "'api/v1/auth'"))
+    report = check_scope(tmp_path, profile, [PATH], {}, scope)
+    assert len(report.problems) == 2
+
+
+def test_a_design_whose_apis_all_name_a_path_is_settled(tmp_path: Path) -> None:
+    profile = load_profile(STACKS_DIR, "nestjs-react")
+    _write(tmp_path, PATH, CONTROLLER.replace("timesheets", "employees"))
+    scope = design_scope(DESIGN, DESIGN[:2])
+    assert len(check_scope(tmp_path, profile, [PATH], {}, scope).problems) == 2
