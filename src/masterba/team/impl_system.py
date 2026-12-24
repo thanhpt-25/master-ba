@@ -12,7 +12,6 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field, fields
 from functools import partial
-from pathlib import PurePosixPath
 from typing import Any
 
 from masterba.impl.agents import (
@@ -22,7 +21,7 @@ from masterba.impl.agents import (
     write_code,
     write_e2e_tests,
 )
-from masterba.impl.causes import Cause, cause_lines, group_causes, signature
+from masterba.impl.causes import cause_lines, group_causes, signature
 from masterba.impl.code_gates import check_auth_contract, hashes, snapshot
 from masterba.impl.docker_sandbox import SandboxUnavailableError
 from masterba.impl.e2e_routes import app_routes, route_problems, route_table
@@ -44,36 +43,48 @@ from masterba.impl.workspace import (
     CODER,
     SECRET_TOKEN,
     change_problems,
-    files_view,
     workspace_files,
 )
 from masterba.impl.workspace import Role as WriteRole
 from masterba.models import Layer, Slice
 from masterba.models.enums import Level, TestResult
-from masterba.team.impl_loop import (
-    GREEN_STEPS,
+from masterba.team.impl_briefs import (
+    SYSTEM_FOCUS,
+    _budgeted,
+    _case_line,
+    _contexts_of,
+    _e2e_files,
+    _failing_files,
+    _owners,
+    _ranked_owners,
+    _Target,
+    _test_layer,
+    _under,
+    compile_brief,
+    e2e_brief,
+    history_block,
+    level_ids,
+    review_rules,
+    system_brief,
+)
+from masterba.team.impl_context import (
     MAX_ADVISORIES,
-    MAX_QUESTIONS,
-    MAX_TEST_FIXES,
     ImplContext,
     SliceStats,
+)
+from masterba.team.impl_loop import (
+    GREEN_STEPS,
+    MAX_QUESTIONS,
+    MAX_TEST_FIXES,
     _apply,
     _call,
-    _case_line,
-    _context_files,
-    _contexts_of,
-    _failing_files,
     _gates,
     _only_in_tests,
     _review,
     _SliceState,
     _Stop,
-    _test_layer,
     dangling_deletes,
-    decision_lines,
     failure_text,
-    named_files,
-    review_rules,
     run_step,
     shrunk_rewrites,
 )
@@ -83,16 +94,9 @@ from masterba.team.impl_loop import (
 from masterba.team.models import MessageType, TaskStatus
 
 E2E_WRITER = WriteRole("e2e-writer", tests_only=True)
-BASIC_PREFIX = "DOC-BASIC_DESIGN-"
 E2E_SUFFIX = ".e2e.ts"
-# Slices whose failing cases one fix attempt names (spec 44 10.13).
-SYSTEM_FOCUS = 2
 # Attempts beyond the limit while the code does not compile (spec 44 10.27).
 COMPILE_EXTRA = 2
-# Production characters one context may take of the system brief (spec 44 10.16).
-CONTEXT_BUDGET = 40_000
-# Production characters one of the other contexts may take (spec 44 10.18).
-OTHER_BUDGET = 15_000
 # The head of a failing case's message that the digest keeps (spec 44 10.37).
 CASE_DIGEST_CHARS = 700
 # The names an end-to-end test may read from the environment: `process.env.NAME`.
@@ -148,131 +152,6 @@ class SystemStats:
                 self.advisories.append(line)
 
 
-def level_ids(ctx: ImplContext, level: Level) -> list[str]:
-    return sorted(tc for tc, case in ctx.cases.items() if case.level is level)
-
-
-def _under(root: str, path: str) -> bool:
-    return path.startswith(root.rstrip("/") + "/")
-
-
-def _e2e_files(ctx: ImplContext) -> list[str]:
-    root = ctx.profile.workspace.e2e_root
-    return [p for p in workspace_files(ctx.workspace) if _under(root, p)]
-
-
-def _frontend_files(ctx: ImplContext) -> list[str]:
-    root = ctx.profile.workspace.frontend_root
-    return [
-        p
-        for p in workspace_files(ctx.workspace)
-        if _under(root, p) and layer_of(ctx.profile, p) is not Layer.TEST
-    ]
-
-
-API_COUNTERPARTS = 6
-_REQUEST_PATH = re.compile(r"""["'`](/[A-Za-z0-9_\-]+(?:/[A-Za-z0-9_\-:]+)*)""")
-_CLIENT_NAME = re.compile(r"api|client|auth|login", re.IGNORECASE)
-
-
-def _quoted(text: str, word: str) -> bool:
-    return f"'{word}" in text or f'"{word}' in text
-
-
-def api_counterparts(ctx: ImplContext, feedback: Sequence[str]) -> list[str]:
-    """Spec 44 10.30: backend files that serve the requests the screen code makes."""
-    front = _frontend_files(ctx)
-    named = set(named_files(ctx, feedback))
-    paths: list[tuple[str, str]] = []
-    for rel in front:
-        if rel not in named and not _CLIENT_NAME.search(rel):
-            continue
-        text = (ctx.workspace / rel).read_text(encoding="utf-8", errors="replace")
-        for hit in _REQUEST_PATH.findall(text):
-            parts = [x for x in hit.split("/") if x and not x.startswith(":")]
-            if parts:
-                paths.append((parts[0], parts[-1]))
-    if not paths:
-        return []
-    found: list[str] = []
-    for rel in workspace_files(ctx.workspace):
-        if rel in front or layer_of(ctx.profile, rel) is not Layer.INTERFACE:
-            continue
-        text = (ctx.workspace / rel).read_text(encoding="utf-8", errors="replace")
-        if any(_quoted(text, first) and _quoted(text, last) for first, last in paths):
-            found.append(rel)
-    return found[:API_COUNTERPARTS]
-
-
-def _screens(ctx: ImplContext) -> list[str]:
-    return [line for ref, line in ctx.design_lines.items() if ref.startswith(BASIC_PREFIX)]
-
-
-def _view(ctx: ImplContext, title: str, cases: Sequence[str], design: Sequence[str]) -> list[str]:
-    lines = [title, "", "<test_cases>"]
-    lines += [_case_line(ctx.cases[tc]) for tc in cases if tc in ctx.cases]
-    lines += ["</test_cases>", "", "<design>", *design, "</design>", ""]
-    lines += decision_lines(ctx)
-    lines += ["## Stack conventions", "", ctx.conventions, ""]
-    lines += ["## Workspace files", "", *workspace_files(ctx.workspace), ""]
-    return lines
-
-
-def e2e_brief(ctx: ImplContext, extra: Sequence[str] = ()) -> str:
-    """What the end-to-end writer sees: the ST cases, the screens and the frontend."""
-    lines = _view(ctx, "## System test cases (ST)", level_ids(ctx, Level.ST), _screens(ctx))
-    routes = route_table(ctx.workspace, ctx.profile, workspace_files(ctx.workspace))
-    if routes:  # spec 44 10.43: the routes and roles the test may call, from the code itself
-        lines += [
-            "## Routes of the application",
-            "",
-            "A test calls only these routes and signs in with an account whose role the route "
-            "names.",
-            "",
-            *routes,
-            "",
-        ]
-        keys = account_names(ctx.workspace, workspace_files(ctx.workspace))
-        if keys:  # spec 44 10.44: accounts of other roles, read from the environment
-            lines += [
-                "Accounts of other roles are read from the environment: "
-                f"{', '.join(keys)} (generated for each run; the application seeds them).",
-                "",
-            ]
-    config = [
-        p for p in workspace_files(ctx.workspace) if p.startswith("e2e/") and "/" not in p[4:]
-    ]
-    shown = [*_e2e_files(ctx), *config, *extra, *_frontend_files(ctx)]
-    lines += ["## File contents", "", files_view(ctx.workspace, shown)]
-    return "\n".join(lines)
-
-
-def _reached(ctx: ImplContext, verified: set[str]) -> set[str]:
-    """The design items that realize or refine what a case verifies, up to three links away."""
-    found = set(verified)
-    for _ in range(3):
-        more = {item for item, refs in ctx.links.items() if set(refs) & found} - found
-        if not more:
-            break
-        found |= more
-    return found
-
-
-def _owners(ctx: ImplContext, failing: Sequence[str]) -> list[Slice]:
-    """The slices of the failing cases: by test id, else through the trace links (10.18)."""
-    verified = {v for tc in failing if tc in ctx.cases for v in ctx.cases[tc].verifies}
-    reached = _reached(ctx, verified)
-    out: list[Slice] = []
-    for s in ctx.architecture.plan.slices:
-        if set(s.test_ids) & set(failing) or reached & set(s.design_refs):
-            out.append(s)
-            continue
-        texts = [ctx.design_lines.get(ref, "") for ref in s.design_refs]
-        if any(v in t for v in verified for t in texts):
-            out.append(s)
-    return out
-
-
 def _groups(ctx: ImplContext, failing: Sequence[str]) -> list[list[str]]:
     """The failing cases grouped by the test file that holds them; the rest form the last group."""
     groups: list[list[str]] = []
@@ -287,36 +166,10 @@ def _groups(ctx: ImplContext, failing: Sequence[str]) -> list[list[str]]:
     return [*groups, rest] if rest else groups
 
 
-# Cases of one cause that a brief shows in full (spec 47 section 6.1); the rest by id.
-SHOWN_CASES = 3
 # Cases of a cause that run before the whole of IT and ST (section 6.2).
 FIRST_CASES = 2
 # Fixes in a row without more passing cases that end the step (section 6.3).
 NO_GAIN_LIMIT = 2
-
-
-@dataclass(frozen=True)
-class _Target:
-    """What one fix is about: a cause and the cases it explains, or cases with no message."""
-
-    key: str
-    cases: tuple[str, ...]
-    cause: Cause | None = None
-
-    @property
-    def shown(self) -> tuple[str, ...]:
-        return self.cases[:SHOWN_CASES] if self.cause else self.cases
-
-    def note(self) -> str:
-        if self.cause is None:
-            return ""
-        rest = self.cases[SHOWN_CASES:]
-        text = f"One cause explains {len(self.cases)} failing case(s): {self.cause.example}"
-        if self.cause.signature.step == "setup":
-            text += "\nIt fails while the test prepares its data, before the case itself."
-        if rest:
-            text += f"\nThe same cause fails these cases, not shown here: {', '.join(rest)}"
-        return text
 
 
 def _target(ctx: ImplContext, stats: SystemStats, failing: Sequence[str]) -> _Target:
@@ -328,45 +181,6 @@ def _target(ctx: ImplContext, stats: SystemStats, failing: Sequence[str]) -> _Ta
     if not targets:
         return _Target("review", ())
     return min(targets, key=lambda t: stats.tried.get(t.key, 0))  # a tie keeps the order
-
-
-def _ranked_owners(ctx: ImplContext, cases: Sequence[str]) -> list[Slice]:
-    """The slices that own most of the cases first; a tie keeps the plan order."""
-    plan = ctx.architecture.plan.slices
-    score = {s.id: 0 for s in plan}
-    for tc in cases:
-        for s in _owners(ctx, [tc]):
-            score[s.id] += 1
-    return sorted((s for s in plan if score[s.id]), key=lambda s: -score[s.id])
-
-
-HISTORY_CHARS = 4000
-
-
-def history_block(ctx: ImplContext, before: dict[str, str]) -> str:
-    """Spec 44 10.28: what the system step has changed so far in production files."""
-    now = snapshot(ctx.workspace, workspace_files(ctx.workspace))
-    keep = {
-        p
-        for p in set(before) | set(now)
-        if before.get(p) != now.get(p) and layer_of(ctx.profile, p) is not Layer.TEST
-    }
-    if not keep:
-        return ""
-    diff, _ = diff_text(
-        {p: before[p] for p in keep if p in before},
-        {p: now[p] for p in keep if p in now},
-        HISTORY_CHARS,
-    )
-    return "\n".join(
-        [
-            "## What this step has changed so far",
-            "",
-            "Do not undo these changes unless they are the cause of the failure.",
-            "",
-            cut(diff, HISTORY_CHARS),
-        ]
-    )
 
 
 UNDONE_CHARS = 2500
@@ -402,117 +216,6 @@ def _remember(state: _SliceState, feedback: Sequence[str]) -> list[str]:
     if memory:
         extra += ["Earlier in this step (all of these must stay fixed):", *memory]
     return [*feedback, *extra]
-
-
-def compile_brief(ctx: ImplContext, feedback: Sequence[str]) -> str:
-    """Spec 44 10.27: what the coder sees while the code does not compile."""
-    lines = [
-        "## System step: the code does not compile",
-        "",
-        "Fix the compile errors below and nothing else. Do not rewrite a file that is not named;",
-        "call the functions and exports of the other files as they are.",
-        "",
-        *feedback,
-        "",
-        "## Stack conventions",
-        "",
-        ctx.conventions,
-        "",
-        "## Workspace files",
-        "",
-        *workspace_files(ctx.workspace),
-        "",
-        "## File contents",
-        "",
-    ]
-    shown = named_files(ctx, feedback) or _budgeted(
-        ctx,
-        [n for s in ctx.architecture.plan.slices for n in _contexts_of(ctx.architecture.model, s)],
-    )
-    return "\n".join([*lines, files_view(ctx.workspace, list(dict.fromkeys(shown)))])
-
-
-def system_brief(
-    ctx: ImplContext,
-    target: _Target,
-    unit_output: str = "",
-    feedback: Sequence[str] = (),
-    digest: Sequence[str] = (),
-) -> str:
-    """What the coder sees to fix failing IT or ST cases: their slices, tests and screens."""
-    named = target.shown
-    focus = _ranked_owners(ctx, target.cases)[:SYSTEM_FOCUS]
-    design = [ctx.design_lines.get(ref, ref) for s in focus for ref in s.design_refs]
-    if any(tc.startswith("TC-ST-") for tc in named):
-        design += _screens(ctx)
-    title = (
-        "## System step\n\nEvery slice is green, but these integration (IT) or system (ST) "
-        "cases fail against the running system. Change the production code until they pass; "
-        "the unit tests must stay green. If the test of a failing case itself breaks the design "
-        "or an access rule (for example a token without a claim the design requires), do not "
-        "loosen the production code: ask the test writer through a question that names the test id."
-    )
-    if target.note():
-        title += f"\n\n{target.note()}"
-    if unit_output:
-        title += f"\n\nUnit cases that already fail, with the runner output:\n{unit_output}"
-    lines = _view(ctx, title, named, list(dict.fromkeys(design)))
-    if digest:  # spec 44 10.37: the message of every case of this group, from the report
-        lines += ["## What each of these cases reported", "", *digest, ""]
-    tests = [
-        p
-        for p in _test_layer(ctx)
-        if set(tc_ids_in((ctx.workspace / p).read_text(encoding="utf-8", errors="replace")))
-        & set(named)
-    ]
-    names = list(dict.fromkeys(n for s in focus for n in _contexts_of(ctx.architecture.model, s)))
-    production = _budgeted(ctx, names)
-    others = [
-        n
-        for s in ctx.architecture.plan.slices
-        for n in _contexts_of(ctx.architecture.model, s)
-        if n not in names
-    ]
-    rest = _budgeted(ctx, list(dict.fromkeys(others)), OTHER_BUDGET)
-    counterparts = (
-        api_counterparts(ctx, feedback) if any(tc.startswith("TC-ST-") for tc in named) else []
-    )
-    shown = [
-        *named_files(ctx, feedback),
-        *counterparts,
-        *production,
-        *tests,
-        *rest,
-        *_frontend_files(ctx),
-    ]
-    lines += ["## File contents", "", files_view(ctx.workspace, list(dict.fromkeys(shown)))]
-    return "\n".join(lines)
-
-
-_LAYER_ORDER = (Layer.INTERFACE, Layer.INFRASTRUCTURE, Layer.APPLICATION, Layer.DOMAIN)
-
-
-def _layer_rank(ctx: ImplContext, path: str) -> int:
-    """Spec 44 10.17: interface and infrastructure first, where system failures live."""
-    layer = layer_of(ctx.profile, path)
-    return _LAYER_ORDER.index(layer) if layer in _LAYER_ORDER else len(_LAYER_ORDER)
-
-
-def _budgeted(ctx: ImplContext, names: Sequence[str], budget: int = CONTEXT_BUDGET) -> list[str]:
-    """Production files of each context in turn, each within CONTEXT_BUDGET (spec 44 10.16)."""
-    taken: dict[str, None] = {}
-    for name in names:
-        used = 0
-        files = sorted(_context_files(ctx, [name], tests=False), key=lambda p: _layer_rank(ctx, p))
-        for path in files:
-            if path in taken or is_junk(path) or PurePosixPath(path).name.startswith("."):
-                continue
-            size = len((ctx.workspace / path).read_text(encoding="utf-8", errors="replace"))
-            if used + size > budget:
-                continue
-            used += size
-            taken[path] = None
-    return list(taken)
 
 
 _RAW_TEST_IMPORT = re.compile(r"import\s*\{([^}]*)\}\s*from\s*['\"]@playwright/test['\"];?")
@@ -1487,6 +1190,7 @@ def system_stats_from(data: dict[str, Any] | None) -> SystemStats:
 
 
 __all__ = [
+    "_owners",
     "SystemStats",
     "e2e_brief",
     "level_ids",

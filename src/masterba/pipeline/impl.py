@@ -78,11 +78,9 @@ from masterba.pipeline.stage import Resume, document_exists
 from masterba.rendering.project import render_to_project
 from masterba.review.gates import ReviewError, phase_state
 from masterba.team import RecordingLLM, ResumeError, Team
+from masterba.team.impl_context import ChangeBrief, ImplContext, SliceStats
 from masterba.team.impl_loop import (
-    ChangeBrief,
-    ImplContext,
     ImplProgress,
-    SliceStats,
     progress_of,
     run_slices,
     stats_from,
