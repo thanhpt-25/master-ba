@@ -67,7 +67,13 @@ def test_the_command_has_no_tools_and_the_schema(monkeypatch: pytest.MonkeyPatch
     assert json.loads(args[args.index("--json-schema") + 1]) == BrdDraft.model_json_schema()
     assert args[args.index("--system-prompt") + 1] == "SYS"
     assert args[args.index("--tools") + 1] == ""
-    for flag in ("--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands"):
+    flags = (
+        "--no-session-persistence",
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+        "--safe-mode",
+    )
+    for flag in flags:
         assert flag in args
     assert (stdin, timeout) == ("USER", 42)
     assert result.value == DRAFT
