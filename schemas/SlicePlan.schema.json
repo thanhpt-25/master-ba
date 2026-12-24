@@ -60,6 +60,14 @@
   "additionalProperties": false,
   "description": "The order of the TDD work; a slice may depend only on earlier slices.",
   "properties": {
+    "first_path": {
+      "items": {
+        "pattern": "^SL-\\d{2}$",
+        "type": "string"
+      },
+      "title": "First Path",
+      "type": "array"
+    },
     "slices": {
       "items": {
         "$ref": "#/$defs/Slice"

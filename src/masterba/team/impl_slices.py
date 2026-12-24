@@ -4,6 +4,7 @@ from masterba.impl.code_gates import hashes, snapshot
 from masterba.impl.workspace import workspace_files
 from masterba.team.impl_briefs import _is_redo, _test_layer
 from masterba.team.impl_context import ImplContext, SliceStats
+from masterba.team.impl_early import early_cases, path_is_open, run_again, run_first_path
 from masterba.team.impl_loop import _green, _red, _refactor, _SliceState, _Stop, _ut_ids
 from masterba.team.models import MessageType, TaskStatus
 
@@ -13,6 +14,11 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
     team = ctx.team
     required: list[str] = []
     for item in ctx.architecture.plan.slices:
+        try:
+            if path_is_open(ctx, done):
+                run_first_path(ctx, done, required)
+        except _Stop as stop:
+            return [str(stop)]
         if item.id in done:
             required += _ut_ids(item, ctx.cases)
             continue
@@ -45,13 +51,19 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
                     else "The tests of this slice fail; write the code that makes them pass."
                 ],
             )
+            passed = early_cases(ctx, item, stats, state, required, done)
             team.set_status(code_task, TaskStatus.DONE)
             team.set_status(review_task, TaskStatus.IN_PROGRESS)
+            code = snapshot(ctx.workspace, workspace_files(ctx.workspace))
             _refactor(ctx, item, stats, state, required, advisories)
+            if snapshot(ctx.workspace, workspace_files(ctx.workspace)) != code:
+                run_again(ctx, stats, passed)
         except _Stop as stop:
             return [str(stop)]
         team.set_status(review_task, TaskStatus.DONE)
         done.append(item.id)
+        if item.id in ctx.architecture.plan.first_path:
+            ctx.smoke = False  # built now, or again for a DR
         ctx.checkpoint(item, ctx.stats)
         upgraded = f", upgraded: {', '.join(stats.upgraded)}" if stats.upgraded else ""
         team.post(
@@ -63,6 +75,11 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
             f"{stats.review_rounds} review(s){upgraded}",
         )
         team.emit(f"{team.run_id} {item.id}: green")
+    try:
+        if path_is_open(ctx, done):
+            run_first_path(ctx, done, required)
+    except _Stop as stop:
+        return [str(stop)]
     return []
 
 

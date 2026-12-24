@@ -908,6 +908,8 @@ class ImplProgress(FrozenModel):
     replanned: list[SliceId] = Field(default_factory=list)
     # Spec 47 section 4: the design readiness review; None when the run had none.
     readiness: Readiness | None = None
+    # Spec 47 section 5.3: the smoke case of the first path passed.
+    smoke: bool = False
 
 
 def progress_of(
@@ -928,6 +930,7 @@ def progress_of(
         change=ctx.change.to_json() if ctx and ctx.change else {},
         replanned=list(ctx.replanned) if ctx else [],
         readiness=ctx.readiness if ctx else None,
+        smoke=ctx.smoke if ctx else False,
     )
 
 

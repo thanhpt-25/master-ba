@@ -39,7 +39,12 @@ Return your result only by calling the `submit_architecture` tool. Do not write 
    in `left_out` with a reason, such as the login screen the scaffold already has): give a screen
    to the slice that owns the API or use case it calls, so that it is built with it.
 6. Every `TC-UT-` and `TC-IT-` case is in **exactly one** slice's `test_ids`: the slice whose
-   code it tests. `TC-ST-` cases are never in a slice; they run end to end after the last slice.
+   code it tests. `TC-ST-` cases are never in a slice; they run end to end once the
+   slices they need are done.
 7. A slice's `elements` lists the keys of the domain elements it builds or changes.
+8. `first_path` lists the positions of the slices to build first: sign-in when the scaffold does
+   not have all of it, the accounts of the roles, and **one** screen that shows data. Name as few
+   as possible. They are built and tried end to end before the other slices, so a system no one
+   can sign in to is found at once. What they depend on is added for you.
 
 Keep the model small: no element that no design item asks for.

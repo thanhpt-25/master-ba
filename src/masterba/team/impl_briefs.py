@@ -647,33 +647,76 @@ def _view(
     return [*lines, *decision_lines(ctx, items, cases)]
 
 
+def _route_lines(ctx: ImplContext) -> list[str]:
+    """Spec 44 10.43: the routes and roles a test may call, from the code itself."""
+    routes = route_table(ctx.workspace, ctx.profile, workspace_files(ctx.workspace))
+    if not routes:
+        return []
+    lines = [
+        "## Routes of the application",
+        "",
+        "A test calls only these routes and signs in with an account whose role the route names.",
+        "",
+        *routes,
+        "",
+    ]
+    keys = account_names(ctx.workspace, workspace_files(ctx.workspace))
+    if keys:  # spec 44 10.44: accounts of other roles, read from the environment
+        lines += [
+            "Accounts of other roles are read from the environment: "
+            f"{', '.join(keys)} (generated for each run; the application seeds them).",
+            "",
+        ]
+    return lines
+
+
+def _e2e_config(ctx: ImplContext) -> list[str]:
+    return [p for p in workspace_files(ctx.workspace) if p.startswith("e2e/") and "/" not in p[4:]]
+
+
 def e2e_brief(ctx: ImplContext, extra: Sequence[str] = ()) -> str:
     """What the end-to-end writer sees: the ST cases, the screens and the frontend."""
     lines = _view(ctx, "## System test cases (ST)", level_ids(ctx, Level.ST), _screens(ctx))
     lines += [STABLE_END, "", "## Workspace files", "", *file_list(ctx), ""]
-    routes = route_table(ctx.workspace, ctx.profile, workspace_files(ctx.workspace))
-    if routes:  # spec 44 10.43: the routes and roles the test may call, from the code itself
-        lines += [
-            "## Routes of the application",
-            "",
-            "A test calls only these routes and signs in with an account whose role the route "
-            "names.",
-            "",
-            *routes,
-            "",
-        ]
-        keys = account_names(ctx.workspace, workspace_files(ctx.workspace))
-        if keys:  # spec 44 10.44: accounts of other roles, read from the environment
-            lines += [
-                "Accounts of other roles are read from the environment: "
-                f"{', '.join(keys)} (generated for each run; the application seeds them).",
-                "",
-            ]
-    config = [
-        p for p in workspace_files(ctx.workspace) if p.startswith("e2e/") and "/" not in p[4:]
-    ]
-    shown = [*_e2e_files(ctx), *config, *extra, *_frontend_files(ctx)]
+    lines += _route_lines(ctx)
+    shown = [*_e2e_files(ctx), *_e2e_config(ctx), *extra, *_frontend_files(ctx)]
     lines += ["## File contents", "", files_view(ctx.workspace, shown)]
+    return "\n".join(lines)
+
+
+# The smoke case of the first path (spec 47 section 5.3): an id no test specification uses.
+SMOKE_ID = "TC-ST-0000"
+SMOKE_TEXT = f"""## Smoke case
+
+Write one test named `{SMOKE_ID} ...` in a file of its own. It proves that the system can be used
+at all, and every later test builds on it:
+
+1. Sign in through the login screen with every account the environment gives, one per role.
+2. Create the start data the later system tests need (such as the first master data and the
+   first account of each role), as far as the routes below can do it already, each with an
+   account whose role the route names. Do not test what does not exist yet.
+
+Put the sign-in and the creation of data in helper functions of a shared file whose name does not
+end in `.e2e.ts`; the tests written later import them."""
+
+
+def early_e2e_brief(ctx: ImplContext, cases: Sequence[str], items: Sequence[Slice]) -> str:
+    """The end-to-end writer's brief for some cases and the slices they belong to (section 5)."""
+    refs = {r for s in items for r in s.design_refs}
+    refs |= {up for r in refs for up in ctx.links.get(r, ())}
+    design = [line for ref, line in ctx.design_lines.items() if ref in refs]
+    lines = _view(ctx, "## System test cases (ST) to write now", cases, design, items)
+    if SMOKE_ID in cases:
+        lines += [SMOKE_TEXT, ""]
+    lines += [STABLE_END, "", "## Workspace files", "", *file_list(ctx), "", *_route_lines(ctx)]
+    e2e = _e2e_files(ctx)
+    holding = [p for p in e2e if set(tc_ids_in(_source(ctx, p))) & {*cases, SMOKE_ID}]
+    helpers = [p for p in e2e if not p.endswith(".e2e.ts")]
+    base = [p for p in workspace_files(ctx.workspace) if p.startswith("e2e/support/")]
+    front = set(_frontend_files(ctx))
+    near = [p for s in items for p in [*_traced(ctx, s), *_wiring(ctx, s, True)] if p in front]
+    shown = [*helpers, *holding, *base, *_e2e_config(ctx), *near]
+    lines += ["## File contents", "", files_view(ctx.workspace, list(dict.fromkeys(shown)))]
     return "\n".join(lines)
 
 

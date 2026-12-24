@@ -61,6 +61,8 @@ class LeftOut(FrozenModel):
 class ArchitectDraft(FrozenModel):
     contexts: list[DraftContext] = Field(min_length=1)
     slices: list[DraftSlice] = Field(min_length=1)
+    # 1-based positions of the slices to build and prove first (spec 47 section 5.1)
+    first_path: list[int] = Field(default_factory=list)
     left_out: list[LeftOut] = Field(default_factory=list)
 
 

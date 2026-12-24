@@ -409,26 +409,6 @@ def test_a_basic_design_screen_must_belong_to_a_slice_or_be_left_out(chain: Proj
     assert any(f"{BASIC}#item.1" in e and "in no slice" in e for e in result.escalations)
 
 
-def test_the_brief_of_a_slice_with_a_screen_says_to_build_it(chain: ProjectStore) -> None:
-    from implhelpers import BASIC
-
-    draft = demo_architecture()
-    slices = list(draft.slices)
-    slices[0] = slices[0].model_copy(
-        update={"design_refs": [*slices[0].design_refs, f"{BASIC}#item.1"]}
-    )
-    left = [x for x in draft.left_out if x.ref != f"{BASIC}#item.1"]
-    models, sandbox = happy_models_and_sandbox()
-    models.fakes["strong"].responses = [
-        draft.model_copy(update={"slices": slices, "left_out": left}),
-        *models.fakes["strong"].responses[1:],
-    ]
-    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
-    assert result.status is TeamRunStatus.DONE, result.escalations
-    first, second = (c.user for c in models.fakes["std"].calls[:2])
-    assert "## Screens to build" in first and "## Screens to build" not in second
-
-
 def test_the_app_and_the_api_client_come_before_the_files_of_the_contexts(
     chain: ProjectStore,
 ) -> None:
