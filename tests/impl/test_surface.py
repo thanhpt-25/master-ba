@@ -127,3 +127,22 @@ def test_every_scaffold_file_has_a_surface_that_is_much_shorter() -> None:
         full += len(source)
         shown += len(text)
     assert shown < full * 0.5
+
+
+def test_a_class_head_wrapped_over_lines_is_read() -> None:
+    """prettier puts the `{` of a long `implements` on a line of its own."""
+    shown = surface(
+        "backend/src/a/x.ts",
+        "@Injectable()\n"
+        "export class TypeOrmUserRepository\n"
+        "  implements\n"
+        "    EntitySubscriberInterface<UserRecord>,\n"
+        "    OnModuleInit\n"
+        "{\n"
+        "  constructor(@InjectRepository(UserRecord) private readonly rows: Rows) {}\n"
+        "  onModuleInit(): void {\n    this.secret();\n  }\n"
+        "}\n",
+    )
+    assert shown is not None
+    assert "OnModuleInit" in shown and "onModuleInit(): void;" in shown
+    assert "this.secret" not in shown

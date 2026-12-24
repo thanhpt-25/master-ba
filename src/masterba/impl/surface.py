@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 VALUE_CHARS = 400  # the initial value of a constant is cut here
 
-_TS_START = re.compile(r"[^\s})\]|&?:.=,;]")
+_TS_START = re.compile(r"[^\s{})\]|&?:.=,;]")  # a `{` alone opens the body of a wrapped head
 _TS_KIND = re.compile(
     r"(?P<export>export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?"
     r"(?P<kind>class|interface|type|enum|const\s+enum|function|const|let|var)\b"

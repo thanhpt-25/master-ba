@@ -31,49 +31,66 @@ from masterba.models.enums import Level
 from masterba.team.impl_context import ImplContext
 
 # Spec 44 10.16: the decisions block of a brief is cut here (characters).
-DECISION_LIMIT = 30_000  # questions of the coder to the test writer per slice
+DECISION_LIMIT = 30_000
+# The same for a brief about some slices, the closest decisions first (spec 47 section 6.4).
+NEAR_DECISIONS = 6_000
 
 
-def _decision_refs(ctx: ImplContext, item: Slice) -> set[str]:
-    """What a decision may name to concern this slice: its items, their sources, its cases."""
-    refs = {*item.design_refs, *item.domain_refs, *item.test_ids}
-    todo = list(item.design_refs)
-    while todo:
-        for up in ctx.links.get(todo.pop(), ()):
-            if up not in refs:
-                refs.add(up)
+def _distances(ctx: ImplContext, refs: Collection[str]) -> dict[str, int]:
+    """The items a decision may name to concern these, by the trace links between them."""
+    found = dict.fromkeys(refs, 0)
+    todo = list(found)
+    for ref in todo:  # grows while it is read: nearest first
+        for up in ctx.links.get(ref, ()):
+            if up not in found:
+                found[up] = found[ref] + 1
                 todo.append(up)
-    return refs
+    return found
 
 
-def decision_lines(ctx: ImplContext, item: Slice | None = None) -> list[str]:
+def decision_lines(
+    ctx: ImplContext, items: Sequence[Slice] = (), cases: Sequence[str] = ()
+) -> list[str]:
     """The block of decisions in force for a brief (spec 44 10.16); empty without any.
 
-    For a slice, a decision that names only items of other slices is counted, not shown.
+    For some slices the closest decisions come first, and what concerns only other parts of
+    the design or has no room is counted, not shown.
     """
     if not ctx.decisions:
         return []
-    out = [
+    lines = list(ctx.decisions)
+    limit = DECISION_LIMIT
+    if items:
+        refs = {r for s in items for r in (*s.design_refs, *s.domain_refs, *s.test_ids)}
+        near = _distances(ctx, refs | set(cases))
+        far = len(near) + 1  # a decision that names no item comes after every named one
+        rank: dict[str, int] = {}
+        for line in lines:
+            about = ctx.decision_items.get(line.split(":", 1)[0], ())
+            hits = [near[ref] for ref in about if ref in near]
+            if hits or not about:
+                rank[line] = min(hits, default=far)
+        lines = sorted(rank, key=lambda line: rank[line])  # stable: the newest stays first
+        limit = NEAR_DECISIONS
+    shown: list[str] = []
+    used = 0
+    for line in lines:
+        used += len(line)
+        if used > limit:
+            break
+        shown.append(f"- {line}")
+    left = len(ctx.decisions) - len(shown)
+    if left:
+        shown.append(f"- ({left} more decision(s), about other or more distant items)")
+    return [
         "## Decisions in force",
         "",
-        "A decision wins over the Basic Design when the two differ. Keep what it says.",
+        "A decision wins over the Basic Design when the two differ, and a decision with a higher",
+        "number over one with a lower number. Keep what it says.",
+        "",
+        *shown,
         "",
     ]
-    refs = _decision_refs(ctx, item) if item else set()
-    used = 0
-    skipped = 0
-    for line in ctx.decisions:
-        about = ctx.decision_items.get(line.split(":", 1)[0], ())
-        if item and about and not refs & set(about):
-            skipped += 1
-            continue
-        if used + len(line) > DECISION_LIMIT:
-            break
-        used += len(line)
-        out.append(f"- {line}")
-    if skipped:
-        out.append(f"- ({skipped} more decision(s) concern other parts of the design only)")
-    return [*out, ""]
 
 
 def _contexts_of(model: DomainModel, item: Slice) -> list[str]:
@@ -129,8 +146,8 @@ def _case_line(case: TestCaseItem) -> str:
     )
 
 
-# Characters of the files a brief shows in full without an error naming them, and of the public
-# surfaces around them (spec 47 section 6.4).
+# Characters of the files a brief shows in full and of the public surfaces around them (spec 47
+# section 6.4); a retry has half of each.
 FULL_BUDGET = 40_000
 SURFACE_BUDGET = 20_000
 # Files one question may ask for.
@@ -165,12 +182,16 @@ def shown_files(
     full: Sequence[str],
     around: Sequence[str],
     budget: int = FULL_BUDGET,
+    room: int = SURFACE_BUDGET,
 ) -> tuple[list[str], frozenset[str]]:
-    """The file part of a brief: `must` and what fits of `full` in full, `around` as surface."""
+    """The file part of a brief: `must` and what fits of `full` in full, `around` as surface.
+
+    `must` is always shown, but it takes from the same budget as `full`.
+    """
     files = set(workspace_files(ctx.workspace))
     chosen = [p for p in dict.fromkeys(must) if p in files]
-    named: list[str] = []  # known to matter, but over a budget
-    used = 0
+    named: list[str] = []  # known to matter, but over the budget
+    used = sum(len(_source(ctx, p)) for p in chosen)
     for path in dict.fromkeys(full):
         if path not in files or path in chosen:
             continue
@@ -181,7 +202,6 @@ def shown_files(
         used += size
         chosen.append(path)
     blocks: list[str] = []
-    room = SURFACE_BUDGET
     # what had no room in full is worth its surface before the rest
     for path in dict.fromkeys([*named, *around]):
         if path not in files or path in chosen:
@@ -193,8 +213,6 @@ def shown_files(
             continue
         block = f'<surface path="{path}">\n{text}\n</surface>'
         if len(block) > room:
-            if path not in named:
-                named.append(path)
             continue
         room -= len(block)
         blocks.append(block)
@@ -330,7 +348,8 @@ def slice_brief(
         ]
     near = imports_of(ctx, list(dict.fromkeys([*must, *full])))
     around = near if retry and near else [*near, *_around(ctx, item)]
-    shown, names = shown_files(ctx, must, full, around)
+    part = 2 if retry else 1
+    shown, names = shown_files(ctx, must, full, around, FULL_BUDGET // part, SURFACE_BUDGET // part)
     return Brief("\n".join([*lines, *shown]), names)
 
 
@@ -358,7 +377,7 @@ def slice_view(ctx: ImplContext, item: Slice) -> list[str]:
     lines += [_case_line(ctx.cases[tc]) for tc in item.test_ids if tc in ctx.cases]
     lines += ["</test_cases>", ""]
     lines += _change_lines(ctx, item)
-    return [*lines, *decision_lines(ctx, item)]
+    return [*lines, *decision_lines(ctx, [item])]
 
 
 def wanted_files(ctx: ImplContext, changes: FileChanges, full: Collection[str]) -> list[str]:
@@ -547,7 +566,7 @@ BASIC_PREFIX = "DOC-BASIC_DESIGN-"
 # Slices whose failing cases one fix attempt names (spec 44 10.13).
 SYSTEM_FOCUS = 2
 # Characters of production files and failing tests in full in a system brief (spec 47 6.4).
-SYSTEM_BUDGET = 60_000
+SYSTEM_BUDGET = 40_000
 # Production characters one context may take of the system brief (spec 44 10.16).
 CONTEXT_BUDGET = 40_000
 # Production characters one of the other contexts may take (spec 44 10.18).
@@ -614,12 +633,18 @@ def _screens(ctx: ImplContext) -> list[str]:
     return [line for ref, line in ctx.design_lines.items() if ref.startswith(BASIC_PREFIX)]
 
 
-def _view(ctx: ImplContext, title: str, cases: Sequence[str], design: Sequence[str]) -> list[str]:
+def _view(
+    ctx: ImplContext,
+    title: str,
+    cases: Sequence[str],
+    design: Sequence[str],
+    items: Sequence[Slice] = (),
+) -> list[str]:
     """The cases, the design and the decisions of a system brief."""
     lines = [title, "", "<test_cases>"]
     lines += [_case_line(ctx.cases[tc]) for tc in cases if tc in ctx.cases]
     lines += ["</test_cases>", "", "<design>", *design, "</design>", ""]
-    return [*lines, *decision_lines(ctx)]
+    return [*lines, *decision_lines(ctx, items, cases)]
 
 
 def e2e_brief(ctx: ImplContext, extra: Sequence[str] = ()) -> str:
@@ -802,7 +827,7 @@ def system_brief(
         title += f"\n\n{target.note()}"
     if unit_output:
         title += f"\n\nUnit cases that already fail, with the runner output:\n{unit_output}"
-    lines = [STABLE_END, *_view(ctx, title, named, list(dict.fromkeys(design)))]
+    lines = [STABLE_END, *_view(ctx, title, named, list(dict.fromkeys(design)), focus)]
     lines += ["## Workspace files", "", *file_list(ctx), ""]
     if digest:  # spec 44 10.37: the message of every case of this group, from the report
         lines += ["## What each of these cases reported", "", *digest, ""]
@@ -822,8 +847,8 @@ def system_brief(
             [p for p in paths if p not in frontend] for paths in (errors, production, rest)
         )
         frontend = []
-    must = [*needs, *errors, *counterparts]
-    around = [*neighbours(ctx, [*feedback, *digest]), *rest, *frontend]
+    must = [*needs, *errors]
+    around = [*counterparts, *neighbours(ctx, [*feedback, *digest]), *rest, *frontend]
     shown, full = shown_files(ctx, must, [*tests, *production], around, SYSTEM_BUDGET)
     return Brief("\n".join([*lines, *shown]), full)
 

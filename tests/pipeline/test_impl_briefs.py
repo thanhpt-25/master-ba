@@ -145,10 +145,40 @@ def test_a_decision_about_another_slice_is_counted_not_shown(tmp_path: Path) -> 
         links={"D#item.1": ("B#item.1",), "B#item.1": ("SRS#item.1",)},
     )
     item = cast(Any, SimpleNamespace(design_refs=["D#item.1"], domain_refs=[], test_ids=[]))
-    text = "\n".join(decision_lines(ctx, item))
+    text = "\n".join(decision_lines(ctx, [item]))
     assert "DR-0002" in text and "DR-0001" in text and "DR-0003" not in text
     assert "1 more decision(s)" in text
     assert "DR-0003" in "\n".join(decision_lines(ctx))
+
+
+def test_the_closest_decisions_come_first_and_the_rest_is_counted(tmp_path: Path) -> None:
+    ctx = fake_ctx(
+        tmp_path,
+        decisions=(
+            "DR-0004: general",
+            "DR-0003: far " + "x" * 5_060,
+            "DR-0002: near " + "x" * 900,
+            "DR-0001: own",
+        ),
+        decision_items={
+            "DR-0003": ("SRS#item.1",),
+            "DR-0002": ("B#item.1",),
+            "DR-0001": ("TC-UT-0001",),
+        },
+        links={"D#item.1": ("B#item.1",), "B#item.1": ("SRS#item.1",)},
+    )
+    item = SimpleNamespace(design_refs=["D#item.1"], domain_refs=[], test_ids=["TC-UT-0001"])
+    lines = [x[:9] for x in decision_lines(ctx, cast(Any, [item])) if x.startswith("- ")]
+    assert lines == ["- DR-0001", "- DR-0002", "- DR-0003", "- (1 more "]
+
+
+def test_the_files_an_error_names_use_the_budget_too(tmp_path: Path) -> None:
+    for name in ("named", "other"):
+        write(tmp_path, f"backend/src/a/{name}.ts", "export const a = 1;\n" + "x" * 600)
+    ctx = fake_ctx(tmp_path)
+    paths = ["backend/src/a/named.ts", "backend/src/a/other.ts"]
+    lines, full = shown_files(ctx, paths[:1], paths[1:], [], budget=1_000)
+    assert full == {paths[0]}
 
 
 def test_the_files_are_listed_by_folder(tmp_path: Path) -> None:
