@@ -622,6 +622,7 @@ def _without_lost_dr(
     progress = progress.model_copy(
         update={
             "change": {},
+            "green": {},
             "done": [s.id for s in slices if s.id in built],
             "readiness": readiness and readiness.model_copy(update={"settled": False}),
         }
@@ -857,6 +858,7 @@ def run_impl(
             f"contexts, {len(architecture.plan.slices)} slices)",
         )
     done, stats = stats_from(saved.get("progress"))
+    green = dict(saved_progress.green)
     brief: ChangeBrief | None = None
     if change is not None and not saved:
         done = [i.id for i in architecture.plan.slices if i.id not in change.affected]
@@ -864,9 +866,12 @@ def run_impl(
             change.changed_tests, change.notes, frozenset(change.affected), from_dr or ""
         )
     elif stopped is not None and change is not None:
-        redo = frozenset(set(done) & set(change.affected))
+        built = {*done, str(green.get("slice", ""))}  # a stop may have left one more green
+        redo = frozenset(built & set(change.affected))
         done = [i for i in done if i not in change.affected]
         brief = ChangeBrief(change.changed_tests, change.notes, redo, from_dr or "")
+        if green.get("slice") in redo:
+            green = {}
     elif saved_progress.change:
         brief = ChangeBrief.from_json(saved_progress.change)
     elif change is not None:  # a DR run resumed from before the change was kept in the checkpoint
@@ -882,6 +887,7 @@ def run_impl(
     if split is not None:
         if resume is None or split.slice_id in done:
             raise InvalidDocumentError(f"{split.slice_id} can only be re-planned on a resume")
+        green = {}
         plan, reasons = _split(
             team,
             ledger,
@@ -944,6 +950,7 @@ def run_impl(
         replanned=replanned,
         readiness=readiness,
         smoke=saved_progress.smoke,
+        green=green,
         calls=ledger,
     )
     save(progress_of(done, stats, system.as_dict(), system_done, context))

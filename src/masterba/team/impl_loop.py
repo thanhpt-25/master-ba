@@ -131,6 +131,8 @@ class _SliceState:
     tested: bool = False
     checked: dict[str, str] | None = None
     best: dict[str, str] | None = None
+    # spec 47 section 5.2: the workspace when the slice was last green
+    green: dict[str, str] | None = None
 
 
 class _Stop(Exception):
@@ -355,6 +357,12 @@ def _unnamed_test_files(ctx: ImplContext, item: Slice, files: Sequence[str]) -> 
     return out
 
 
+def _holding(ctx: ImplContext, cases: Sequence[str]) -> dict[str, list[str]]:
+    """The test files that hold these cases, with the cases of each."""
+    found = {p: sorted(set(cases) & tests_naming(ctx.workspace, [p])) for p in _test_layer(ctx)}
+    return {p: tcs for p, tcs in found.items() if tcs and is_test_file(p)}
+
+
 def _test_brief(
     ctx: ImplContext, item: Slice, seen: Sequence[str], retry: bool, needs: Sequence[str]
 ) -> Brief:
@@ -418,6 +426,7 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
     written: list[str] = []
     feedback: list[str] = []
     last_built: frozenset[str] = frozenset()
+    old = _holding(ctx, wanted) if _is_redo(ctx, item) else {}
     for attempt in range(1, ctx.max_attempts + 1):
         stats.red_attempts = attempt
         upgraded = attempt > UPGRADE_AFTER
@@ -444,6 +453,15 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
         named = tests_naming(ctx.workspace, written)
         problems += [f"{tc} has no test named after it" for tc in wanted if tc not in named]
         problems += _unnamed_test_files(ctx, item, touched)
+        if not problems:
+            left = {p: tcs for p, tcs in old.items() if p not in written}
+            old = {}  # said once: the writer may find that the old test still holds
+            problems = [
+                f"{path} already tests {', '.join(tcs)}, whose case changed, and you left it as "
+                "it was: correct it there, or take the case out of it"
+                for path, tcs in left.items()
+                if (ctx.workspace / path).is_file()
+            ]
         if not problems:
             result = run_step(ctx, SandboxStep.TEST_UNIT)
             team.log("red-run", failure_text(result))
@@ -945,6 +963,8 @@ class ImplProgress(FrozenModel):
     readiness: Readiness | None = None
     # Spec 47 section 5.3: the smoke case of the first path passed.
     smoke: bool = False
+    # Spec 47 section 5.2: the slice a stop left green (`ImplContext.green`), or empty.
+    green: dict[str, Any] = Field(default_factory=dict)
 
 
 def progress_of(
@@ -966,6 +986,7 @@ def progress_of(
         replanned=list(ctx.replanned) if ctx else [],
         readiness=ctx.readiness if ctx else None,
         smoke=ctx.smoke if ctx else False,
+        green=dict(ctx.green) if ctx else {},
     )
 
 

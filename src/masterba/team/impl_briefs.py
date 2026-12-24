@@ -20,11 +20,7 @@ from masterba.impl.review import (
 from masterba.impl.sandbox import cut, tc_ids_in
 from masterba.impl.surface import surface
 from masterba.impl.test_accounts import account_names
-from masterba.impl.workspace import (
-    files_view,
-    scan_workspace,
-    workspace_files,
-)
+from masterba.impl.workspace import files_view, scan_workspace, tests_naming, workspace_files
 from masterba.llm.base import STABLE_END
 from masterba.models import DomainModel, Layer, Slice, TestCaseItem
 from masterba.models.enums import Level
@@ -558,6 +554,12 @@ def _change_lines(ctx: ImplContext, item: Slice) -> list[str]:
     out.append("Change the code and tests to match; keep everything that did not change.")
     if tests:
         out.append(f"Test cases to update or add: {', '.join(tests)}")
+        held = [p for p in _test_layer(ctx) if set(tests) & tests_naming(ctx.workspace, [p])]
+        if held:
+            out.append(
+                "These files already test them; correct the tests there and do not write a second "
+                f"test of the same case: {', '.join(held)}"
+            )
     return [*out, *lines, ""]
 
 

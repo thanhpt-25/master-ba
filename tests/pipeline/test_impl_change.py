@@ -157,6 +157,25 @@ def test_a_dr_re_runs_only_the_slices_it_affects(chain: ProjectStore) -> None:
         run_impl(chain, models.picker(), FakeSandbox(), from_dr="DR-0001")
 
 
+def test_a_changed_case_is_corrected_in_the_file_that_holds_it(chain: ProjectStore) -> None:
+    """RUN-0025: a second file for the changed case left the old test, which then failed."""
+    first_run(chain)
+    change_password_reset(chain)
+    propagated_dr(chain)
+    old = slice_tests(2).files[0]
+    beside = FileChanges(
+        files=[FileWrite(path=old.path.replace(".spec.ts", ".new.spec.ts"), content=old.content)]
+    )
+    models = Models(strong=[OK, OK], std=[code_for(2)], light=[beside, slice_tests(2), e2e_tests()])
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, passed=ut(1, 3), failed=ut(2)), *green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, from_dr="DR-0001")
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    asked, back = (c.user for c in models.fakes["light"].calls[:2])
+    assert f"do not write a second test of the same case: {old.path}" in asked
+    assert f"{old.path} already tests TC-UT-0003" in back
+
+
 def test_a_dr_that_changes_nothing_the_code_uses_re_runs_nothing(chain: ProjectStore) -> None:
     first_run(chain)
     propagated_dr(chain)

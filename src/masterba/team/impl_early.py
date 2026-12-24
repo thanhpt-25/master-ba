@@ -147,6 +147,8 @@ def _fix(ctx: ImplContext, work: _Work, feedback: list[str]) -> bool:
         work.state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
         ctx.team.log("early-undone", str(stop))
         return False
+    if work.state.green is not None:  # inside a slice: a stop from here on keeps this state
+        work.state.green = snapshot(ctx.workspace, workspace_files(ctx.workspace))
     return True
 
 

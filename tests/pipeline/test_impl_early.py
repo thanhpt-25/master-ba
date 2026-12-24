@@ -30,7 +30,7 @@ from masterba.models.enums import TeamRunStatus
 from masterba.pipeline import Resume, run_impl
 from masterba.pipeline.impl import ImplResult
 from masterba.team.impl_briefs import SMOKE_ID
-from masterba.trace_store import ProjectStore
+from masterba.trace_store import ProjectStore, get_config, set_config
 from pipeline.test_impl_pipeline import NEST, UNIT, Models, happy_models
 from pipeline.test_impl_system import causes
 
@@ -206,6 +206,33 @@ def test_a_review_that_changes_the_code_runs_the_cases_again(chain: ProjectStore
         "left to the system step after the review: TC-IT-0001"  # type: ignore[operator]
         in (result.stats["SL-01"]["advisories"])
     )
+
+
+def test_a_green_slice_survives_a_stop_for_the_budget(chain: ProjectStore) -> None:
+    """RUN-0025: a slice that was green when the budget ran out was paid for twice."""
+    config = get_config(chain)
+    set_config(chain, config.model_copy(update={"impl_token_budget": 550}))
+    models, sandbox = happy_models(), FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1))
+    stopped = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert stopped.status is TeamRunStatus.ESCALATED and stopped.done == ()
+    assert "token budget" in stopped.escalations[0]
+    assert len(models.fakes["std"].calls) == 1
+
+    set_config(chain, config)
+    rest = Models(
+        strong=[OK, OK, OK, OK],
+        std=[code_for(2), code_for(3, "order-history")],
+        light=[slice_tests(2), slice_tests(3, "order-history"), e2e_tests()],
+    )
+    again = FakeSandbox()
+    again.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
+    again.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3), *system_green())
+    result = run_impl(chain, rest.picker(), again, resume=Resume(stopped.run_id))
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert sorted(result.done) == ["SL-01", "SL-02", "SL-03"]
+    # the reviewer still sees what the slice changed
+    assert "slice1.service.ts" in rest.fakes["strong"].calls[0].user
 
 
 # --- the smoke case and the ST cases (sections 5.3 and 5.4)

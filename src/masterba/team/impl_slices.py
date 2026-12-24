@@ -2,11 +2,42 @@
 
 from masterba.impl.code_gates import hashes, snapshot
 from masterba.impl.workspace import workspace_files
+from masterba.llm import LLMError
+from masterba.models import Slice
 from masterba.team.impl_briefs import _is_redo, _test_layer
 from masterba.team.impl_context import ImplContext, SliceStats
 from masterba.team.impl_early import early_cases, path_is_open, run_again, run_first_path
 from masterba.team.impl_loop import _green, _red, _refactor, _SliceState, _Stop, _ut_ids
+from masterba.team.impl_system import _put_back
 from masterba.team.models import MessageType, TaskStatus
+
+
+def _keep_green(ctx: ImplContext, item: Slice, state: _SliceState) -> None:
+    """Commit the last green state of a slice the run could not finish (spec 47 section 5.2)."""
+    assert state.green is not None
+    _put_back(ctx, state.green)
+    changed = {p for p, text in state.green.items() if state.before.get(p) != text}
+    gone = set(state.before) - set(state.green)
+    ctx.green = {
+        "slice": item.id,
+        "test_files": [p for p in state.test_files if p in state.green],
+        "before": {p: state.before.get(p) for p in sorted(changed | gone)},
+    }
+    ctx.checkpoint(item, ctx.stats)
+
+
+def _take_green(ctx: ImplContext, item: Slice, state: _SliceState) -> bool:
+    """True when a stop left this slice green: `state` is then as it was."""
+    if ctx.green.get("slice") != item.id:
+        return False
+    state.green = dict(state.before)
+    for path, text in ctx.green["before"].items():
+        if text is None:
+            state.before.pop(path, None)
+        else:
+            state.before[path] = text
+    state.test_files = list(ctx.green["test_files"])
+    return True
 
 
 def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
@@ -34,23 +65,30 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
             changed = not _is_redo(ctx, item) or bool(
                 set(item.test_ids) & (ctx.change.changed_tests if ctx.change else set())
             )
-            state.test_files = _red(ctx, item, stats) if changed else []
+            kept = _take_green(ctx, item, state)
+            if not kept:
+                state.test_files = _red(ctx, item, stats) if changed else []
             state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
             team.set_status(tests_task, TaskStatus.DONE)
             team.set_status(code_task, TaskStatus.IN_PROGRESS)
             required += _ut_ids(item, ctx.cases)
-            advisories = _green(
-                ctx,
-                item,
-                stats,
-                state,
-                required,
-                [
-                    "The design of this slice changed; update the code to match."
-                    if _is_redo(ctx, item)
-                    else "The tests of this slice fail; write the code that makes them pass."
-                ],
+            advisories = (
+                []
+                if kept
+                else _green(
+                    ctx,
+                    item,
+                    stats,
+                    state,
+                    required,
+                    [
+                        "The design of this slice changed; update the code to match."
+                        if _is_redo(ctx, item)
+                        else "The tests of this slice fail; write the code that makes them pass."
+                    ],
+                )
             )
+            state.green = snapshot(ctx.workspace, workspace_files(ctx.workspace))
             passed = early_cases(ctx, item, stats, state, required, done)
             team.set_status(code_task, TaskStatus.DONE)
             team.set_status(review_task, TaskStatus.IN_PROGRESS)
@@ -59,9 +97,16 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
             if snapshot(ctx.workspace, workspace_files(ctx.workspace)) != code:
                 run_again(ctx, stats, passed)
         except _Stop as stop:
+            if state.green is not None and "token budget" in str(stop):
+                _keep_green(ctx, item, state)
             return [str(stop)]
+        except (LLMError, KeyboardInterrupt):
+            if state.green is not None:
+                _keep_green(ctx, item, state)
+            raise
         team.set_status(review_task, TaskStatus.DONE)
         done.append(item.id)
+        ctx.green = {}
         if item.id in ctx.architecture.plan.first_path:
             ctx.smoke = False  # built now, or again for a DR
         ctx.checkpoint(item, ctx.stats)
