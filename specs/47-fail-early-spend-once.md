@@ -65,9 +65,21 @@ Before the architect of a new run, and before the first resume of a run that has
 4. Every environment value a test needs is named.
 5. Cases that cannot be automated in the sandbox (uptime over days, backup and restore, load beyond the sandbox) are listed as **manual**.
 
-The answer is a list of gaps, each with the design items it concerns. Code checks that the items exist. The decision agent settles the gaps **in one decision step**: one DR for all of them, propagated once, under the fail-closed checks of spec 45. A gap it may not settle stops the run here, before any code is paid for.
+The answer (`agents/impl-readiness.md`, role `design-reader`, strong tier) is a list of gaps, each with its check and the design items it concerns, and a list of manual cases. Code checks that the items and cases exist; an answer with unknown ones goes back, and what is still unknown after the last attempt is dropped with a note in the run's messages.
 
-Manual cases are not given to the e2e writer, are not failures, and appear in the report and the test specification as 手動 with the reason. A case is manual only when it matches item 5; the count is shown in the report so that it is not a way to hide failures.
+**Where it runs.** Inside the run, after it is opened and before the architect, so its tokens are in the budget and in the ledger (stage `readiness`). The result is kept in the checkpoint; the review is not repeated on a resume. A run started for a Decision Record on finished code does not repeat it either: it takes the manual cases from the last report.
+
+**Gaps.** A run with gaps stops with one reason per gap (`design readiness: design gap: ...`, class `design`). The decision agent then settles them **in one decision step**: it answers every gap, and code applies the fail-closed checks of spec 45 to each answer.
+
+- An answer "this is no gap" drops that gap: the second reading wins.
+- When every other answer may stand, they become **one DR**, propagated once. It counts as one decision for `autonomous_dr_limit`.
+- When one answer may not stand, no DR is made and the run stays stopped with that gap as its known gap, before any code is paid for. A plain resume asks the decision agent again; a person can settle the gap with a Decision Record of their own and start a new run.
+
+After the DR the same run goes on: with the new document versions and the architect when it has no plan yet, otherwise as any DR applied to a stopped run.
+
+**Manual cases** are not given to the architect, the test writer or the e2e writer, are not run, and are not failures. A test that an earlier harness wrote for one is left out of the IT and ST steps. The run report shows them as 手動 with the reason, in the counts per level too, and the test specification keeps `last_result = manual` with `manual_reason`. The workbook of the test specification does not change: its 判定 column is filled in by the people who run the case.
+
+A case is manual only when it matches item 5: the answer names one of three kinds (`long_period`, `backup_restore`, `load`), and code looks for the words of that kind in the text of the case itself. A case whose text does not speak of it is refused, so this is no way to hide a failure. Unit cases are never manual.
 
 ## 5. Early IT and ST (PR 47.3)
 
@@ -124,7 +136,8 @@ The limit of a brief is `impl_brief_limit` of the project (characters, default 1
 | New module | Holds |
 |---|---|
 | `impl/preflight.py` | model and sandbox probes |
-| `impl/readiness.py` | checklist, gate, manual cases |
+| `impl/readiness.py` | the review's answer, its gate, manual cases |
+| `pipeline/impl_readiness.py` | the review inside a run, one DR for its gaps |
 | `impl/causes.py` | signatures, grouping, gain |
 | `impl/surface.py` | the public surface of a source file |
 | `team/impl_context.py` | what a run carries: context, statistics, the change of a DR |
