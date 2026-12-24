@@ -302,7 +302,7 @@ def test_an_answer_with_only_words_is_asked_again(chain: ProjectStore) -> None:
 
 
 def test_a_call_that_would_exceed_the_budget_is_not_made(chain: ProjectStore) -> None:
-    set_config(chain, get_config(chain).model_copy(update={"impl_token_budget": 700}))
+    set_config(chain, get_config(chain).model_copy(update={"impl_token_budget": 850}))
     code, tests = rest()
     models = Models(
         strong=[demo_architecture(), OK, OK, OK, OK],
@@ -313,7 +313,7 @@ def test_a_call_that_would_exceed_the_budget_is_not_made(chain: ProjectStore) ->
     sandbox.add(run(UNIT, failed=ut(1)), *green(1))
     result = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert result.status is TeamRunStatus.ESCALATED
-    assert result.escalations == ("token budget would be exceeded (600 + ~150 > 700)",)
+    assert result.escalations == ("token budget would be exceeded (750 + ~150 > 850)",)
     assert result.done == ("SL-01",)
     assert len(models.fakes["light"].calls) == 1
 

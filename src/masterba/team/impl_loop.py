@@ -41,6 +41,7 @@ from masterba.impl.code_gates import (
 )
 from masterba.impl.design_scope import DesignScope, check_scope
 from masterba.impl.paths import layer_of
+from masterba.impl.readiness import Readiness
 from masterba.impl.review import (
     MAX_REVIEW_ROUNDS,
     diff_text,
@@ -134,9 +135,9 @@ class _Stop(Exception):
 RESULT_STEPS = (SandboxStep.TEST_UNIT, SandboxStep.TEST_IT, SandboxStep.TEST_ST)
 
 
-def run_step(ctx: ImplContext, step: SandboxStep) -> SandboxResult:
+def run_step(ctx: ImplContext, step: SandboxStep, cases: Sequence[str] = ()) -> SandboxResult:
     """Run one sandbox step and keep its case results and coverage for the run's report."""
-    result = ctx.sandbox.run(ctx.workspace, step, ctx.limits)
+    result = ctx.sandbox.run(ctx.workspace, step, ctx.limits, cases)
     if step in RESULT_STEPS:
         seconds: dict[str, float] = {}
         for case in result.cases:
@@ -963,6 +964,8 @@ class ImplProgress(FrozenModel):
     change: dict[str, Any] = Field(default_factory=dict)
     # Spec 45 section 4.1: the slices this run split after a stall (a run re-plans once).
     replanned: list[SliceId] = Field(default_factory=list)
+    # Spec 47 section 4: the design readiness review; None when the run had none.
+    readiness: Readiness | None = None
 
 
 def progress_of(
@@ -982,6 +985,7 @@ def progress_of(
         tokens_by_role=dict(ctx.tokens_by_role) if ctx else {},
         change=ctx.change.to_json() if ctx and ctx.change else {},
         replanned=list(ctx.replanned) if ctx else [],
+        readiness=ctx.readiness if ctx else None,
     )
 
 

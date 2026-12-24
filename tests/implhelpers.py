@@ -14,7 +14,9 @@ from masterba.impl.agents import (
     FileWrite,
     LeftOut,
 )
+from masterba.impl.readiness import ReadinessReview
 from masterba.impl.sandbox import CaseOutcome, SandboxResult, SandboxStep
+from masterba.llm import FakeLLM
 from masterba.models import DomainKind
 from masterba.models.enums import TestResult
 
@@ -28,6 +30,8 @@ ENV = {
     # separate model for it so the coder's and the test writer's answers stay apart
     "MASTERBA_IMPL_TEST_WRITER_MODEL": "light",
     "MASTERBA_IMPL_E2E_WRITER_MODEL": "light",
+    # the readiness review (spec 47 section 4) finds nothing unless a test scripts it
+    "MASTERBA_IMPL_DESIGN_READER_MODEL": "reader",
 }
 # The UT and IT cases of each demo slice.
 SLICE_TESTS = {
@@ -205,3 +209,10 @@ def e2e_tests(ids: Iterable[str] = ST_IDS) -> FileChanges:
 def system_green() -> list[SandboxResult]:
     """IT and ST runs where every case of the demo chain passes."""
     return [run(SandboxStep.TEST_IT, passed=IT_IDS), run(SandboxStep.TEST_ST, passed=ST_IDS)]
+
+
+class Reader(FakeLLM):
+    """The design reader: scripted reviews, then "no gap" for every other call."""
+
+    def __init__(self, *reviews: ReadinessReview | Exception) -> None:
+        super().__init__([*reviews, *(ReadinessReview() for _ in range(20))])

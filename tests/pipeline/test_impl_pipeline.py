@@ -10,6 +10,7 @@ from implhelpers import (
     IT_IDS,
     OK,
     ST_IDS,
+    Reader,
     code_for,
     demo_architecture,
     e2e_tests,
@@ -50,6 +51,7 @@ class Models:
             "strong": FakeLLM(strong),  # type: ignore[arg-type]
             "std": FakeLLM(std),  # type: ignore[arg-type]
             "light": FakeLLM(light),  # type: ignore[arg-type]
+            "reader": Reader(),
         }
 
     def picker(self) -> ModelPicker:
@@ -122,7 +124,12 @@ def test_a_fake_run_goes_red_then_green_per_slice_and_commits(
     assert spec.test_ids == ["TC-UT-0001", "TC-UT-0002", "TC-UT-0004"]
     assert all(u.status is ItemStatus.ACTIVE for u in units.values())
     assert result.code_units == len(units)
-    assert result.tokens_by_model == {"strong": 750, "light": 600, "std": 450}
+    assert result.tokens_by_model == {
+        "strong": 750,
+        "light": 600,
+        "std": 450,
+        "reader": 150,
+    }
     assert "e2e/tests/system.e2e.ts" in units
     assert units["e2e/tests/system.e2e.ts"].test_ids == ST_IDS
     # The test writer saw its slice, the conventions and the workspace; the coder its tests.
@@ -312,6 +319,7 @@ def test_run_impl_builds_the_image_and_runs_the_team(
     fakes = {
         "strong": FakeLLM([demo_architecture(), OK, OK, OK, OK]),
         "std": FakeLLM([code_for(1), code_for(2), code_for(3, "order-history")]),
+        "reader": Reader(),
         "light": FakeLLM([slice_tests(1), slice_tests(2), slice_tests(3, "order-history")]),
     }
     for name, value in ENV.items():

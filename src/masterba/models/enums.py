@@ -44,6 +44,7 @@ class TestResult(StrEnum):
     FAILED = "failed"
     SKIPPED = "skipped"
     ERROR = "error"
+    MANUAL = "manual"  # for a person to run (spec 47 section 4)
 
 
 class ReqCategory(StrEnum):

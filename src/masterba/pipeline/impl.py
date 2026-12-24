@@ -12,6 +12,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel
+
 from masterba.agents.depth import depth_view
 from masterba.change.lifecycle import LifecycleError, approve_dr, new_dr
 from masterba.impl.agents import ArchitectDraft, SliceSplit, propose_architecture, split_slice
@@ -36,6 +38,7 @@ from masterba.impl.decision import DECISION_AGENT, GapDecision, decide_gap, refu
 from masterba.impl.design_scope import design_scope
 from masterba.impl.index import assign_code_units
 from masterba.impl.ledger import RunLedger
+from masterba.impl.readiness import Readiness, ReadinessGap, gap_escalations, with_manual
 from masterba.impl.report import build_report, record_results, write_report
 from masterba.impl.sandbox import Limits, Sandbox
 from masterba.impl.stack import STACKS_DIR, StackProfile, conventions, load_profile
@@ -74,6 +77,7 @@ from masterba.models.enums import (
 from masterba.models.sandbox_clock import SandboxClock
 from masterba.pipeline.basic import DESIGN_DOC_ID, IT_DOC_ID, ST_DOC_ID
 from masterba.pipeline.detail import DETAIL_DOC_ID, UT_DOC_ID
+from masterba.pipeline.impl_readiness import manual_cases, read_design, settle
 from masterba.pipeline.stage import Resume, document_exists
 from masterba.rendering.project import render_to_project
 from masterba.review.gates import ReviewError, phase_state
@@ -129,6 +133,8 @@ class ImplResult:
     known_gap: str | None = None
     # Spec 45 section 4.1: the slices the run split after a stall.
     replanned: tuple[str, ...] = ()
+    # Spec 47 section 4: the gaps of the design the run stopped on before any code.
+    gaps: tuple[ReadinessGap, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -606,6 +612,7 @@ def run_impl(
     from_dr: str | None = None,
     split: Split | None = None,
     before_open: Callable[[], None] | None = None,
+    settled: bool = False,
 ) -> ImplResult:
     """Run the implementation team; commits per green slice and once at the end.
 
@@ -614,6 +621,9 @@ def run_impl(
 
     `before_open` runs after the cheap checks and before a run is opened or resumed; what it
     raises stops the stage with nothing written (the preflight of spec 47 section 3).
+
+    `settled` resumes a run that stopped on gaps of the design after they were answered (spec 47
+    section 4): it takes the new document versions and does not stop on them again.
 
     A run that reaches `done` writes its report and the test results as new versions of the
     test specifications, rendered when `templates_root` is given.
@@ -643,7 +653,7 @@ def run_impl(
     if before_open is not None:
         before_open()
     team, saved = _open(
-        store, inputs.versions, resume, from_dr or "initial", adopt=stopped is not None
+        store, inputs.versions, resume, from_dr or "initial", adopt=stopped is not None or settled
     )
     if resume is not None and stopped is None and team.trigger.startswith("DR-"):
         from_dr = team.trigger
@@ -669,6 +679,49 @@ def run_impl(
     tokens_by_model: dict[str, int] = {}
     saved_progress = ImplProgress.model_validate(saved.get("progress") or {})
     tokens_by_role: dict[str, int] = dict(saved_progress.tokens_by_role)
+    readiness = saved_progress.readiness
+    if readiness is not None and (settled or from_dr is not None):
+        readiness = readiness.model_copy(update={"settled": True})
+    elif readiness is None and from_dr is not None and resume is None:
+        # a DR on finished code: the design was read by the run that built it
+        readiness = Readiness(settled=True, manual=manual_cases(store))
+    elif readiness is None and from_dr is None and split is None:
+        readiness, reasons = read_design(
+            team,
+            ledger,
+            picker,
+            design="\n".join(lines.values()),
+            cases=inputs.cases,
+            decisions=decision_texts(store),
+            known=set(lines),
+            tokens_by_model=tokens_by_model,
+            tokens_by_role=tokens_by_role,
+        )
+        stops = readiness is None or bool(readiness.open_gaps)
+        if stops and not stack_path.is_file():  # the resume reads its stack from here
+            _write_json(stack_path, choice.model_dump(mode="json"))
+            commit([stack_path], f"stack {team.run_id} ({profile.id})")
+        if readiness is None:
+            _escalate(team, ledger, reasons)
+            run = team.finish(TeamRunStatus.ESCALATED)
+            return _result(team, run, profile, None, [], {}, tokens_by_model)
+    if readiness != saved_progress.readiness:
+        update = {"readiness": readiness, "tokens_by_role": tokens_by_role}
+        saved_progress = saved_progress.model_copy(update=update)
+        if from_dr is None:  # a DR run saves its first checkpoint with its plan and its change
+            drafts: dict[str, BaseModel | None] = {"progress": saved_progress}
+            if "domain_model" in saved and "slice_plan" in saved:
+                drafts["domain_model"] = DomainModel.model_validate(saved["domain_model"])
+                drafts["slice_plan"] = SlicePlan.model_validate(saved["slice_plan"])
+            team.save_checkpoint(drafts, {})
+    if readiness is not None and readiness.open_gaps:
+        _escalate(team, ledger, gap_escalations(readiness))
+        run = team.finish(TeamRunStatus.ESCALATED)
+        result = _result(team, run, profile, None, saved_progress.done, {}, tokens_by_model)
+        return replace(result, gaps=tuple(readiness.open_gaps))
+    manual = readiness.reasons() if readiness else {}
+    all_cases = inputs.cases
+    inputs = replace(inputs, cases=tuple(c for c in all_cases if c.test_id not in manual))
     if "domain_model" in saved and "slice_plan" in saved:
         architecture = Architecture(
             DomainModel.model_validate(saved["domain_model"]),
@@ -738,6 +791,9 @@ def run_impl(
             change.changed_tests, change.notes, frozenset(change.affected), from_dr or ""
         )
     system = system_stats_from(saved_progress.system)
+    for kept_of in (system.results, system.failures):
+        for tc in manual:
+            kept_of.pop(tc, None)
     system_done = saved_progress.system_done and not (resume is not None and resume.reopen_system)
     replanned = tuple(saved_progress.replanned)
     if split is not None:
@@ -798,9 +854,10 @@ def run_impl(
         decisions=decision_texts(store),
         decision_items=decision_items(store),
         brief_limit=config.impl_brief_limit,
-        scope=design_scope(scope_texts(store, inputs, lines)),
+        scope=design_scope(scope_texts(store, replace(inputs, cases=all_cases), lines)),
         links=design_links(inputs),
         replanned=replanned,
+        readiness=readiness,
         calls=ledger,
     )
     save(progress_of(done, stats, system.as_dict(), system_done, context))
@@ -829,15 +886,16 @@ def run_impl(
     index = assign_code_units(get_code_index(store), scan_workspace(workspace, profile))
     index_path = write_code_index(store, index)
     run_at = dt.datetime.now(dt.UTC).replace(microsecond=0)
+    results = with_manual(context.results, manual)
     report = build_report(
         store,
         run_id=team.run_id,
         profile=profile,
         choice=choice,
         architecture=architecture,
-        cases=inputs.cases,
+        cases=all_cases,
         index=index,
-        results=context.results,
+        results=results,
         coverage=context.coverage,
         stats={k: v.as_dict() for k, v in stats.items()},
         system=system.as_dict(),
@@ -858,7 +916,7 @@ def run_impl(
         message = f"implement {team.run_id} ({profile.id}, {len(architecture.plan.slices)} slices)"
     commit(paths, message)
     test_docs = [d for d in TEST_DOCS if d in inputs.versions]
-    recorded = record_results(store, test_docs, context.results, team.run_id, run_at)
+    recorded = record_results(store, test_docs, results, team.run_id, run_at)
     if templates_root is not None:
         for doc_id, version in recorded:
             render_to_project(store, doc_id, templates_root, version=version)
@@ -966,6 +1024,47 @@ def propagator(
     return propagate
 
 
+def _decidable(store: ProjectStore) -> set[str]:
+    """What a Decision Record of the agent may name."""
+    kinds = ("requirement", "item", "test_case")
+    return {n for n, kind in known_nodes(store).items() if kind in kinds}
+
+
+def _settle_readiness(
+    store: ProjectStore,
+    picker: ModelPicker,
+    result: ImplResult,
+    propagate: Callable[[str], bool],
+    allowed: int,
+) -> tuple[str | None, str | None]:
+    """Settle the gaps of the readiness review: why the run stays stopped, and the DR made.
+
+    (None, None) when the agent sees no gap in any of them (spec 47 section 4).
+    """
+    if allowed <= 0:
+        limit = get_config(store).autonomous_dr_limit
+        return f"the limit of {limit} decision(s) of the decision agent was reached", None
+    inputs = load_inputs(store)
+    try:
+        decision, problem = settle(
+            RunLedger(store.path / "runs" / result.run_id, "decision"),
+            picker,
+            result.gaps,
+            documents=documents_view(inputs, design_lines(inputs)),
+            decisions=decision_texts(store),
+            known=_decidable(store),
+        )
+    except LLMError as error:
+        return f"the decision agent gave no usable answer: {error}", None
+    if problem is not None or decision is None:
+        return problem, None
+    source = f"{result.run_id}: " + "; ".join(result.escalations)[:500]
+    dr = _gap_dr(store, decision, source)
+    if not propagate(dr.id):
+        return f"{dr.id} was made but its propagation did not finish", dr.id
+    return None, dr.id
+
+
 def run_impl_autonomously(
     store: ProjectStore,
     picker: ModelPicker,
@@ -987,6 +1086,24 @@ def run_impl_autonomously(
     made: list[str] = []
     gap: str | None = None
     while result.status is TeamRunStatus.ESCALATED and settleable(result.escalations):
+        if result.gaps:  # spec 47 section 4: all gaps of the design in one decision step
+            gap, dr_id = _settle_readiness(store, picker, result, propagate, limit - len(made))
+            if dr_id:
+                made.append(dr_id)
+            if gap:
+                break
+            planned = stopped_run(store) is not None
+            go_on = (
+                {"resume": None, "from_dr": dr_id}
+                if dr_id and planned
+                else {"resume": Resume(result.run_id), "from_dr": None, "settled": True}
+            )
+            try:
+                result = run_impl(store, picker, sandbox, **{**options, **go_on})
+            except (InvalidDocumentError, NothingToRerunError) as error:
+                gap = f"{dr_id} could not be applied to the code: {error}"
+                break
+            continue
         problem: str | None
         if len(made) >= limit:
             problem = f"the limit of {limit} decision(s) of the decision agent was reached"
@@ -1006,9 +1123,7 @@ def run_impl_autonomously(
             except LLMError as error:
                 gap = f"the decision agent gave no usable answer: {error}"
                 break
-            kinds = ("requirement", "item", "test_case")
-            known = {n for n, kind in known_nodes(store).items() if kind in kinds}
-            problem = refusal(answer, known)
+            problem = refusal(answer, _decidable(store))
         if problem is not None:
             stalled = stalled_slice(result.escalations)
             if answer is not None and not answer.gap and stalled and not result.replanned:

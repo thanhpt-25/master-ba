@@ -32,6 +32,9 @@ _STALL = re.compile(
     r"^(SL-\d+): (still not green|no progress|blockers remain|the test writer did not reach)"
 )
 
+# Spec 47 section 4: a gap found before the build.
+READINESS_GAP = "design readiness: design gap:"
+
 ADVICE: dict[StopReason, str] = {  # whole literals: the web app matches them (api.js)
     "budget": "raise impl_token_budget in the project settings, then resume the run",
     "unreachable": "check the sandbox, Docker and the model gateway with `masterba doctor`, then resume the run",  # noqa: E501
@@ -43,6 +46,8 @@ ADVICE: dict[StopReason, str] = {  # whole literals: the web app matches them (a
 
 def reason_of(text: str) -> StopReason:
     """The reason of one escalation text; `no_progress` when nothing else applies."""
+    if text.startswith(READINESS_GAP):  # what follows is prose about the design, any word goes
+        return "safety_limit"
     if _BUDGET.search(text):
         return "budget"
     if _CREDENTIAL.search(text):

@@ -29,7 +29,7 @@ class Classification(StrEnum):
     RESULT_ONLY = "result_only"
 
 
-RESULT_FIELDS = frozenset({"last_result", "run_id", "run_at"})
+RESULT_FIELDS = frozenset({"last_result", "run_id", "run_at", "manual_reason"})
 
 
 class ItemChange(FrozenModel):

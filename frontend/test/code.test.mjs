@@ -27,8 +27,8 @@ test("sizes read in bytes, kilobytes and megabytes", () => {
 });
 
 test("a row per level that ran, in result order", () => {
-  const totals = { IT: { passed: 5 }, UT: { passed: 4, failed: 1, error: 0, skipped: 2, not_run: 3 } };
-  assert.deepEqual(levelRows(totals), [["UT", 4, 1, 0, 2, 3], ["IT", 5, 0, 0, 0, 0]]);
+  const totals = { IT: { passed: 5 }, UT: { passed: 4, failed: 1, error: 0, skipped: 2, manual: 1, not_run: 3 } };
+  assert.deepEqual(levelRows(totals), [["UT", 4, 1, 0, 2, 1, 3], ["IT", 5, 0, 0, 0, 0, 0]]);
   assert.deepEqual(levelRows({}), []);
 });
 

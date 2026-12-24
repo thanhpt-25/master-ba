@@ -1100,6 +1100,7 @@ export const JA = {
   "Passed": "合格",
   "Error": "エラー",
   "Skipped": "スキップ",
+  "Manual": "手動",
   "Not run": "未実行",
   "Coverage": "カバレッジ",
   "Scope": "範囲",
