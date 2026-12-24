@@ -196,13 +196,19 @@ def _call_with_files(
     upgraded: bool,
     make: Callable[[Sequence[str]], Brief],
     ask: Callable[[LLM, str], LLMResult[_C]],
+    slice_id: str | None = None,
 ) -> tuple[_C | None, list[str]]:
     """One answer of a role that may first ask for files (spec 47 section 6.4).
 
     `make` builds the brief with the given files in full. Returns the answer and why it cannot
-    be applied: it rewrites files the role still has not seen.
+    be applied: it rewrites files the role still has not seen. With a `slice_id` the files stay
+    in the briefs of this role for the rest of the slice.
     """
-    needs: list[str] = []
+    known: list[str] = []
+    if slice_id is not None:
+        known = ctx.asked_files.setdefault((slice_id, role.value), known)
+    asked: list[str] = []
+    needs, _ = within_budget(ctx, [p for p in known if (ctx.workspace / p).is_file()])
     problems: list[str] = []
     value: _C | None = None
     closing = ""
@@ -225,7 +231,10 @@ def _call_with_files(
                 "your answer had no files, only a question for more of them; nothing was "
                 "written and no test was run"
             ]
-        needs, left = within_budget(ctx, list(dict.fromkeys([*needs, *wanted])))
+        asked = list(dict.fromkeys([*asked, *wanted]))
+        needs, dropped = within_budget(ctx, list(dict.fromkeys([*asked, *known])))
+        left = [p for p in dropped if p in asked]
+        known[:] = needs
         closing = answer_now(left)
     return value, problems
 
@@ -422,6 +431,7 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
             upgraded,
             partial(_test_brief, ctx, item, seen, attempt > 1),
             partial(_write_tests, ctx, tuple(feedback)),
+            item.id,
         )
         if changes is None:
             feedback = ["your answer could not be read; call the tool with files and paths"]
@@ -509,7 +519,7 @@ def _answer(
     ] + sorted(_failing_files(ctx, " ".join(q.question for q in questions)))
     make = partial(_test_brief, ctx, item, [*asked_files, *state.test_files], False)
     answer, problems = _call_with_files(
-        ctx, Role.TEST_WRITER, False, make, partial(_answer_with, ctx, tuple(questions))
+        ctx, Role.TEST_WRITER, False, make, partial(_answer_with, ctx, tuple(questions)), item.id
     )
     if answer is None:
         return "The test writer could not answer; make the tests pass as they are."
@@ -526,6 +536,7 @@ def _answer(
             False,
             make,
             lambda llm, text: _answer_with(ctx, tuple(questions), llm, text + missing),
+            item.id,
         )
         if again is not None:
             answer = again
@@ -725,6 +736,7 @@ def _green(
             upgraded,
             partial(_coder_brief, ctx, item, state, feedback),
             partial(write_code_with, ctx, tuple(feedback)),
+            item.id,
         )
         if changes is None:
             feedback = ["your answer could not be read; call the tool with files and paths"]

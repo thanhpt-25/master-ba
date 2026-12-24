@@ -271,6 +271,19 @@ def test_a_coder_that_keeps_asking_must_write_and_no_test_runs_without_code(
     assert result.stats["SL-02"]["green_attempts"] == 2
 
 
+def test_a_file_asked_for_stays_in_the_briefs_of_the_slice(chain: ProjectStore) -> None:
+    """RUN-0025: every attempt asked again for what the one before had been shown."""
+    refused = CodeChanges(files=[FileWrite(path="src/App.ts", content="export {};")])
+    ask = CodeChanges(needs=[FIRST])
+    models, result = run_three(chain, [ask, refused, code_for(2)])
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    calls = [c.user for c in models.fakes["std"].calls]
+    assert result.stats["SL-02"]["green_attempts"] == 2
+    assert f'<file path="{FIRST}">' in calls[3]  # the second attempt, without asking
+    assert "## Write your answer now" not in calls[3]
+    assert f'<file path="{FIRST}">' not in calls[4]  # another slice starts small
+
+
 def test_asked_files_are_given_up_to_a_budget_and_the_rest_is_named(tmp_path: Path) -> None:
     write(tmp_path, "a.ts", "x" * 50_000)
     write(tmp_path, "b.ts", "x" * 20_000)
