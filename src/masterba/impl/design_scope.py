@@ -81,6 +81,12 @@ def _covers(known: Route, found: Route) -> bool:
     return longer[len(longer) - len(shorter) :] == shorter
 
 
+def _resource(route: Route) -> str:
+    """The first fixed segment after a global prefix (`/api/v1/employees/{}` is `employees`)."""
+    fixed = [p for p in route[1] if p not in ("{}", "api") and not re.fullmatch(r"v\d+", p)]
+    return fixed[0] if fixed else ""
+
+
 @dataclass(frozen=True)
 class DesignScope:
     """What the documents name: the routes and the role codes the system may have."""
@@ -89,13 +95,22 @@ class DesignScope:
     roles: frozenset[str] = frozenset()
     # Every upper-case code the documents name, roles or not (a role may be named elsewhere).
     codes: frozenset[str] = frozenset()
+    # False when the design leaves paths open: an `api` item names none, or there is no such item.
+    settled: bool = True
 
     def covers(self, route: Route) -> bool:
         return any(_covers(known, route) for known in self.routes)
 
+    def judges(self, route: Route) -> bool:
+        """True when the documents say enough to refuse `route`."""
+        return self.settled or _resource(route) in {_resource(known) for known in self.routes}
 
-def design_scope(texts: Iterable[str]) -> DesignScope:
-    """Read the routes and role codes from the design, test case and decision texts."""
+
+def design_scope(texts: Iterable[str], apis: Iterable[str] | None = None) -> DesignScope:
+    """Read the routes and role codes from the design, test case and decision texts.
+
+    `apis` are the texts of the design's `api` items: they tell whether it settles paths.
+    """
     routes: set[Route] = set()
     roles: set[str] = set()
     codes: set[str] = set()
@@ -107,7 +122,9 @@ def design_scope(texts: Iterable[str]) -> DesignScope:
             codes |= found
             if _ROLE_LINE.search(line):
                 roles |= found - set(METHODS)
-    return DesignScope(frozenset(routes), frozenset(roles), frozenset(codes))
+    items = None if apis is None else list(apis)
+    settled = items is None or (bool(items) and all(_DOC_ROUTE.search(t) for t in items))
+    return DesignScope(frozenset(routes), frozenset(roles), frozenset(codes), settled)
 
 
 def _join(*parts: str) -> tuple[str, ...]:
@@ -157,6 +174,7 @@ def check_scope(
     """Routes and role codes a change adds that no document names (spec 45 section 5)."""
     problems: list[str] = []
     advisories: list[str] = []
+    open_routes: list[str] = []
     unchecked_routes = unchecked_roles = False
     for path in paths:
         file = workspace / path
@@ -168,7 +186,11 @@ def check_scope(
         if added and not scope.routes:
             unchecked_routes = True
         for route in sorted(added, key=route_text):
-            if scope.routes and not scope.covers(route):
+            if not scope.routes or scope.covers(route):
+                continue
+            if not scope.judges(route):
+                open_routes.append(route_text(route))
+            else:
                 problems.append(
                     f"{path}: the route {route_text(route)} is not named by the Detail Design, a "
                     "test case or a decision in force; remove it or use a route the design names"
@@ -188,6 +210,10 @@ def check_scope(
                 )
     if unchecked_routes:
         advisories.append("routes not checked: the documents name no `METHOD /path` route")
+    if open_routes:
+        advisories.append(
+            "routes the design leaves open, chosen by the code: " + ", ".join(open_routes)
+        )
     if unchecked_roles:
         advisories.append("roles not checked: the documents name no role code")
     return GateReport(problems, advisories)

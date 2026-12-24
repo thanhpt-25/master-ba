@@ -18,7 +18,7 @@ from masterba.impl.workspace import code_dir, workspace_dir, workspace_files
 from masterba.models import DomainModel, StackChoice
 from masterba.models.enums import Level
 from masterba.models.sandbox_clock import SandboxClock
-from masterba.pipeline.impl import design_lines, load_inputs, scope_texts
+from masterba.pipeline.impl import api_texts, design_lines, load_inputs, scope_texts
 from masterba.pipeline.impl_readiness import manual_cases
 from masterba.team.impl_loop import failure_text, static_gates
 from masterba.trace_store import InvalidDocumentError, ProjectStore, get_config
@@ -116,7 +116,7 @@ def _gates(
         before,
         design_refs=set(lines),
         domain_refs={e.ref for e in model.elements()},
-        scope=design_scope(scope_texts(store, inputs, lines)),
+        scope=design_scope(scope_texts(store, inputs, lines), api_texts(inputs, lines)),
     )
     if coverage is not None:
         report.extend(check_coverage(profile, coverage, touched, failure_text(coverage)))

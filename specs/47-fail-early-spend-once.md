@@ -152,8 +152,19 @@ The limit of a brief is `impl_brief_limit` of the project (characters, default 1
 
 ## 7. The harness is tested without paid runs (PR 47.5)
 
-- **Recorded runs.** Real outputs of a stopped run (sandbox output, model answers, changed files), with secrets masked, are kept as test fixtures under `tests/fixtures/recorded/`. Each new finding adds its record first; the gate must fail on it before the fix. The findings of 10.45, 10.47 and 10.48 are the first records.
-- **A small reference project.** Two roles, one master, one transaction, one screen each, about four slices and ten ST cases. A change of the harness is proven there before a run on a large project.
+### 7.1 Recorded runs
+
+- A sandbox step that does not pass is kept whole in `runs/RUN-####/sandbox/NNN-<step>.json` (`impl/recorded.py`): cases, output, exit code, with secrets and personal data masked as in the transcripts. The output is cut at 200,000 characters a stream. The files stay local, like the transcripts.
+- A **record** is such a result, cut to what shows the finding, in `tests/fixtures/recorded/`, with the finding, the run it came from, the gate that reads it and what that gate must answer. A test replays every record of the folder. The repository is public, so a record is read for customer data before it is committed.
+- A new finding adds its record first; the gate must fail on it before the fix. The findings of 10.45, 10.47 and 10.48 of spec 44, and the routes of spec 45 section 5, are the first records. When the original output is gone, the record is built from the text the finding quotes and says so in `source`.
+
+### 7.2 A small reference project
+
+`reference/equipment-loan/` holds a complete small system (equipment loans) in Japanese: two roles, one master, one transaction, ten ST cases, about four slices. The customer's text and the answers of the document agents are kept as TOML. `masterba reference-project --project PRJ-###` creates the project and runs the four document stages with those answers, so every gate, link, version and workbook is real and no model is called.
+
+The design settles what earlier runs stopped on: the paths of every API, the first account of each role, the start data, the error contract. A run that stops there shows a fault of the harness, not of the design.
+
+A change of the harness is proven on it before a run on a large project: `masterba run impl` on the reference project is the paid step, and its report gives the measures of section 10.
 
 ## 8. Refactoring
 
@@ -162,6 +173,8 @@ The limit of a brief is `impl_brief_limit` of the project (characters, default 1
 | New module | Holds |
 |---|---|
 | `impl/preflight.py` | model and sandbox probes |
+| `impl/recorded.py` | sandbox results kept on disk |
+| `reference.py` | the reference project |
 | `impl/readiness.py` | the review's answer, its gate, manual cases |
 | `pipeline/impl_readiness.py` | the review inside a run, one DR for its gaps |
 | `impl/causes.py` | signatures, grouping, gain |
@@ -183,7 +196,7 @@ Each split is a commit of its own, and the existing tests pass unchanged.
 | 47.6 | Smaller briefs | on the recorded requests of RUN-0025 the mean coder request is at most half as long, and no file an error names is missing |
 | 47.2 | Design readiness, one DR for all gaps, manual cases | the HR account circle is found on a design that has it, before the architect |
 | 47.3 | Early IT and ST | a sign-in fault stops the run at the first path, not after the last slice |
-| 47.5 | Recorded runs, reference project | the three records fail on the old gates and pass on the new ones |
+| 47.5 | Recorded runs, reference project | the records fail on the old gates and pass on the new ones; the reference project passes every document gate with no model |
 
 The PRs are built in the order of the table. 47.4 comes early because the stopped run RUN-0025 already has all its code and gains from it at once.
 

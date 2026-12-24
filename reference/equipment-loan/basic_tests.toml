@@ -1,0 +1,125 @@
+[[it_cases]]
+precondition = "環境変数で管理者と社員のアカウントが作成されている。"
+input = "それぞれの正しいログインIDとパスワード"
+steps = ["POST /auth/login に管理者のログインIDとパスワードを送る", "POST /auth/login に社員のログインIDとパスワードを送る"]
+expected = "どちらも認証情報が返り、役割はそれぞれ admin と staff である。"
+verifies = ["DOC-BASIC_DESIGN-0001#item.4"]
+
+[[it_cases]]
+precondition = "社員でログインしている。"
+input = "備品番号「PC-001」、備品名「ノートPC」"
+steps = ["社員の認証情報で POST /equipment を呼ぶ"]
+expected = "HTTP 403 が返り、備品は登録されない。"
+verifies = ["DOC-BASIC_DESIGN-0001#item.4"]
+
+[[it_cases]]
+precondition = "管理者でログインしている。"
+input = "備品番号「PC-001」、備品名「ノートPC」"
+steps = ["POST /equipment を呼ぶ", "GET /equipment を呼ぶ"]
+expected = "登録は HTTP 201 で、一覧に PC-001 が貸出可で含まれる。"
+verifies = ["DOC-BASIC_DESIGN-0001#item.1", "DOC-BASIC_DESIGN-0001#item.5", "DOC-BASIC_DESIGN-0001#item.7"]
+
+[[it_cases]]
+precondition = "備品 PC-001 が登録されている。"
+input = "備品番号「PC-001」、備品名「別の備品」"
+steps = ["管理者の認証情報で POST /equipment を呼ぶ"]
+expected = "HTTP 409 が返り、PC-001 の備品名は変わらない。"
+verifies = ["DOC-BASIC_DESIGN-0001#item.5"]
+
+[[it_cases]]
+precondition = "備品 PC-001 が貸出可である。"
+input = "備品 PC-001、返却予定日は7日後"
+steps = ["社員の認証情報で POST /loans を呼ぶ", "GET /equipment を呼ぶ"]
+expected = "申請は HTTP 201 で状態は申請中。PC-001 の貸出状況は申請中になる。"
+verifies = ["DOC-BASIC_DESIGN-0001#item.2", "DOC-BASIC_DESIGN-0001#item.6", "DOC-BASIC_DESIGN-0001#item.8"]
+
+[[it_cases]]
+precondition = "備品 PC-001 に申請中の申請がある。"
+input = "備品 PC-001、返却予定日は7日後"
+steps = ["社員の認証情報で POST /loans を呼ぶ"]
+expected = "HTTP 409 が返り、申請は増えない。"
+verifies = ["DOC-BASIC_DESIGN-0001#item.6"]
+
+[[it_cases]]
+precondition = "備品 PC-001 に申請中の申請がある。"
+input = "対象の申請"
+steps = ["管理者の認証情報で POST /loans/{id}/approve を呼ぶ", "POST /loans/{id}/return を呼ぶ", "GET /equipment を呼ぶ"]
+expected = "承認で貸出中、返却で返却済になり、PC-001 は貸出可に戻る。"
+verifies = ["DOC-BASIC_DESIGN-0001#item.3", "DOC-BASIC_DESIGN-0001#item.6", "DOC-BASIC_DESIGN-0001#item.8"]
+
+[[it_cases]]
+precondition = "申請中の申請がある。"
+input = "対象の申請"
+steps = ["社員の認証情報で POST /loans/{id}/approve を呼ぶ"]
+expected = "HTTP 403 が返り、申請は申請中のままである。"
+verifies = ["DOC-BASIC_DESIGN-0001#item.3", "DOC-BASIC_DESIGN-0001#item.4"]
+
+[[st_cases]]
+precondition = "管理者のアカウントがある。"
+input = "正しいログインIDとパスワード"
+steps = ["ログイン画面を開く", "ログインIDとパスワードを入力してログインする"]
+expected = "メニューに「備品一覧」と「貸出管理」が表示される。"
+verifies = ["DOC-SRS-0001#item.1"]
+
+[[st_cases]]
+precondition = "管理者のアカウントがある。"
+input = "正しいログインIDと誤ったパスワード"
+steps = ["ログイン画面を開く", "誤ったパスワードでログインする"]
+expected = "エラーが表示され、ログイン画面のままである。"
+verifies = ["DOC-SRS-0001#item.1"]
+
+[[st_cases]]
+precondition = "社員のアカウントがある。"
+input = "社員のログインIDとパスワード"
+steps = ["社員でログインする", "メニューを確認する", "備品一覧を開く"]
+expected = "メニューに「貸出管理」がなく、備品一覧に登録欄がない。"
+verifies = ["DOC-SRS-0001#item.2"]
+
+[[st_cases]]
+precondition = "管理者でログインしている。"
+input = "未登録の備品番号と備品名"
+steps = ["備品一覧を開く", "備品番号と備品名を入力して「登録」を押す"]
+expected = "一覧に入力した備品が「貸出可」で表示される。"
+verifies = ["DOC-SRS-0001#item.3", "DOC-SRS-0001#item.4"]
+
+[[st_cases]]
+precondition = "備品が1件登録されている。"
+input = "登録済みの備品番号"
+steps = ["管理者で備品一覧を開く", "同じ備品番号で「登録」を押す"]
+expected = "「この備品番号は登録済みです」と表示され、一覧の件数は変わらない。"
+verifies = ["DOC-SRS-0001#item.3"]
+
+[[st_cases]]
+precondition = "貸出可の備品がある。"
+input = "備品と7日後の返却予定日"
+steps = ["社員で貸出申請を開く", "備品と返却予定日を入力して「申請」を押す"]
+expected = "自分の申請の一覧に、その備品が「申請中」で表示される。"
+verifies = ["DOC-SRS-0001#item.5", "DOC-SRS-0001#item.8"]
+
+[[st_cases]]
+precondition = "備品に申請中の申請がある。"
+input = "なし"
+steps = ["社員で貸出申請を開く", "備品の選択肢を確認する", "備品一覧を開く"]
+expected = "その備品は選択肢になく、備品一覧では「申請中」と表示される。"
+verifies = ["DOC-SRS-0001#item.4", "DOC-SRS-0001#item.6"]
+
+[[st_cases]]
+precondition = "社員の申請が申請中である。"
+input = "なし"
+steps = ["管理者で貸出管理を開く", "対象の行の「承認」を押す"]
+expected = "申請者のログインIDが表示され、状態が「貸出中」に変わる。"
+verifies = ["DOC-SRS-0001#item.7", "DOC-SRS-0001#item.8"]
+
+[[st_cases]]
+precondition = "社員の申請が申請中である。"
+input = "なし"
+steps = ["管理者で貸出管理を開く", "対象の行の「却下」を押す", "備品一覧を開く"]
+expected = "状態が「却下」に変わり、備品は「貸出可」と表示される。"
+verifies = ["DOC-SRS-0001#item.7"]
+
+[[st_cases]]
+precondition = "備品が貸出中である。"
+input = "なし"
+steps = ["管理者で貸出管理を開く", "対象の行の「返却」を押す", "備品一覧を開く"]
+expected = "状態が「返却済」に変わり、備品は「貸出可」と表示される。"
+verifies = ["DOC-SRS-0001#item.7"]

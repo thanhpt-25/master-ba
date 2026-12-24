@@ -1,0 +1,62 @@
+[[requirements]]
+title = "備品貸出の電子化"
+description = "紙の台帳による備品貸出の管理をシステムに置き換え、誰が何を借りているかを常に確認できるようにする。"
+category = "business"
+scope = "in"
+start_line = 2
+end_line = 2
+evidence_quote = "誰が何を借りているか分からないため、システム化したい"
+
+[[requirements]]
+title = "ログインと権限"
+description = "利用者は管理者と社員の2種類とし、ログインIDとパスワードでログインして、役割に許された機能だけを使える。"
+category = "functional"
+scope = "in"
+start_line = 3
+end_line = 4
+evidence_quote = "自分の役割に許された機能だけを使えること"
+
+[[requirements]]
+title = "備品の登録"
+description = "管理者は備品番号と備品名を登録できる。同じ備品番号は二重に登録できない。"
+category = "functional"
+scope = "in"
+start_line = 5
+end_line = 5
+evidence_quote = "同じ備品番号は二重に登録できないこと"
+
+[[requirements]]
+title = "備品の一覧"
+description = "ログインした利用者は備品の一覧を見て、貸出できるかどうかを確認できる。"
+category = "functional"
+scope = "in"
+start_line = 6
+end_line = 6
+evidence_quote = "貸出できるかどうかを確認できること"
+
+[[requirements]]
+title = "貸出の申請"
+description = "社員は貸出できる備品を選び、返却予定日を入れて貸出を申請できる。申請中または貸出中の備品には別の申請ができない。"
+category = "functional"
+scope = "in"
+start_line = 7
+end_line = 8
+evidence_quote = "返却予定日を入れて貸出を申請できること"
+
+[[requirements]]
+title = "承認・却下・返却"
+description = "管理者は申請を承認または却下でき、返却された備品を返却済みにできる。"
+category = "functional"
+scope = "in"
+start_line = 9
+end_line = 9
+evidence_quote = "返却された備品を返却済みにできること"
+
+[[requirements]]
+title = "申請の参照範囲"
+description = "社員は自分の申請だけを見られる。ほかの社員の申請は見えない。"
+category = "functional"
+scope = "in"
+start_line = 10
+end_line = 10
+evidence_quote = "社員は自分の申請だけを見られること"

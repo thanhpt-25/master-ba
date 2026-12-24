@@ -1,0 +1,462 @@
+{
+ "finding": "spec 44 section 10.48",
+ "source": "RUN-0025 on a copy, ST run of transcript 1712-round-71-system-test_st: the messages and how often each came are of the run, the case numbers and names are not",
+ "gate": "refusal",
+ "result": {
+  "step": "test_st",
+  "exit_code": 1,
+  "cases": [
+   {
+    "name": "TC-ST-0001",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0001"
+    ]
+   },
+   {
+    "name": "TC-ST-0002",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0002"
+    ]
+   },
+   {
+    "name": "TC-ST-0003",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0003"
+    ]
+   },
+   {
+    "name": "TC-ST-0004",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0004"
+    ]
+   },
+   {
+    "name": "TC-ST-0005",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0005"
+    ]
+   },
+   {
+    "name": "TC-ST-0006",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0006"
+    ]
+   },
+   {
+    "name": "TC-ST-0007",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0007"
+    ]
+   },
+   {
+    "name": "TC-ST-0008",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0008"
+    ]
+   },
+   {
+    "name": "TC-ST-0009",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0009"
+    ]
+   },
+   {
+    "name": "TC-ST-0010",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0010"
+    ]
+   },
+   {
+    "name": "TC-ST-0011",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0011"
+    ]
+   },
+   {
+    "name": "TC-ST-0012",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0012"
+    ]
+   },
+   {
+    "name": "TC-ST-0013",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0013"
+    ]
+   },
+   {
+    "name": "TC-ST-0014",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0014"
+    ]
+   },
+   {
+    "name": "TC-ST-0015",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0015"
+    ]
+   },
+   {
+    "name": "TC-ST-0016",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0016"
+    ]
+   },
+   {
+    "name": "TC-ST-0017",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0017"
+    ]
+   },
+   {
+    "name": "TC-ST-0018",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0018"
+    ]
+   },
+   {
+    "name": "TC-ST-0019",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0019"
+    ]
+   },
+   {
+    "name": "TC-ST-0020",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0020"
+    ]
+   },
+   {
+    "name": "TC-ST-0021",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0021"
+    ]
+   },
+   {
+    "name": "TC-ST-0022",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0022"
+    ]
+   },
+   {
+    "name": "TC-ST-0023",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0023"
+    ]
+   },
+   {
+    "name": "TC-ST-0024",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0024"
+    ]
+   },
+   {
+    "name": "TC-ST-0025",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0025"
+    ]
+   },
+   {
+    "name": "TC-ST-0026",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0026"
+    ]
+   },
+   {
+    "name": "TC-ST-0027",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0027"
+    ]
+   },
+   {
+    "name": "TC-ST-0028",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0028"
+    ]
+   },
+   {
+    "name": "TC-ST-0029",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0029"
+    ]
+   },
+   {
+    "name": "TC-ST-0030",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0030"
+    ]
+   },
+   {
+    "name": "TC-ST-0031",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0031"
+    ]
+   },
+   {
+    "name": "TC-ST-0032",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0032"
+    ]
+   },
+   {
+    "name": "TC-ST-0033",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0033"
+    ]
+   },
+   {
+    "name": "TC-ST-0034",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0034"
+    ]
+   },
+   {
+    "name": "TC-ST-0035",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0035"
+    ]
+   },
+   {
+    "name": "TC-ST-0036",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "この操作を行う権限がありません",
+    "tc_ids": [
+     "TC-ST-0036"
+    ]
+   },
+   {
+    "name": "TC-ST-0037",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "expect(locator).toBeVisible() failed",
+    "tc_ids": [
+     "TC-ST-0037"
+    ]
+   },
+   {
+    "name": "TC-ST-0038",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "expect(locator).toBeVisible() failed",
+    "tc_ids": [
+     "TC-ST-0038"
+    ]
+   },
+   {
+    "name": "TC-ST-0039",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "expect(locator).toBeVisible() failed",
+    "tc_ids": [
+     "TC-ST-0039"
+    ]
+   },
+   {
+    "name": "TC-ST-0040",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "expect(locator).toBeVisible() failed",
+    "tc_ids": [
+     "TC-ST-0040"
+    ]
+   },
+   {
+    "name": "TC-ST-0041",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "expect(locator).toBeVisible() failed",
+    "tc_ids": [
+     "TC-ST-0041"
+    ]
+   },
+   {
+    "name": "TC-ST-0042",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "expect(locator).toBeVisible() failed",
+    "tc_ids": [
+     "TC-ST-0042"
+    ]
+   },
+   {
+    "name": "TC-ST-0043",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "expect(locator).toBeVisible() failed",
+    "tc_ids": [
+     "TC-ST-0043"
+    ]
+   },
+   {
+    "name": "TC-ST-0044",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "expect(locator).toBeVisible() failed",
+    "tc_ids": [
+     "TC-ST-0044"
+    ]
+   },
+   {
+    "name": "TC-ST-0045",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "browserContext.newPage: Target crashed",
+    "tc_ids": [
+     "TC-ST-0045"
+    ]
+   },
+   {
+    "name": "TC-ST-0046",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "Test timeout of 30000ms exceeded.",
+    "tc_ids": [
+     "TC-ST-0046"
+    ]
+   },
+   {
+    "name": "TC-ST-0047",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "Test timeout of 30000ms exceeded.",
+    "tc_ids": [
+     "TC-ST-0047"
+    ]
+   },
+   {
+    "name": "TC-ST-0048",
+    "classname": "remaining-system.e2e.ts",
+    "result": "failed",
+    "message": "Test timeout of 30000ms exceeded.",
+    "tc_ids": [
+     "TC-ST-0048"
+    ]
+   },
+   {
+    "name": "TC-ST-0049",
+    "classname": "remaining-system.e2e.ts",
+    "result": "passed",
+    "tc_ids": [
+     "TC-ST-0049"
+    ]
+   },
+   {
+    "name": "TC-ST-0050",
+    "classname": "remaining-system.e2e.ts",
+    "result": "passed",
+    "tc_ids": [
+     "TC-ST-0050"
+    ]
+   }
+  ]
+ },
+ "problems": [
+  "36 of 50 ST cases are refused with \"この操作を行う権限がありません\""
+ ]
+}

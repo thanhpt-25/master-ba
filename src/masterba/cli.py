@@ -76,6 +76,7 @@ from masterba.pipeline import (
 )
 from masterba.quality.report import project_quality, to_markdown
 from masterba.questions.answer import answer_question, withdraw_question
+from masterba.reference import create_reference_project
 from masterba.rendering import RenderError, markdown_filename, render_bytes, render_markdown
 from masterba.rendering.code_report import code_report_bytes, code_report_filename
 from masterba.rendering.registers import register_bytes, register_filename
@@ -123,6 +124,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="git work tree to use")
     commands = parser.add_subparsers(dest="command", required=True)
+
+    reference = commands.add_parser(
+        "reference-project",
+        help="create the small reference project with finished documents; no model is called",
+    )
+    reference.add_argument("--project", type=_project_id, required=True)
 
     init = commands.add_parser("init-project", help="create an empty project")
     init.add_argument("--project", type=_project_id, required=True)
@@ -603,6 +610,12 @@ def _init_project(args: argparse.Namespace, root: Path) -> int:
     return 0
 
 
+def _reference_project(args: argparse.Namespace, root: Path) -> int:
+    store = create_reference_project(root, args.project)
+    _emit({"project_id": store.project_id, "path": str(store.path)})
+    return 0
+
+
 def _export_document(args: argparse.Namespace, store: ProjectStore, root: Path) -> int:
     if not args.doc:
         raise ValueError("export document needs --doc")
@@ -693,6 +706,7 @@ ON_ROOT: dict[str, Handler] = {
     "guard": lambda a, root, _: dispatch_guard(a, root),
     "project": lambda a, root, _: dispatch_project(a, root),
     "init-project": lambda a, root, _: _init_project(a, root),
+    "reference-project": lambda a, root, _: _reference_project(a, root),
 }
 # Commands on one existing project; anything else is `run <stage>`.
 ON_PROJECT: dict[str, ProjectHandler] = {

@@ -1,0 +1,131 @@
+[[items]]
+kind = "module"
+name = "利用者と認可モジュール"
+spec = "アカウントは役割 admin（管理者）または staff（社員）を1つ持つ。起動時に、環境変数 ADMIN_LOGIN_ID と ADMIN_PASSWORD から役割 admin の、STAFF_LOGIN_ID と STAFF_PASSWORD から役割 staff のアカウントを、同じログインIDがなければ作成する。利用者を作成するAPIと画面は設けない。"
+refines = ["DOC-BASIC_DESIGN-0001#item.4"]
+facets = [
+  { key = "operations", body = "ensureAccount(loginId, password, role): ログインIDが未登録ならアカウントを作成する。登録済みなら何もしない。\nrequireRole(role): 認証情報の役割が一致しなければ拒否する。" },
+  { key = "errors", body = "認証情報がない要求は HTTP 401、役割が合わない要求は HTTP 403 と「この操作を行う権限がありません」を返す。" },
+]
+
+[[items]]
+kind = "api"
+name = "ログインAPI"
+spec = "POST /auth/login。ログインIDとパスワードを照合し、認証情報を返す。応答の役割から、画面は管理者に「備品一覧」「貸出管理」、社員に「備品一覧」「貸出申請」のメニューを出す。"
+refines = ["DOC-BASIC_DESIGN-0001#item.4"]
+facets = [
+  { key = "exchange", body = "POST /auth/login（認証不要）。成功は HTTP 200。" },
+  { key = "errors", body = "照合に失敗したときは HTTP 401。ログインIDとパスワードのどちらが誤りかは示さない。" },
+]
+data_fields = [
+  { name = "loginId", role = "要求", data_type = "string", required = true },
+  { name = "password", role = "要求", data_type = "string", required = true },
+  { name = "accessToken", role = "応答", data_type = "string", required = true, rule = "loginId と roles を含む" },
+]
+
+[[items]]
+kind = "processing_step"
+name = "備品登録処理"
+spec = "備品番号と備品名を検査し、備品番号が未登録なら登録する。"
+refines = ["DOC-BASIC_DESIGN-0001#item.5"]
+facets = [
+  { key = "processing", body = "1. 前後の空白を除き、備品番号が半角英数字とハイフンで1から20文字、備品名が1から50文字であることを検査する。\n2. 同じ備品番号の備品を検索する。\n3. なければ登録し、貸出状況「貸出可」で返す。" },
+  { key = "errors", body = "検査の誤りは HTTP 400。登録済みは HTTP 409 と「この備品番号は登録済みです」。一意制約の違反も同じ 409 にする。" },
+]
+
+[[items]]
+kind = "db_table"
+name = "equipment"
+spec = "備品。備品番号に一意制約を付ける。"
+refines = ["DOC-BASIC_DESIGN-0001#item.7"]
+facets = [{ key = "data_lifecycle", body = "登録だけを行い、更新と削除はしない。" }]
+data_fields = [
+  { name = "id", role = "列", data_type = "uuid", required = true, rule = "主キー" },
+  { name = "code", role = "列", data_type = "varchar", length = "20", required = true, rule = "一意。備品番号" },
+  { name = "name", role = "列", data_type = "varchar", length = "50", required = true, rule = "備品名" },
+]
+
+[[items]]
+kind = "api"
+name = "備品API"
+spec = "GET /equipment で一覧を、POST /equipment で登録を行う。一覧は備品番号の昇順。貸出状況は、その備品の未完了の貸出から求める（REQUESTED なら申請中、LENT なら貸出中、なければ貸出可）。"
+refines = ["DOC-BASIC_DESIGN-0001#item.1", "DOC-BASIC_DESIGN-0001#item.5"]
+facets = [
+  { key = "exchange", body = "GET /equipment（admin と staff）。成功は HTTP 200。\nPOST /equipment（admin だけ）。成功は HTTP 201。" },
+  { key = "errors", body = "エラーの応答は message に画面へ出す文を入れる。入力誤りは HTTP 400、重複は HTTP 409。" },
+]
+data_fields = [
+  { name = "code", role = "要求・応答", data_type = "string", length = "20", required = true },
+  { name = "name", role = "要求・応答", data_type = "string", length = "50", required = true },
+  { name = "id", role = "応答", data_type = "string", required = true },
+  { name = "availability", role = "応答", data_type = "string", required = true, rule = "AVAILABLE、REQUESTED、LENT。画面では貸出可、申請中、貸出中" },
+]
+
+[[items]]
+kind = "processing_step"
+name = "貸出申請処理"
+spec = "社員の申請を検査し、状態 REQUESTED（申請中）で登録する。"
+refines = ["DOC-BASIC_DESIGN-0001#item.6"]
+facets = [
+  { key = "processing", body = "1. 備品があり、返却予定日が日本時間の当日以降であることを検査する。\n2. その備品に状態 REQUESTED または LENT の貸出がないことを確かめる。\n3. 申請者をログイン中の社員として、状態 REQUESTED で登録する。" },
+  { key = "errors", body = "過去の日付は HTTP 400 と「返却予定日は本日以降の日付を入力してください」。備品がなければ HTTP 404。貸出できない備品は HTTP 409 と「この備品は貸出できません」。" },
+  { key = "transaction", body = "確認と登録は1つのトランザクションで行い、備品の行をロックする。" },
+]
+
+[[items]]
+kind = "processing_step"
+name = "貸出状態の更新処理"
+spec = "管理者の操作で貸出の状態を進める。REQUESTED は承認で LENT（貸出中）、却下で REJECTED（却下）になる。LENT は返却で RETURNED（返却済）になる。ほかの移り方はない。"
+refines = ["DOC-BASIC_DESIGN-0001#item.6"]
+facets = [
+  { key = "processing", body = "1. 対象の貸出を取得する。\n2. 今の状態で許される操作かを確かめる。\n3. 状態を更新して返す。" },
+  { key = "errors", body = "貸出がなければ HTTP 404。許されない操作は HTTP 409 と「この申請は処理できません」。状態は変えない。" },
+]
+
+[[items]]
+kind = "db_table"
+name = "loans"
+spec = "貸出。備品と申請者を参照する。"
+refines = ["DOC-BASIC_DESIGN-0001#item.8"]
+facets = [{ key = "data_lifecycle", body = "却下と返却済の行も残す。削除はしない。" }]
+data_fields = [
+  { name = "id", role = "列", data_type = "uuid", required = true, rule = "主キー" },
+  { name = "equipment_id", role = "列", data_type = "uuid", required = true, rule = "equipment.id への外部キー" },
+  { name = "borrower_login_id", role = "列", data_type = "varchar", length = "64", required = true, rule = "申請者のログインID" },
+  { name = "due_date", role = "列", data_type = "date", required = true, rule = "返却予定日" },
+  { name = "status", role = "列", data_type = "varchar", length = "10", required = true, rule = "REQUESTED、LENT、REJECTED、RETURNED" },
+  { name = "requested_at", role = "列", data_type = "timestamptz", required = true, rule = "申請日時" },
+]
+
+[[items]]
+kind = "api"
+name = "貸出申請API"
+spec = "POST /loans で申請し、GET /loans で一覧を返す。一覧は申請日時の新しい順で、staff には自分の申請だけ、admin にはすべての申請を返す。"
+refines = ["DOC-BASIC_DESIGN-0001#item.2", "DOC-BASIC_DESIGN-0001#item.3", "DOC-BASIC_DESIGN-0001#item.6"]
+facets = [
+  { key = "exchange", body = "POST /loans（staff だけ）。成功は HTTP 201。\nGET /loans（admin と staff）。成功は HTTP 200。" },
+  { key = "errors", body = "エラーの応答は message に画面へ出す文を入れる。HTTP の番号は貸出申請処理に従う。" },
+]
+data_fields = [
+  { name = "equipmentId", role = "要求", data_type = "string", required = true },
+  { name = "dueDate", role = "要求・応答", data_type = "string", length = "10", required = true, rule = "YYYY-MM-DD" },
+  { name = "id", role = "応答", data_type = "string", required = true },
+  { name = "equipmentCode", role = "応答", data_type = "string", required = true },
+  { name = "equipmentName", role = "応答", data_type = "string", required = true },
+  { name = "borrowerLoginId", role = "応答", data_type = "string", required = true },
+  { name = "status", role = "応答", data_type = "string", required = true, rule = "画面では申請中、貸出中、却下、返却済" },
+]
+
+[[items]]
+kind = "api"
+name = "貸出管理API"
+spec = "POST /loans/{id}/approve で承認、POST /loans/{id}/reject で却下、POST /loans/{id}/return で返却を行う。"
+refines = ["DOC-BASIC_DESIGN-0001#item.3", "DOC-BASIC_DESIGN-0001#item.6"]
+facets = [
+  { key = "exchange", body = "POST /loans/{id}/approve、POST /loans/{id}/reject、POST /loans/{id}/return（いずれも admin だけ）。成功は HTTP 200 で、更新後の貸出を返す。" },
+  { key = "errors", body = "エラーの応答は message に画面へ出す文を入れる。HTTP の番号は貸出状態の更新処理に従う。" },
+]
+data_fields = [
+  { name = "id", role = "要求", data_type = "string", required = true, rule = "パスで渡す" },
+  { name = "status", role = "応答", data_type = "string", required = true, rule = "更新後の状態" },
+]

@@ -70,6 +70,7 @@ from masterba.models import (
 from masterba.models.enums import (
     BasicDesignKind,
     CodeStage,
+    DetailDesignKind,
     DrStatus,
     DrTrigger,
     ItemStatus,
@@ -226,6 +227,15 @@ def scope_texts(store: ProjectStore, inputs: Inputs, lines: dict[str, str]) -> l
         if dr.status in (DrStatus.APPROVED, DrStatus.PROPAGATED):
             texts += [dr.description, dr.decision or ""]
     return texts
+
+
+def api_texts(inputs: Inputs, lines: dict[str, str]) -> list[str]:
+    """The texts of the `api` items of the Detail Design (spec 45 section 5)."""
+    return [
+        lines[d.item_id]
+        for d in inputs.detail.items
+        if d.kind is DetailDesignKind.API and d.item_id in lines
+    ]
 
 
 def documents_view(inputs: Inputs, lines: dict[str, str]) -> str:
@@ -858,7 +868,9 @@ def run_impl(
         decisions=decision_texts(store),
         decision_items=decision_items(store),
         brief_limit=config.impl_brief_limit,
-        scope=design_scope(scope_texts(store, replace(inputs, cases=all_cases), lines)),
+        scope=design_scope(
+            scope_texts(store, replace(inputs, cases=all_cases), lines), api_texts(inputs, lines)
+        ),
         links=design_links(inputs),
         replanned=replanned,
         readiness=readiness,

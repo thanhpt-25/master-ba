@@ -1,0 +1,47 @@
+[[items]]
+kind = "functional"
+statement = "システムは、ログインIDとパスワードが正しい利用者だけをログインさせること。"
+acceptance_hint = "誤ったパスワードではログインできず、エラーが表示される。"
+derives_from = ["REQ-0002"]
+
+[[items]]
+kind = "functional"
+statement = "システムは、管理者の機能（備品の登録、申請の承認・却下・返却）を社員に使わせないこと。"
+acceptance_hint = "社員の画面に管理者用のメニューが表示されない。"
+derives_from = ["REQ-0002"]
+
+[[items]]
+kind = "functional"
+statement = "システムは、管理者が備品番号と備品名を入力して備品を登録できるようにし、同じ備品番号の二重登録を拒否すること。"
+acceptance_hint = "登録済みの備品番号ではエラーが表示され、一覧の件数は変わらない。"
+derives_from = ["REQ-0003"]
+
+[[items]]
+kind = "functional"
+statement = "システムは、ログインした利用者に備品の一覧と、それぞれの貸出状況（貸出可、申請中、貸出中）を表示すること。"
+acceptance_hint = "登録した備品が「貸出可」で一覧に出る。"
+derives_from = ["REQ-0001", "REQ-0004"]
+
+[[items]]
+kind = "functional"
+statement = "システムは、社員が貸出可の備品を選び、返却予定日を入力して貸出を申請できるようにすること。"
+acceptance_hint = "申請後、備品の貸出状況が「申請中」になる。"
+derives_from = ["REQ-0005"]
+
+[[items]]
+kind = "functional"
+statement = "システムは、申請中または貸出中の備品への新しい申請を拒否すること。"
+acceptance_hint = "申請中の備品は、貸出申請の選択肢に出ない。"
+derives_from = ["REQ-0005"]
+
+[[items]]
+kind = "functional"
+statement = "システムは、管理者が申請を承認または却下でき、貸出中の備品を返却済みにできるようにすること。"
+acceptance_hint = "返却すると、備品の貸出状況が「貸出可」に戻る。"
+derives_from = ["REQ-0006"]
+
+[[items]]
+kind = "functional"
+statement = "システムは、社員には自分の申請だけを表示し、管理者にはすべての申請を表示すること。"
+acceptance_hint = "ほかの利用者の申請は社員の一覧に出ない。"
+derives_from = ["REQ-0001", "REQ-0007"]

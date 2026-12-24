@@ -1,0 +1,111 @@
+[[items]]
+kind = "screen"
+name = "備品一覧画面"
+description = "メニュー「備品一覧」から開く。すべての備品と貸出状況を表で表示する。管理者にだけ備品の登録欄を表示する。"
+realizes = ["DOC-SRS-0001#item.3", "DOC-SRS-0001#item.4"]
+facets = [
+  { key = "actor", body = "表示は管理者と社員。登録欄は管理者だけ。" },
+  { key = "events", body = "1. 画面を開くと備品一覧を備品番号の昇順で表示する。\n2. 管理者が「登録」ボタンを押すと備品を登録し、一覧を更新する。" },
+  { key = "validation", body = "備品番号は必須、半角英数字とハイフンで20文字以内。備品名は必須、50文字以内。" },
+  { key = "errors", body = "備品番号が登録済みのときは「この備品番号は登録済みです」を画面に表示する。" },
+]
+data_fields = [
+  { name = "備品番号", role = "入力・表示", data_type = "文字列", length = "20", required = true, rule = "半角英数字とハイフン" },
+  { name = "備品名", role = "入力・表示", data_type = "文字列", length = "50", required = true },
+  { name = "貸出状況", role = "表示", data_type = "文字列", rule = "貸出可、申請中、貸出中のいずれか" },
+]
+
+[[items]]
+kind = "screen"
+name = "貸出申請画面"
+description = "社員のメニュー「貸出申請」から開く。貸出可の備品を選んで申請し、自分の申請の一覧を表示する。"
+realizes = ["DOC-SRS-0001#item.5", "DOC-SRS-0001#item.6", "DOC-SRS-0001#item.8"]
+facets = [
+  { key = "actor", body = "社員だけ。管理者のメニューには表示しない。" },
+  { key = "events", body = "1. 画面を開くと、貸出可の備品の選択肢と自分の申請の一覧を表示する。\n2. 「申請」ボタンを押すと貸出を申請し、選択肢と一覧を更新する。" },
+  { key = "validation", body = "備品は必須。返却予定日は必須で、当日以降の日付。" },
+  { key = "errors", body = "ほかの利用者が先に申請していたときは「この備品は貸出できません」を画面に表示する。返却予定日が過去の日付のときは「返却予定日は本日以降の日付を入力してください」を表示する。" },
+]
+data_fields = [
+  { name = "備品", role = "入力", data_type = "選択", required = true, rule = "貸出可の備品だけを選択肢に出す。表示は「備品番号 備品名」" },
+  { name = "返却予定日", role = "入力", data_type = "日付", required = true, rule = "当日以降" },
+  { name = "状態", role = "表示", data_type = "文字列", rule = "申請中、貸出中、却下、返却済のいずれか" },
+]
+
+[[items]]
+kind = "screen"
+name = "貸出管理画面"
+description = "管理者のメニュー「貸出管理」から開く。すべての申請を表示し、承認、却下、返却を行う。"
+realizes = ["DOC-SRS-0001#item.2", "DOC-SRS-0001#item.7", "DOC-SRS-0001#item.8"]
+facets = [
+  { key = "actor", body = "管理者だけ。社員のメニューには表示しない。" },
+  { key = "events", body = "1. 画面を開くと、すべての申請を新しい順に表示する。\n2. 申請中の行の「承認」ボタンで貸出中に、「却下」ボタンで却下にする。\n3. 貸出中の行の「返却」ボタンで返却済にする。" },
+  { key = "validation", body = "入力欄はない。状態に合わないボタンは表示しない。" },
+  { key = "errors", body = "状態がすでに変わっていたときは「この申請は処理できません」を画面に表示し、一覧を更新する。" },
+]
+data_fields = [
+  { name = "申請者", role = "表示", data_type = "文字列", rule = "申請した社員のログインID" },
+  { name = "備品", role = "表示", data_type = "文字列", rule = "備品番号 備品名" },
+  { name = "返却予定日", role = "表示", data_type = "日付" },
+  { name = "状態", role = "表示", data_type = "文字列", rule = "申請中、貸出中、却下、返却済のいずれか" },
+]
+
+[[items]]
+kind = "function"
+name = "ログインと権限"
+description = "ログインIDとパスワードで利用者を確認し、役割（管理者は admin、社員は staff）に応じて使える機能を制限する。"
+realizes = ["DOC-SRS-0001#item.1", "DOC-SRS-0001#item.2"]
+facets = [
+  { key = "input", body = "ログインID、パスワード。" },
+  { key = "processing", body = "1. ログインIDとパスワードを照合する。\n2. 一致すれば、役割を含む認証情報を返す。\n3. 機能ごとに、許された役割かどうかを確かめる。\n4. 起動時に、環境変数で渡された最初の管理者と最初の社員のアカウントを、なければ作成する。" },
+  { key = "output", body = "認証情報。画面には役割に合うメニューだけを出す。" },
+  { key = "errors", body = "照合に失敗したときはログインさせない。許されない機能を呼んだときは HTTP 403 を返す。" },
+]
+
+[[items]]
+kind = "function"
+name = "備品の登録と参照"
+description = "管理者が備品を登録し、ログインした利用者が備品と貸出状況を参照する。"
+realizes = ["DOC-SRS-0001#item.3", "DOC-SRS-0001#item.4"]
+facets = [
+  { key = "input", body = "備品番号、備品名。" },
+  { key = "processing", body = "1. 入力を検査する。\n2. 備品番号が未登録であることを確かめる。\n3. 備品を登録する。\n4. 参照のときは、未完了の貸出から貸出状況を求める。" },
+  { key = "output", body = "備品番号、備品名、貸出状況。" },
+  { key = "errors", body = "入力誤りは HTTP 400、備品番号の重複は HTTP 409。" },
+]
+
+[[items]]
+kind = "function"
+name = "貸出の申請から返却まで"
+description = "社員の申請を受け付け、管理者が承認、却下、返却を行う。"
+realizes = ["DOC-SRS-0001#item.5", "DOC-SRS-0001#item.6", "DOC-SRS-0001#item.7", "DOC-SRS-0001#item.8"]
+facets = [
+  { key = "input", body = "申請は備品と返却予定日。承認、却下、返却は対象の申請。" },
+  { key = "processing", body = "1. 申請を受けると、備品に申請中または貸出中の申請がないことを確かめ、状態を申請中で登録する。\n2. 承認すると、申請中を貸出中にする。\n3. 却下すると、申請中を却下にする。\n4. 返却すると、貸出中を返却済にする。" },
+  { key = "output", body = "申請の一覧。社員には自分の申請だけ、管理者にはすべての申請を返す。" },
+  { key = "errors", body = "貸出できない備品への申請と、状態に合わない操作は HTTP 409。" },
+]
+
+[[items]]
+kind = "data_entity"
+name = "備品"
+description = "貸出の対象となる備品。備品番号で一意に識別する。"
+realizes = ["DOC-SRS-0001#item.3"]
+facets = [{ key = "data_lifecycle", body = "登録後は保持し続ける。削除機能は設けない。" }]
+data_fields = [
+  { name = "備品番号", role = "項目", data_type = "文字列", length = "20", required = true, rule = "一意" },
+  { name = "備品名", role = "項目", data_type = "文字列", length = "50", required = true },
+]
+
+[[items]]
+kind = "data_entity"
+name = "貸出"
+description = "1件の貸出申請。申請から返却までの状態を持つ。"
+realizes = ["DOC-SRS-0001#item.5", "DOC-SRS-0001#item.7"]
+facets = [{ key = "data_lifecycle", body = "却下と返却済の申請も履歴として保持し続ける。" }]
+data_fields = [
+  { name = "備品", role = "項目", data_type = "参照", required = true },
+  { name = "申請者", role = "項目", data_type = "参照", required = true, rule = "申請した社員" },
+  { name = "返却予定日", role = "項目", data_type = "日付", required = true },
+  { name = "状態", role = "項目", data_type = "文字列", required = true, rule = "申請中、貸出中、却下、返却済" },
+]
