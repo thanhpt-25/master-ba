@@ -21,6 +21,7 @@ from masterba.impl.docker_sandbox import (
     SandboxUnavailableError,
     ensure_image,
 )
+from masterba.impl.preflight import check_models
 from masterba.impl.report import autonomous_decisions, get_report
 from masterba.impl.sandbox import Sandbox
 from masterba.impl.stack import (
@@ -183,6 +184,7 @@ def _impl_work(
             resume=Resume(resume) if resume else None,
             templates_root=settings.templates,
             from_dr=from_dr,
+            before_open=lambda: check_models(picker),
         )
         return impl_summary(result)
 

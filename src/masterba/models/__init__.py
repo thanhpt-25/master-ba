@@ -3,6 +3,7 @@
 from masterba.models.code import (
     AutonomousDecision,
     BoundedContext,
+    CallTotals,
     CaseReport,
     CodeIndex,
     CodeKind,
@@ -65,6 +66,7 @@ __all__ = [
     "BoundedContext",
     "CaseReport",
     "AutonomousDecision",
+    "CallTotals",
     "CodeReport",
     "RtmRow",
     "SliceReport",

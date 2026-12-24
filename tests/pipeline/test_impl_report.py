@@ -112,6 +112,7 @@ def test_the_excel_report_is_deterministic_and_in_japanese(done: ProjectStore) -
         "スライス",
         "トレーサビリティ",
         "トークン",
+        "AI呼び出し",
     ]
     summary = wb["概要"]
     assert summary["A1"].value == TITLE

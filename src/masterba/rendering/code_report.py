@@ -39,6 +39,7 @@ ROLES = {
     "coder": "実装",
     "reviewer": "コードレビュー",
     "e2e-writer": "E2Eテスト作成",
+    "decision-agent": "設計判断",
 }
 CASE_COLUMNS = (
     ("No.", 6),
@@ -81,6 +82,33 @@ RTM_COLUMNS = (
     ("結果", 10),
 )
 TOKEN_COLUMNS = (("区分", 10), ("役割・モデル", 40), ("トークン数", 14))
+CALL_COLUMNS = (
+    ("区分", 12),
+    ("対象", 24),
+    ("呼び出し回数", 12),
+    ("不採用", 10),
+    ("送信文字数", 14),
+    ("入力トークン", 14),
+    ("出力トークン", 14),
+    ("時間(秒)", 10),
+)
+CALL_BY = {"stage": "工程", "role": "役割", "slice": "スライス"}
+CALL_STAGES = {
+    "plan": "設計・計画",
+    "slices": "スライス実装",
+    "redo": "設計変更の反映",
+    "system": "結合・システムテスト",
+    "decision": "設計判断",
+}
+STOP_CLASSES = {
+    "test": "テスト",
+    "code": "コード",
+    "design": "設計",
+    "environment": "実行環境",
+    "model": "AIモデル",
+    "harness limit": "上限到達",
+    "unknown": "原因不明",
+}
 DECISION_COLUMNS = (
     ("No.", 6),
     ("DR", 10),
@@ -236,6 +264,25 @@ def code_report_workbook(store: ProjectStore, report: CodeReport) -> Workbook:
     ]
     tokens += [("モデル", k, v) for k, v in report.tokens_by_model.items()]
     _sheet(wb, store, "トークン", TOKEN_COLUMNS, tokens)
+    calls: list[tuple[str | int | None, ...]] = [
+        (
+            CALL_BY.get(c.by, c.by),
+            {"stage": CALL_STAGES, "role": ROLES}.get(c.by, {}).get(c.name, c.name),
+            c.calls,
+            c.refused,
+            c.chars,
+            c.tokens_in,
+            c.tokens_out,
+            round(c.seconds),
+        )
+        for c in report.calls
+    ]
+    calls += [
+        ("停止", STOP_CLASSES.get(kind, kind), n, None, None, None, None, None)
+        for kind, n in report.stops.items()
+    ]
+    if calls:  # spec 47 section 3: reports written before it have no ledger
+        _sheet(wb, store, "AI呼び出し", CALL_COLUMNS, calls)
     rows: list[tuple[str | int | None, ...]] = [
         (
             n,

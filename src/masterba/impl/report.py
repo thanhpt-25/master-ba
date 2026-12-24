@@ -14,6 +14,7 @@ import networkx as nx
 
 from masterba.impl.architecture import Architecture
 from masterba.impl.decision import DECISION_AGENT
+from masterba.impl.ledger import RunLedger, call_totals, stop_counts
 from masterba.impl.paths import layer_of
 from masterba.impl.stack import StackProfile
 from masterba.models import (
@@ -180,6 +181,7 @@ def build_report(
         SliceReport(id=s.id, title=s.title, **dict(stats.get(s.id, {})))
         for s in architecture.plan.slices
     ]
+    ledger = RunLedger(store.path / "runs" / run_id)
     return CodeReport(
         run_id=run_id,
         profile=profile.id,
@@ -198,6 +200,8 @@ def build_report(
         rtm=rtm,
         decisions=autonomous_decisions(store, run_id, trigger),
         replanned=list(replanned),
+        calls=call_totals(ledger.calls()),
+        stops=stop_counts(ledger.stops()),
     )
 
 

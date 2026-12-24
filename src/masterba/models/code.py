@@ -207,6 +207,19 @@ class AutonomousDecision(FrozenModel):
     source: str | None = None
 
 
+class CallTotals(FrozenModel):
+    """The model calls of a run summed by stage, role or slice (spec 47 section 3)."""
+
+    by: str  # stage, role or slice
+    name: str
+    calls: int = 0
+    refused: int = 0  # answers a gate refused, unreadable ones and calls with no answer
+    chars: int = 0  # characters sent
+    tokens_in: int = 0
+    tokens_out: int = 0
+    seconds: float = 0.0
+
+
 class CodeReport(FrozenModel):
     """`code/reports/RUN-####.json`: what one implementation run built and proved (spec 44 s. 9)."""
 
@@ -229,3 +242,6 @@ class CodeReport(FrozenModel):
     # Spec 45 section 2.2: the DRs MasterBA made for this run and the slices it split.
     decisions: list[AutonomousDecision] = Field(default_factory=list)
     replanned: list[SliceId] = Field(default_factory=list)
+    # Spec 47 section 3: what the run paid for, and how often it stopped, by class.
+    calls: list[CallTotals] = Field(default_factory=list)
+    stops: dict[str, int] = Field(default_factory=dict)

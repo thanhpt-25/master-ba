@@ -8,7 +8,7 @@ from typing import Any
 
 from masterba.impl.paths import path_problem
 from masterba.impl.report import autonomous_decisions
-from masterba.impl.stops import ADVICE, stop_reason
+from masterba.impl.stops import ADVICE, stop_class, stop_reason
 from masterba.impl.workspace import code_dir, workspace_dir, workspace_files
 from masterba.models import CodeUnit
 from masterba.models.enums import ItemStatus
@@ -170,7 +170,8 @@ def _stop(escalations: list[str], escalated: bool) -> dict[str, str]:
     if not escalated:
         return {}
     reason = stop_reason(escalations)
-    return {"stop_reason": reason, "advice": ADVICE[reason]}
+    kind = stop_class(escalations[0]) if escalations else "unknown"
+    return {"stop_reason": reason, "stop_class": kind, "advice": ADVICE[reason]}
 
 
 def domain_model(store: ProjectStore) -> dict[str, Any] | None:

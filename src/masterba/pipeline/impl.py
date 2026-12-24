@@ -7,7 +7,7 @@ and the system step with IT and ST (44.5). Reports follow.
 
 import datetime as dt
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -22,6 +22,7 @@ from masterba.impl.architecture import (
     check_architecture,
     domain_model_markdown,
 )
+from masterba.impl.causes import cause_lines
 from masterba.impl.changes import (
     ChangePlan,
     change_set,
@@ -34,10 +35,11 @@ from masterba.impl.changes import (
 from masterba.impl.decision import DECISION_AGENT, GapDecision, decide_gap, refusal, settleable
 from masterba.impl.design_scope import design_scope
 from masterba.impl.index import assign_code_units
+from masterba.impl.ledger import RunLedger
 from masterba.impl.report import build_report, record_results, write_report
 from masterba.impl.sandbox import Limits, Sandbox
 from masterba.impl.stack import STACKS_DIR, StackProfile, conventions, load_profile
-from masterba.impl.stops import ADVICE, stalled_slice, stop_reason
+from masterba.impl.stops import ADVICE, stalled_slice, stop_class, stop_reason
 from masterba.impl.tiers import ModelPicker, Role, Tier, tier_model
 from masterba.impl.workspace import (
     add_context_folders,
@@ -352,6 +354,7 @@ def _write_json(path: Path, data: object) -> None:
 
 def _architect(
     team: Team,
+    ledger: RunLedger,
     picker: ModelPicker,
     inputs: Inputs,
     lines: dict[str, str],
@@ -373,7 +376,7 @@ def _architect(
         model, llm = picker.llm(Role.ARCHITECT)
         try:
             result = propose_architecture(
-                RecordingLLM(llm, team),
+                RecordingLLM(ledger.wrap(llm, Role.ARCHITECT.value, model), team),
                 documents=view,
                 conventions=stack_conventions,
                 feedback=feedback,
@@ -413,6 +416,7 @@ def _architect(
             )
             return architecture, []
         feedback = errors
+        ledger.refused(Role.ARCHITECT.value)
         team.post("gate", "architect", MessageType.FEEDBACK, None, "; ".join(errors)[:2000])
     return None, [
         f"the architect's plan failed its gate {ARCHITECT_ATTEMPTS} times: "
@@ -457,6 +461,7 @@ def split_brief(architecture: Architecture, split: Split, lines: dict[str, str])
 
 def _split(
     team: Team,
+    ledger: RunLedger,
     picker: ModelPicker,
     architecture: Architecture,
     split: Split,
@@ -479,7 +484,7 @@ def _split(
         model, llm = picker.llm(Role.ARCHITECT)
         try:
             result = split_slice(
-                RecordingLLM(llm, team),
+                RecordingLLM(ledger.wrap(llm, Role.ARCHITECT.value, model), team),
                 brief=brief,
                 conventions=stack_conventions,
                 feedback=feedback,
@@ -513,6 +518,7 @@ def _split(
             )
             return plan, []
         feedback = errors
+        ledger.refused(Role.ARCHITECT.value)
         team.post("gate", "architect", MessageType.FEEDBACK, None, "; ".join(errors)[:2000])
     return None, [
         f"no progress: the re-plan of {split.slice_id} failed its check {ARCHITECT_ATTEMPTS} "
@@ -528,6 +534,19 @@ def _drifted(then: dict[str, int], now: dict[str, int]) -> bool:
         return {k: v for k, v in docs.items() if not k.startswith("DOC-TEST_")}
 
     return keep(then) != keep(now)
+
+
+def _escalate(
+    team: Team,
+    ledger: RunLedger,
+    reasons: Sequence[str],
+    failures: Mapping[str, str] | None = None,
+) -> None:
+    """Escalate and write the class of the stop with its evidence (spec 47 section 3)."""
+    team.escalate(list(reasons))
+    causes = list(cause_lines(failures or {}))
+    for text in reasons:
+        ledger.stopped(stop_class(text), "; ".join(causes) or text, text)
 
 
 def _open(
@@ -579,11 +598,15 @@ def run_impl(
     templates_root: Path | None = None,
     from_dr: str | None = None,
     split: Split | None = None,
+    before_open: Callable[[], None] | None = None,
 ) -> ImplResult:
     """Run the implementation team; commits per green slice and once at the end.
 
     `from_dr` applies a propagated Decision Record to existing code: only the affected slices
     run (spec 44 section 10.1). A resumed run that was started that way continues as one.
+
+    `before_open` runs after the cheap checks and before a run is opened or resumed; what it
+    raises stops the stage with nothing written (the preflight of spec 47 section 3).
 
     A run that reaches `done` writes its report and the test results as new versions of the
     test specifications, rendered when `templates_root` is given.
@@ -610,12 +633,15 @@ def run_impl(
         change = _checked_change(store, from_dr)
     elif stopped is not None and from_dr is not None:
         change = _checked_change(store, from_dr, stopped=True)
+    if before_open is not None:
+        before_open()
     team, saved = _open(
         store, inputs.versions, resume, from_dr or "initial", adopt=stopped is not None
     )
     if resume is not None and stopped is None and team.trigger.startswith("DR-"):
         from_dr = team.trigger
         change = _checked_change(store, from_dr)
+    ledger = RunLedger(team.run_dir)
     code = code_dir(store.path)
     workspace = workspace_dir(store.path)
     stack_path = code / "stack.json"
@@ -653,6 +679,7 @@ def run_impl(
     else:
         found, reasons = _architect(
             team,
+            ledger,
             picker,
             inputs,
             lines,
@@ -663,7 +690,7 @@ def run_impl(
             choice.options.get("frontend", "react") != "none",
         )
         if found is None:
-            team.escalate(reasons)
+            _escalate(team, ledger, reasons)
             run = team.finish(TeamRunStatus.ESCALATED)
             return _result(team, run, profile, None, [], {}, tokens_by_model)
         architecture = found
@@ -711,6 +738,7 @@ def run_impl(
             raise InvalidDocumentError(f"{split.slice_id} can only be re-planned on a resume")
         plan, reasons = _split(
             team,
+            ledger,
             picker,
             architecture,
             split,
@@ -720,7 +748,7 @@ def run_impl(
             tokens_by_role,
         )
         if plan is None:
-            team.escalate(reasons)
+            _escalate(team, ledger, reasons)
             run = team.finish(TeamRunStatus.ESCALATED)
             result = _result(team, run, profile, architecture, done, stats, tokens_by_model)
             return replace(result, replanned=replanned)
@@ -764,11 +792,19 @@ def run_impl(
         scope=design_scope(scope_texts(store, inputs, lines)),
         links=design_links(inputs),
         replanned=replanned,
+        calls=ledger,
     )
     save(progress_of(done, stats, system.as_dict(), system_done, context))
-    escalations = run_slices(context, done)
-    if not escalations and not system_done:
-        escalations = run_system(context, system)
+    system_ran = False
+    try:
+        escalations = run_slices(context, done)
+        if not escalations and not system_done:
+            system_ran = True
+            escalations = run_system(context, system)
+    except LLMError as error:  # it ends the command, not the run; the stop is counted all the same
+        ledger.stopped(stop_class(str(error)), str(error), str(error))
+        raise
+    if system_ran:
         system_done = not escalations
         save(progress_of(done, stats, system.as_dict(), system_done, context))
         if system_done:
@@ -777,7 +813,7 @@ def run_impl(
             # spec 44 10.7: the coder's fixes survive the restore of the next resume
             commit([workspace], f"system fixes in progress {team.run_id}")
     if escalations:
-        team.escalate(escalations)
+        _escalate(team, ledger, escalations, system.failures if system_ran else {})
         run = team.finish(TeamRunStatus.ESCALATED)
         result = _result(team, run, profile, architecture, done, stats, context.tokens_by_model)
         return replace(result, system=system.as_dict(), replanned=replanned)
@@ -860,7 +896,11 @@ def _stop(result: ImplResult) -> dict[str, str]:
     if result.status is not TeamRunStatus.ESCALATED:
         return {}
     reason = stop_reason(result.escalations, result.known_gap)
-    return {"stop_reason": reason, "advice": ADVICE[reason]}
+    return {
+        "stop_reason": reason,
+        "stop_class": stop_class(result.escalations[0]) if result.escalations else "unknown",
+        "advice": ADVICE[reason],
+    }
 
 
 # Spec 45 section 2: what the decision agent sees of the run that stopped.
@@ -933,6 +973,7 @@ def run_impl_autonomously(
     made, or the run stalls again after its re-plan.
     """
     result = run_impl(store, picker, sandbox, **options)
+    options = {**options, "before_open": None}  # the models were asked once, before the first run
     limit = get_config(store).autonomous_dr_limit
     made: list[str] = []
     gap: str | None = None
@@ -944,10 +985,11 @@ def run_impl_autonomously(
         else:
             inputs = load_inputs(store)
             lines = design_lines(inputs)
-            _, llm = picker.llm(Role.DECISION_AGENT)
+            model, llm = picker.llm(Role.DECISION_AGENT)
+            ledger = RunLedger(store.path / "runs" / result.run_id, "decision")
             try:
                 answer = decide_gap(
-                    llm,
+                    ledger.wrap(llm, Role.DECISION_AGENT.value, model),
                     escalations=[*result.escalations, *run_context(store, result.run_id)],
                     documents=documents_view(inputs, lines),
                     decisions=decision_texts(store),

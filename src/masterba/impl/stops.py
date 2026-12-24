@@ -9,6 +9,8 @@ from collections.abc import Sequence
 from typing import Literal
 
 StopReason = Literal["budget", "unreachable", "credential", "safety_limit", "no_progress"]
+# Spec 47 section 3: what the stop was about, for the count of causes.
+StopClass = Literal["test", "code", "design", "environment", "model", "harness limit", "unknown"]
 
 _BUDGET = re.compile(r"token budget|budget would be exceeded", re.IGNORECASE)
 _UNREACHABLE = re.compile(
@@ -71,6 +73,39 @@ def outside(escalations: Sequence[str]) -> bool:
     return any(reason_of(e) in {"budget", "unreachable", "credential"} for e in escalations)
 
 
+# In order: the first pattern found names the class. The stops of the team come first, because
+# what follows their head is the text of a reviewer or a gate and may hold any word.
+_CLASSES: tuple[tuple[StopClass, re.Pattern[str]], ...] = (
+    ("test", re.compile(r"^[^:]+: the (?:test|e2e) writer did not (?:reach|cover)", re.I)),
+    ("design", re.compile(r"^[^:]+: design gap", re.I)),
+    ("code", re.compile(r"^(?:SL-\d+|system): (?:no progress|blockers remain)", re.I)),
+    (
+        "harness limit",
+        re.compile(r"token budget|re-plan of \S+ failed its check|limit of \d+ decision", re.I),
+    ),
+    (
+        "model",
+        re.compile(
+            r"model request failed|usage limit|rate limit|gateway|could not be read|unusable|"
+            r"no answer|without an answer|api key",
+            re.I,
+        ),
+    ),
+    (
+        "environment",
+        re.compile(r"sandbox|docker|ran out of time|timed out|missing key|credential", re.I),
+    ),
+)
+
+
+def stop_class(text: str) -> StopClass:
+    """The class of one escalation text; `unknown` when the text does not say what is wrong."""
+    for kind, pattern in _CLASSES:
+        if pattern.search(text):
+            return kind
+    return "unknown"
+
+
 def stalled_slice(escalations: Sequence[str]) -> str | None:
     """The slice a stall stopped on, when the run stopped on one (what a re-plan splits)."""
     for text in escalations:
@@ -80,4 +115,13 @@ def stalled_slice(escalations: Sequence[str]) -> str | None:
     return None
 
 
-__all__ = ["ADVICE", "StopReason", "outside", "reason_of", "stalled_slice", "stop_reason"]
+__all__ = [
+    "ADVICE",
+    "StopClass",
+    "StopReason",
+    "outside",
+    "reason_of",
+    "stalled_slice",
+    "stop_class",
+    "stop_reason",
+]

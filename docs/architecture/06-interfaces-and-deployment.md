@@ -36,6 +36,7 @@ CLI refuses to run outside a work tree that can commit (only `doctor` runs witho
 | `run basic --project P` | SRS to Basic Design with IT and ST tests |
 | `run detail --project P` | Basic Design to Detail Design with UT tests |
 | `run impl --project P [--stack ID] [--option K=V] [--resume RUN-####]` | approved design and tests to code: the TDD agent team in the Docker sandbox (spec 44; the stack is needed on the first run and kept in `code/stack.json`) |
+| `impl-check --project P` | type check, lint, unit tests, code gates, IT and ST on the generated code as it is, failures grouped by cause; no model call, nothing written (spec 47); exit code 3 when a level fails |
 | `dr new / from-run / approve / reject / propagate / close / list / show / diff` | Decision Records ([document 5](05-change-management-flow.md)); `dr propagate` takes several ids or `--all-approved` |
 | `template calibrate / show / check / set / preview / confirm / unconfirm / list` | company templates from a sample workbook (6.6) |
 | `template sets / share / clone`, `project set-template / coverage / reissue` | the template library and a project's set (6.7) |
