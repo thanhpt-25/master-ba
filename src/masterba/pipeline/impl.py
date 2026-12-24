@@ -86,9 +86,9 @@ from masterba.team.impl_context import ChangeBrief, ImplContext, SliceStats
 from masterba.team.impl_loop import (
     ImplProgress,
     progress_of,
-    run_slices,
     stats_from,
 )
+from masterba.team.impl_slices import run_slices
 from masterba.team.impl_system import run_system, system_stats_from
 from masterba.team.models import MessageType, TaskStatus
 from masterba.trace_store import (

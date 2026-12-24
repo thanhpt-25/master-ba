@@ -86,7 +86,7 @@ from masterba.team.impl_briefs import (
     wanted_files,
 )
 from masterba.team.impl_context import DEFAULT_MAX_ATTEMPTS, ImplContext, SliceStats
-from masterba.team.models import MessageType, TaskStatus
+from masterba.team.models import MessageType
 from masterba.team.workspace import RecordingLLM
 
 CASE_OUTPUT_CHARS = 4_000  # runner output per failing test shown to the coder
@@ -890,64 +890,6 @@ def _refactor(
         )
 
 
-def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
-    """Run every slice not in `done`, in plan order; returns the escalations (empty: all green)."""
-    team = ctx.team
-    required: list[str] = []
-    for item in ctx.architecture.plan.slices:
-        if item.id in done:
-            required += _ut_ids(item, ctx.cases)
-            continue
-        stats = ctx.stats.setdefault(item.id, SliceStats())
-        ctx.ledger.at("redo" if _is_redo(ctx, item) else "slices", item.id)
-        tests_task = team.add_task(f"{item.id} tests (red)", "test-writer")
-        code_task = team.add_task(f"{item.id} code (green)", "coder", (tests_task,))
-        review_task = team.add_task(f"{item.id} review", "reviewer", (code_task,))
-        team.begin_round()
-        state = _SliceState(before=snapshot(ctx.workspace, workspace_files(ctx.workspace)))
-        try:
-            team.set_status(tests_task, TaskStatus.IN_PROGRESS)
-            changed = not _is_redo(ctx, item) or bool(
-                set(item.test_ids) & (ctx.change.changed_tests if ctx.change else set())
-            )
-            state.test_files = _red(ctx, item, stats) if changed else []
-            state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
-            team.set_status(tests_task, TaskStatus.DONE)
-            team.set_status(code_task, TaskStatus.IN_PROGRESS)
-            required += _ut_ids(item, ctx.cases)
-            advisories = _green(
-                ctx,
-                item,
-                stats,
-                state,
-                required,
-                [
-                    "The design of this slice changed; update the code to match."
-                    if _is_redo(ctx, item)
-                    else "The tests of this slice fail; write the code that makes them pass."
-                ],
-            )
-            team.set_status(code_task, TaskStatus.DONE)
-            team.set_status(review_task, TaskStatus.IN_PROGRESS)
-            _refactor(ctx, item, stats, state, required, advisories)
-        except _Stop as stop:
-            return [str(stop)]
-        team.set_status(review_task, TaskStatus.DONE)
-        done.append(item.id)
-        ctx.checkpoint(item, ctx.stats)
-        upgraded = f", upgraded: {', '.join(stats.upgraded)}" if stats.upgraded else ""
-        team.post(
-            "coder",
-            "team",
-            MessageType.DONE,
-            None,
-            f"{item.id} green after {stats.green_attempts} coder attempt(s) and "
-            f"{stats.review_rounds} review(s){upgraded}",
-        )
-        team.emit(f"{team.run_id} {item.id}: green")
-    return []
-
-
 class ImplProgress(FrozenModel):
     """The slices a run finished, kept in its checkpoint so `--resume` skips them."""
 
@@ -1010,7 +952,6 @@ __all__ = [
     "shrunk_rewrites",
     "red_problems",
     "review_rules",
-    "run_slices",
     "run_step",
     "slice_brief",
     "stats_from",
