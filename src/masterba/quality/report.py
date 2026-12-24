@@ -8,9 +8,10 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from masterba.models import Document, Payload, payload_items, payload_sections
-from masterba.models.enums import DocLanguage, ItemStatus, QuestionStatus, SrsKind
+from masterba.models.enums import DocLanguage, DocType, ItemStatus, QuestionStatus, SrsKind
 from masterba.models.payloads import SECTIONS_BY_TYPE, SrsItem, TestSpecContent
 from masterba.quality.lint import RULES, Finding, lint_document
+from masterba.quality.ut_gate import lint_acceptance_targets, traced_targets
 from masterba.trace_store import (
     ProjectStore,
     get_config,
@@ -77,6 +78,16 @@ def _figures(content: Payload) -> dict[str, str]:
     return figures
 
 
+def _ut_gate(
+    store: ProjectStore, doc: Document, content: Payload, language: DocLanguage
+) -> list[Finding]:
+    """Gate 1 of spec 48 on a UT test specification. It compares English words, so a document in
+    another language is skipped: every case would be reported, right or wrong."""
+    if doc.type is not DocType.TEST_UT or language is not DocLanguage.EN:
+        return []
+    return lint_acceptance_targets(content, traced_targets(store, content))
+
+
 def assess(store: ProjectStore, doc: Document, content: Payload) -> DocumentQuality:
     language: DocLanguage = get_config(store).document_language
     links = get_trace_links(store)
@@ -98,7 +109,7 @@ def assess(store: ProjectStore, doc: Document, content: Payload) -> DocumentQual
         traced_upstream=sum(1 for i in active if _keys(i) & sources),
         traced_downstream=sum(1 for i in active if _keys(i) & targets),
         figures=_figures(content),
-        findings=tuple(lint_document(content, language)),
+        findings=(*lint_document(content, language), *_ut_gate(store, doc, content, language)),
         open_questions=open_count,
     )
 
