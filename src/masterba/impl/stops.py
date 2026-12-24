@@ -27,6 +27,7 @@ _SAFETY = re.compile(
     r"limit of \d+ decision|gave no description|could not be applied|propagation did not finish",
     re.IGNORECASE,
 )
+_NOT_PROPAGATED = "propagation did not finish"
 # A slice that made no progress: what a re-plan may split (section 4.1).
 _STALL = re.compile(
     r"^(SL-\d+): (still not green|no progress|blockers remain|the test writer did not reach)"
@@ -52,6 +53,8 @@ def reason_of(text: str) -> StopReason:
         return "safety_limit"
     if text.startswith(FIRST_PATH):
         return "no_progress"
+    if _NOT_PROPAGATED in text:  # what follows is the stop of a document run, any word goes
+        return "safety_limit"
     if _BUDGET.search(text):
         return "budget"
     if _CREDENTIAL.search(text):

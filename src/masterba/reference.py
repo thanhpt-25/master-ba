@@ -44,6 +44,8 @@ def create_reference_project(root: Path, project_id: str, name: str = DEFAULT) -
     """Create the project in the work tree `root` with its approved documents."""
     source = REFERENCE / name
     templates = root / "templates"
+    if not (templates / "default").is_dir():  # before the project exists
+        raise ValueError(f"no templates in {root}; run `masterba --root {root} doctor --init`")
     brd, srs, basic, basic_tests, detail, unit_tests = (
         FakeLLM([_draft(source, stem, model)])
         for stem, model in (

@@ -28,6 +28,9 @@ something no document fixes.
 3. `error_contract`: for every error a case expects, the status and the body are fixed.
 4. `environment`: every setting or environment value a case or the design needs has a name.
 
+The stack conventions say what the stack already fixes: the names of the environment values of the
+scaffold, the first administrator, the sign-in. That is settled and never a gap.
+
 Do not report: style, wording, missing detail that any careful developer decides alone, or
 something a decision in force already settles.
 

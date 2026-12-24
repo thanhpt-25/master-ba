@@ -60,6 +60,14 @@ The dependencies are fixed by the sandbox image; never change a `package.json` o
 - They run against the whole system: the backend on port 3000 with a fresh PostgreSQL, the frontend on port 5173.
   Sign in through the login screen with `ADMIN_LOGIN_ID` and `ADMIN_PASSWORD` from the environment.
 
+## Environment
+
+- The scaffold reads these values, and their names are fixed: `DATABASE_URL` (database address), `JWT_SECRET` (signs and
+  checks the access token, at least 32 characters), `ADMIN_LOGIN_ID` and `ADMIN_PASSWORD` (the first administrator,
+  created at start when missing), `FRONTEND_ORIGIN` (allowed origin), `PORT` and `VITE_API_URL` (API address of the frontend).
+- An account of another role that the design creates at start reads `<ROLE>_LOGIN_ID` and `<ROLE>_PASSWORD`.
+- A setting only the design needs has the name the design gives it.
+
 ## Trace header
 
 Every production file starts with `// @trace DOC-DETAIL_DESIGN-0001#item.3, DOC-BASIC_DESIGN-0001#item.2`.

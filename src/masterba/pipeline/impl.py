@@ -80,6 +80,14 @@ from masterba.models.enums import (
 from masterba.models.sandbox_clock import SandboxClock
 from masterba.pipeline.basic import DESIGN_DOC_ID, IT_DOC_ID, ST_DOC_ID
 from masterba.pipeline.detail import DETAIL_DOC_ID, UT_DOC_ID
+from masterba.pipeline.impl_decisions import (
+    charged,
+    decision_ledger,
+    not_propagated,
+    run_tokens,
+    source_run,
+    unfinished_dr,
+)
 from masterba.pipeline.impl_readiness import manual_cases, read_design, settle
 from masterba.pipeline.stage import Resume, document_exists
 from masterba.rendering.project import render_to_project
@@ -706,6 +714,7 @@ def run_impl(
             picker,
             design="\n".join(lines.values()),
             cases=inputs.cases,
+            conventions=stack_conventions,
             decisions=decision_texts(store),
             known=set(lines),
             tokens_by_model=tokens_by_model,
@@ -1029,9 +1038,16 @@ def propagator(
 
     from masterba.change.propagate import propagate_dr  # change.propagate imports pipeline
 
+    tiers = (Tier.STANDARD, Tier.STRONG)
+
     def propagate(dr_id: str) -> bool:
-        reviser = picker.factory(tier_model(Tier.STANDARD, picker.env))
-        reviewer = picker.factory(tier_model(Tier.STRONG, picker.env))
+        reviser = picker.factory(tier_model(tiers[0], picker.env))
+        reviewer = picker.factory(tier_model(tiers[1], picker.env))
+        run_id = source_run(store, get_decision_record(store, dr_id))
+        if run_id is not None:  # spec 47 section 4: the run that needed the DR pays for it
+            ledger = decision_ledger(store, run_id)
+            reviser = ledger.wrap(reviser, "document-reviser", tier_model(tiers[0], picker.env))
+            reviewer = ledger.wrap(reviewer, "qa-reviewer", tier_model(tiers[1], picker.env))
         try:
             propagate_dr(store, templates_root, dr_id, reviser, qa_llm=reviewer)
         except LifecycleError:
@@ -1058,13 +1074,16 @@ def _settle_readiness(
 
     (None, None) when the agent sees no gap in any of them (spec 47 section 4).
     """
+    pending = unfinished_dr(store, result.run_id)
+    if pending is not None:  # decided before, stopped half way: finish it
+        return (None if propagate(pending) else not_propagated(store, pending)), pending
     if allowed <= 0:
         limit = get_config(store).autonomous_dr_limit
         return f"the limit of {limit} decision(s) of the decision agent was reached", None
     inputs = load_inputs(store)
     try:
         decision, problem = settle(
-            RunLedger(store.path / "runs" / result.run_id, "decision"),
+            decision_ledger(store, result.run_id),
             picker,
             result.gaps,
             documents=documents_view(inputs, design_lines(inputs)),
@@ -1078,7 +1097,7 @@ def _settle_readiness(
     source = f"{result.run_id}: " + "; ".join(result.escalations)[:500]
     dr = _gap_dr(store, decision, source)
     if not propagate(dr.id):
-        return f"{dr.id} was made but its propagation did not finish", dr.id
+        return not_propagated(store, dr.id), dr.id
     return None, dr.id
 
 
@@ -1104,7 +1123,8 @@ def run_impl_autonomously(
     gap: str | None = None
     while result.status is TeamRunStatus.ESCALATED and settleable(result.escalations):
         if result.gaps:  # spec 47 section 4: all gaps of the design in one decision step
-            gap, dr_id = _settle_readiness(store, picker, result, propagate, limit - len(made))
+            with charged(store, result.run_id):
+                gap, dr_id = _settle_readiness(store, picker, result, propagate, limit - len(made))
             if dr_id:
                 made.append(dr_id)
             if gap:
@@ -1121,22 +1141,26 @@ def run_impl_autonomously(
                 gap = f"{dr_id} could not be applied to the code: {error}"
                 break
             continue
-        problem: str | None
-        if len(made) >= limit:
+        problem: str | None = None
+        answer: GapDecision | None = None
+        pending = unfinished_dr(store, result.run_id)
+        if pending is not None:  # decided before, stopped half way: finish it
+            pass
+        elif len(made) >= limit:
             problem = f"the limit of {limit} decision(s) of the decision agent was reached"
-            answer = None
         else:
             inputs = load_inputs(store)
             lines = design_lines(inputs)
             model, llm = picker.llm(Role.DECISION_AGENT)
-            ledger = RunLedger(store.path / "runs" / result.run_id, "decision")
+            ledger = decision_ledger(store, result.run_id)
             try:
-                answer = decide_gap(
-                    ledger.wrap(llm, Role.DECISION_AGENT.value, model),
-                    escalations=[*result.escalations, *run_context(store, result.run_id)],
-                    documents=documents_view(inputs, lines),
-                    decisions=decision_texts(store),
-                ).value
+                with charged(store, result.run_id):
+                    answer = decide_gap(
+                        ledger.wrap(llm, Role.DECISION_AGENT.value, model),
+                        escalations=[*result.escalations, *run_context(store, result.run_id)],
+                        documents=documents_view(inputs, lines),
+                        decisions=decision_texts(store),
+                    ).value
             except LLMError as error:
                 gap = f"the decision agent gave no usable answer: {error}"
                 break
@@ -1160,21 +1184,25 @@ def run_impl_autonomously(
                 continue
             gap = problem
             break
-        assert answer is not None
-        source = f"{result.run_id}: " + "; ".join(result.escalations)[:500]
-        dr = _gap_dr(store, answer, source)
-        made.append(dr.id)
-        if not propagate(dr.id):
-            gap = f"{dr.id} was made but its propagation did not finish"
+        if pending is None:
+            assert answer is not None
+            source = f"{result.run_id}: " + "; ".join(result.escalations)[:500]
+            pending = _gap_dr(store, answer, source).id
+        made.append(pending)
+        with charged(store, result.run_id):
+            finished = propagate(pending)
+        if not finished:
+            gap = not_propagated(store, pending)
             break
         try:
             result = run_impl(
-                store, picker, sandbox, **{**options, "resume": None, "from_dr": dr.id}
+                store, picker, sandbox, **{**options, "resume": None, "from_dr": pending}
             )
         except (InvalidDocumentError, NothingToRerunError) as error:
-            gap = f"{dr.id} could not be applied to the code: {error}"
+            gap = f"{pending} could not be applied to the code: {error}"
             break
-    return replace(result, decisions=tuple(made), known_gap=gap)
+    used = run_tokens(store, result.run_id)  # with the last decision, also when it did not help
+    return replace(result, decisions=tuple(made), known_gap=gap, tokens_used=used)
 
 
 def _result(

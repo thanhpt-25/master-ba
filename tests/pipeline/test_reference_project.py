@@ -47,8 +47,17 @@ def test_the_reference_project_is_ready_to_be_built(reference: ProjectStore) -> 
     assert set(lines) <= verified  # each item of both designs has a case
 
 
-def test_the_command_creates_it(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _init_repo(tmp_path)
-    shutil.copytree(TEMPLATES, tmp_path / "templates")
-    assert main(["--root", str(tmp_path), "reference-project", "--project", "PRJ-009"]) == 0
+def test_the_command_creates_it_under_a_relative_root(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "work"
+    root.mkdir()
+    _init_repo(root)
+    monkeypatch.chdir(tmp_path)
+    command = ["--root", "work", "reference-project", "--project", "PRJ-009"]
+    assert main(command) == 1
+    assert "doctor --init" in capsys.readouterr().err
+    assert not (root / "projects").exists()  # nothing half made
+    shutil.copytree(TEMPLATES, root / "templates")
+    assert main(command) == 0
     assert '"PRJ-009"' in capsys.readouterr().out

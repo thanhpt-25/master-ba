@@ -15,7 +15,7 @@ spec = "POST /auth/login。ログインIDとパスワードを照合し、認証
 refines = ["DOC-BASIC_DESIGN-0001#item.4"]
 facets = [
   { key = "exchange", body = "POST /auth/login（認証不要）。成功は HTTP 200。" },
-  { key = "errors", body = "照合に失敗したときは HTTP 401。ログインIDとパスワードのどちらが誤りかは示さない。" },
+  { key = "errors", body = "照合に失敗したときは HTTP 401。応答の本文は画面では使わない。画面は HTTP 401 を受けて「ログインIDまたはパスワードが正しくありません。」を表示し、どちらが誤りかは示さない。" },
 ]
 data_fields = [
   { name = "loginId", role = "要求", data_type = "string", required = true },

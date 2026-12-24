@@ -157,13 +157,15 @@ def review_design(
     *,
     design: str,
     cases: Sequence[TestCaseItem],
+    conventions: str = "",
     decisions: Sequence[str] = (),
     feedback: Sequence[str] = (),
 ) -> LLMResult[ReadinessReview]:
     """Ask the design reader for the gaps and the manual cases."""
     shown = "\n".join(case_view(c) for c in cases if c.level in (Level.IT, Level.ST))
     user = (
-        "## Decisions in force (newest first)\n\n"
+        (f"## Stack conventions\n\n{conventions}\n\n" if conventions else "")
+        + "## Decisions in force (newest first)\n\n"
         + ("\n".join(f"- {d}" for d in decisions) or "- (none)")
         + f"\n\n## Design\n\n{design}\n\n<test_cases>\n{shown}\n</test_cases>"
     )

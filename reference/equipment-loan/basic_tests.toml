@@ -65,7 +65,7 @@ verifies = ["DOC-SRS-0001#item.1"]
 precondition = "管理者のアカウントがある。"
 input = "正しいログインIDと誤ったパスワード"
 steps = ["ログイン画面を開く", "誤ったパスワードでログインする"]
-expected = "エラーが表示され、ログイン画面のままである。"
+expected = "「ログインIDまたはパスワードが正しくありません。」が表示され、ログイン画面のままである。"
 verifies = ["DOC-SRS-0001#item.1"]
 
 [[st_cases]]

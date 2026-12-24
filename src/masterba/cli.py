@@ -721,7 +721,7 @@ ON_PROJECT: dict[str, ProjectHandler] = {
 
 
 def _dispatch(args: argparse.Namespace, llm_factory: LLMFactory) -> int:
-    root: Path = args.root
+    root: Path = args.root.resolve()  # git runs inside it, so a relative path would not hold
     if args.command in BEFORE_READY:
         return BEFORE_READY[args.command](args, root, llm_factory)
     ensure_ready(root)

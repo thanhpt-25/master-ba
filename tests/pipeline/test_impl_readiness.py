@@ -1,6 +1,8 @@
 """The design is read before the architect; its gaps and manual cases (spec 47 section 4)."""
 
 import json
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -21,16 +23,18 @@ from implhelpers import (
 )
 from masterba.change.lifecycle import mark_propagated
 from masterba.impl.decision import GapDecisions, NumberedDecision
+from masterba.impl.ledger import RunLedger
 from masterba.impl.readiness import ManualCase, ReadinessGap, ReadinessReview
 from masterba.impl.report import get_report
 from masterba.impl.sandbox import FakeSandbox, SandboxStep
-from masterba.llm import LLMOutputError
+from masterba.llm import LLM, FakeLLM, LLMOutputError
 from masterba.models import TestSpecContent
-from masterba.models.enums import TeamRunStatus, TestResult
+from masterba.models.enums import DocType, TeamRunStatus, TestResult
 from masterba.pipeline import Resume, run_impl
-from masterba.pipeline.impl import ImplResult, impl_summary, run_impl_autonomously
+from masterba.pipeline.impl import ImplResult, impl_summary, propagator, run_impl_autonomously
 from masterba.pipeline.impl_check import check_code
 from masterba.rendering.code_report import code_report_workbook
+from masterba.team import Team
 from masterba.trace_store import (
     ProjectStore,
     get_config,
@@ -310,3 +314,56 @@ def test_a_run_from_before_the_review_is_read_on_its_first_resume(chain: Project
     assert result.status is TeamRunStatus.DONE, result.escalations
     assert result.run_id == stopped.run_id and result.decisions == ("DR-0001",)
     assert sorted(result.done) == ["SL-01", "SL-02", "SL-03"] and readings(seen) == 1
+
+
+def test_a_half_way_propagation_is_named_paid_for_and_finished_by_a_resume(
+    chain: ProjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models = with_reader(settling(answer(1), answer(2)), GAPS)
+    picker = models.picker()
+    tried: list[str] = []
+
+    def fake(store: ProjectStore, _templates: Path, dr_id: str, llm: LLM, *, qa_llm: LLM) -> None:
+        tried.append(dr_id)
+        if len(tried) == 1:
+            for role in (llm, qa_llm):
+                role.generate(system="s", user="u", output=GapDecisions, tool_name="t")
+            team = Team.open(store, DocType.TEST_IT, 3, 100, trigger=dr_id)
+            team.escalate(["token budget would be exceeded (79 + ~40 > 100)"])
+            team.finish(TeamRunStatus.ESCALATED)
+        else:
+            Propagation(store)(dr_id)
+
+    monkeypatch.setattr("masterba.change.propagate.propagate_dr", fake)
+    asked = GapDecisions(decisions=[])
+    propagate = propagator(
+        chain, chain.root / "templates", replace(picker, factory=lambda _name: FakeLLM([asked]))
+    )
+    first = run_impl_autonomously(chain, picker, happy_sandbox(), propagate, stack=NEST)
+    assert first.status is TeamRunStatus.ESCALATED and first.known_gap
+    assert "DR-0001 was made but" in first.known_gap
+    assert "(TEST_IT) stopped: token budget would be exceeded" in first.known_gap
+    assert impl_summary(first)["stop_reason"] == "safety_limit"
+    # the reader, the decision and both calls of the propagation
+    rows = RunLedger(chain.path / "runs" / first.run_id).calls()
+    assert [r["role"] for r in rows] == [
+        "design-reader",
+        "decision-agent",
+        "document-reviser",
+        "qa-reviewer",
+    ]
+    assert first.tokens_used == sum(r["tokens_in"] + r["tokens_out"] for r in rows)
+
+    again = run_impl_autonomously(
+        chain, picker, happy_sandbox(), propagate, stack=NEST, resume=Resume(first.run_id)
+    )
+    assert again.status is TeamRunStatus.DONE, again.known_gap or again.escalations
+    assert tried == ["DR-0001", "DR-0001"] and again.decisions == ("DR-0001",)
+    assert len(list_decision_records(chain)) == 1 and again.tokens_used > first.tokens_used
+
+
+def test_the_reader_knows_what_the_stack_fixes(chain: ProjectStore) -> None:
+    models = with_reader(Models([], [], []), GAPS)
+    run_impl(chain, models.picker(), FakeSandbox(), stack=NEST)
+    asked = models.fakes["reader"].calls[0].user
+    assert "`DATABASE_URL`" in asked and "`JWT_SECRET`" in asked

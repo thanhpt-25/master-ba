@@ -33,6 +33,7 @@ def read_design(
     *,
     design: str,
     cases: Sequence[TestCaseItem],
+    conventions: str,
     decisions: Sequence[str],
     known: Collection[str],
     tokens_by_model: dict[str, int],
@@ -55,6 +56,7 @@ def read_design(
                 RecordingLLM(ledger.wrap(llm, READER, model), team),
                 design=design,
                 cases=cases,
+                conventions=conventions,
                 decisions=decisions,
                 feedback=feedback,
             )

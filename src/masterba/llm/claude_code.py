@@ -60,6 +60,7 @@ class ClaudeCodeLLM:
             "--no-session-persistence",
             "--strict-mcp-config",
             "--disable-slash-commands",
+            "--safe-mode",  # not the person's own CLAUDE.md, plugins and hooks (spec 42)
         ]
 
     def generate(self, *, system: str, user: str, output: type[T], tool_name: str) -> LLMResult[T]:
