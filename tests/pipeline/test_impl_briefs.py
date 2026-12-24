@@ -169,7 +169,7 @@ def test_the_closest_decisions_come_first_and_the_rest_is_counted(tmp_path: Path
     )
     item = SimpleNamespace(design_refs=["D#item.1"], domain_refs=[], test_ids=["TC-UT-0001"])
     lines = [x[:9] for x in decision_lines(ctx, cast(Any, [item])) if x.startswith("- ")]
-    assert lines == ["- DR-0001", "- DR-0002", "- DR-0003", "- (1 more "]
+    assert lines == ["- DR-0001", "- DR-0002", "- DR-0003", "- (1 more"]
 
 
 def test_the_files_an_error_names_use_the_budget_too(tmp_path: Path) -> None:
