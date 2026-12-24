@@ -1,0 +1,188 @@
+"""What a run paid for: one line per model call and per stop (spec 47 section 3).
+
+`runs/RUN-####/calls.jsonl` and `stops.jsonl` stay local, like the transcripts; the report of
+the run carries their sums.
+"""
+
+import json
+import time
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal
+
+from masterba.impl.stops import StopClass
+from masterba.llm import LLM, LLMError, LLMOutputError, LLMResult
+from masterba.llm.base import T
+from masterba.models import CallTotals
+
+CALLS = "calls.jsonl"
+STOPS = "stops.jsonl"
+Stage = Literal["plan", "slices", "redo", "system", "decision"]
+Outcome = Literal["accepted", "gate failed", "unreadable", "no answer"]
+ALL_SLICES = "-"  # a call that belongs to no single slice
+
+
+def _read(path: Path) -> list[dict[str, Any]]:
+    """The lines of a ledger; a line cut by a crash is skipped."""
+    out: list[dict[str, Any]] = []
+    if not path.is_file():
+        return out
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            out.append(row)
+    return out
+
+
+def _line(row: dict[str, Any]) -> str:
+    return json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n"
+
+
+@dataclass
+class RunLedger:
+    run_dir: Path
+    stage: Stage = "plan"
+    slice_id: str = ALL_SLICES
+    _attempts: dict[tuple[str, str, str], int] | None = field(default=None, repr=False)
+
+    def at(self, stage: Stage, slice_id: str = ALL_SLICES) -> None:
+        """What the next calls are for."""
+        self.stage, self.slice_id = stage, slice_id
+
+    def _attempt(self, role: str) -> int:
+        if self._attempts is None:  # a resumed run counts on
+            self._attempts = {}
+            for row in self.calls():
+                key = (str(row.get("stage")), str(row.get("slice")), str(row.get("role")))
+                self._attempts[key] = self._attempts.get(key, 0) + 1
+        key = (self.stage, self.slice_id, role)
+        self._attempts[key] = self._attempts.get(key, 0) + 1
+        return self._attempts[key]
+
+    def add(
+        self,
+        role: str,
+        model: str,
+        chars: int,
+        tokens: tuple[int, int],
+        seconds: float,
+        to: Outcome,
+    ) -> None:
+        row = {
+            "stage": self.stage,
+            "slice": self.slice_id,
+            "role": role,
+            "model": model,
+            "attempt": self._attempt(role),
+            "chars": chars,
+            "tokens_in": tokens[0],
+            "tokens_out": tokens[1],
+            "seconds": round(seconds, 1),
+            "result": to,
+        }
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        with (self.run_dir / CALLS).open("a", encoding="utf-8") as out:
+            out.write(_line(row))
+
+    def refused(self, role: str) -> None:
+        """A gate or a test step refused the last answer of this role."""
+        rows = self.calls()
+        for row in reversed(rows):
+            if row.get("role") == role:
+                if row.get("result") != "accepted":
+                    return
+                row["result"] = "gate failed"
+                text = "".join(_line(r) for r in rows)
+                (self.run_dir / CALLS).write_text(text, encoding="utf-8")
+                return
+
+    def stopped(self, kind: StopClass, evidence: str, text: str) -> None:
+        row = {"class": kind, "evidence": evidence, "stop": text, "stage": self.stage}
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        with (self.run_dir / STOPS).open("a", encoding="utf-8") as out:
+            out.write(_line(row))
+
+    def calls(self) -> list[dict[str, Any]]:
+        return _read(self.run_dir / CALLS)
+
+    def stops(self) -> list[dict[str, Any]]:
+        return _read(self.run_dir / STOPS)
+
+    def wrap(self, llm: LLM, role: str, model: str) -> LLM:
+        return _Measured(llm, self, role, model)
+
+
+@dataclass
+class _Measured:
+    """Writes the ledger's line of every call it passes on."""
+
+    inner: LLM
+    ledger: RunLedger
+    role: str
+    model: str
+
+    def generate(self, *, system: str, user: str, output: type[T], tool_name: str) -> LLMResult[T]:
+        chars = len(system) + len(user)
+        start = time.monotonic()
+
+        def add(tokens: tuple[int, int], to: Outcome) -> None:
+            self.ledger.add(self.role, self.model, chars, tokens, time.monotonic() - start, to)
+
+        try:
+            result = self.inner.generate(
+                system=system, user=user, output=output, tool_name=tool_name
+            )
+        except LLMOutputError as error:
+            add((error.input_tokens, error.output_tokens), "unreadable")
+            raise
+        except LLMError:
+            add((0, 0), "no answer")
+            raise
+        add((result.input_tokens, result.output_tokens), "accepted")
+        return result
+
+
+def call_totals(rows: Iterable[dict[str, Any]]) -> list[CallTotals]:
+    """The calls summed by stage, by role and by slice, the largest input first in each."""
+    sums: dict[tuple[str, str], dict[str, float]] = {}
+    for row in rows:
+        for by in ("stage", "role", "slice"):
+            key = str(row.get(by, ALL_SLICES))
+            if by == "slice" and key == ALL_SLICES:
+                continue
+            into = sums.setdefault((by, key), {})
+            into["calls"] = into.get("calls", 0) + 1
+            for name in ("chars", "tokens_in", "tokens_out", "seconds"):
+                into[name] = into.get(name, 0) + float(row.get(name) or 0)
+            if row.get("result") != "accepted":
+                into["refused"] = into.get("refused", 0) + 1
+    order = {"stage": 0, "role": 1, "slice": 2}
+    ranked = sorted(sums.items(), key=lambda kv: (order[kv[0][0]], -kv[1]["chars"], kv[0][1]))
+    return [
+        CallTotals(
+            by=by,
+            name=name,
+            calls=int(v["calls"]),
+            refused=int(v.get("refused", 0)),
+            chars=int(v["chars"]),
+            tokens_in=int(v["tokens_in"]),
+            tokens_out=int(v["tokens_out"]),
+            seconds=round(v["seconds"], 1),
+        )
+        for (by, name), v in ranked
+    ]
+
+
+def stop_counts(rows: Iterable[dict[str, Any]]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for row in rows:
+        kind = str(row.get("class", "unknown"))
+        out[kind] = out.get(kind, 0) + 1
+    return dict(sorted(out.items()))
+
+
+__all__ = ["RunLedger", "call_totals", "stop_counts"]

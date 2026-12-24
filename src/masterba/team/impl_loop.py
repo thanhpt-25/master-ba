@@ -42,6 +42,7 @@ from masterba.impl.code_gates import (
     snapshot,
 )
 from masterba.impl.design_scope import DesignScope, check_scope
+from masterba.impl.ledger import RunLedger
 from masterba.impl.paths import layer_of
 from masterba.impl.review import (
     MAX_REVIEW_ROUNDS,
@@ -181,6 +182,14 @@ class ImplContext:
     scope: DesignScope = field(default_factory=DesignScope)
     # The slices the run split after a stall (spec 45 section 4.1): at most one re-plan a run.
     replanned: tuple[str, ...] = ()
+    # Spec 47 section 3: one line per model call; the run's folder unless one is given.
+    calls: RunLedger | None = None
+
+    @property
+    def ledger(self) -> RunLedger:
+        if self.calls is None:
+            self.calls = RunLedger(self.team.run_dir)
+        return self.calls
 
 
 def decision_lines(ctx: ImplContext) -> list[str]:
@@ -272,7 +281,7 @@ def _call(
         )
     model, llm = ctx.picker.llm(role, upgraded)
     try:
-        result = ask(RecordingLLM(llm, team))
+        result = ask(RecordingLLM(ctx.ledger.wrap(llm, role.value, model), team))
     except LLMOutputError as error:
         _spend(ctx, role, model, error.input_tokens + error.output_tokens)
         team.log(f"{role.value}-unusable", str(error))
@@ -651,6 +660,7 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
             )
             return written
         last_built = built if all(p.endswith(ALREADY_PASSES) for p in problems) else frozenset()
+        ctx.ledger.refused(Role.TEST_WRITER.value)
         feedback = problems
         team.post(
             "sandbox",
@@ -795,24 +805,45 @@ def _dispute(cases: Sequence[str], failed: SandboxResult) -> str:
     )
 
 
-def _gates(ctx: ImplContext, state: _SliceState) -> GateReport:
-    """Section 7: the static gates over the touched files, then coverage when they pass."""
-    profile, workspace = ctx.profile, ctx.workspace
-    touched = _touched(ctx, state)
-    domain_refs = {e.ref for e in ctx.architecture.model.elements()}
-    report = check_tests_untouched(state.test_hashes, hashes(workspace, _test_layer(ctx)))
-    report.extend(check_imports(workspace, profile, touched))
-    report.extend(
-        check_trace(workspace, profile, touched, set(ctx.design_lines), domain_refs, state.before)
-    )
+def static_gates(
+    workspace: Path,
+    profile: StackProfile,
+    touched: Sequence[str],
+    before: Mapping[str, str],
+    *,
+    design_refs: Collection[str],
+    domain_refs: Collection[str],
+    scope: DesignScope,
+) -> GateReport:
+    """The gates of section 7 that only read files, over `touched` against `before`."""
+    report = check_imports(workspace, profile, touched)
+    report.extend(check_trace(workspace, profile, touched, design_refs, domain_refs, before))
     report.extend(check_secrets(workspace, profile, touched))
     report.extend(check_auth_contract(workspace, profile, touched))
     report.extend(check_size(workspace, profile, touched))
     report.extend(check_ui(workspace, profile, touched))
-    report.extend(check_scope(workspace, profile, touched, state.before, ctx.scope))
+    report.extend(check_scope(workspace, profile, touched, before, scope))
+    return report
+
+
+def _gates(ctx: ImplContext, state: _SliceState) -> GateReport:
+    """Section 7: the static gates over the touched files, then coverage when they pass."""
+    touched = _touched(ctx, state)
+    report = check_tests_untouched(state.test_hashes, hashes(ctx.workspace, _test_layer(ctx)))
+    report.extend(
+        static_gates(
+            ctx.workspace,
+            ctx.profile,
+            touched,
+            state.before,
+            design_refs=set(ctx.design_lines),
+            domain_refs={e.ref for e in ctx.architecture.model.elements()},
+            scope=ctx.scope,
+        )
+    )
     if report.passed:
         coverage = run_step(ctx, SandboxStep.COVERAGE)
-        report.extend(check_coverage(profile, coverage, touched, failure_text(coverage)))
+        report.extend(check_coverage(ctx.profile, coverage, touched, failure_text(coverage)))
     return report
 
 
@@ -992,6 +1023,7 @@ def _green(
             _, problems = _apply(ctx, CODER, changes)
         answer = _answer(ctx, item, stats, state, changes.questions) if changes.questions else ""
         if problems:
+            ctx.ledger.refused(Role.CODER.value)
             feedback = [*problems, answer] if answer else problems
             team.post(
                 "sandbox", "coder", MessageType.FEEDBACK, None, f"{item.id}: " + "; ".join(problems)
@@ -1031,6 +1063,7 @@ def _green(
             by_tc = last.results_by_tc()
             missing = [tc for tc in required if by_tc.get(tc) is not TestResult.PASSED]
             if missing:
+                ctx.ledger.refused(Role.CODER.value)
                 feedback = [f"{tc} did not pass ({(by_tc.get(tc) or 'not run')})" for tc in missing]
                 state.gate_counts.clear()
             else:
@@ -1038,6 +1071,7 @@ def _green(
                 if gates.passed:
                     return gates.advisories
                 stats.gate_failures += 1
+                ctx.ledger.refused(Role.CODER.value)
                 team.log("code-gates", "\n".join(gates.problems))
                 feedback = ["The tests pass, but the code gates failed:", *gates.problems]
                 if _only_coverage(gates.problems) and state.test_fixes < MAX_TEST_FIXES:
@@ -1064,6 +1098,7 @@ def _green(
                     )
         else:
             assert failed is not None
+            ctx.ledger.refused(Role.CODER.value)
             text = failure_text(failed)
             team.log("green-run", text)
             feedback = [text, test_note] if test_note else [text]
@@ -1174,6 +1209,7 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
             required += _ut_ids(item, ctx.cases)
             continue
         stats = ctx.stats.setdefault(item.id, SliceStats())
+        ctx.ledger.at("redo" if _is_redo(ctx, item) else "slices", item.id)
         tests_task = team.add_task(f"{item.id} tests (red)", "test-writer")
         code_task = team.add_task(f"{item.id} code (green)", "coder", (tests_task,))
         review_task = team.add_task(f"{item.id} review", "reviewer", (code_task,))

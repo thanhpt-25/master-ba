@@ -62,6 +62,56 @@
       "title": "AutonomousDecision",
       "type": "object"
     },
+    "CallTotals": {
+      "additionalProperties": false,
+      "description": "The model calls of a run summed by stage, role or slice (spec 47 section 3).",
+      "properties": {
+        "by": {
+          "title": "By",
+          "type": "string"
+        },
+        "calls": {
+          "default": 0,
+          "title": "Calls",
+          "type": "integer"
+        },
+        "chars": {
+          "default": 0,
+          "title": "Chars",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "refused": {
+          "default": 0,
+          "title": "Refused",
+          "type": "integer"
+        },
+        "seconds": {
+          "default": 0.0,
+          "title": "Seconds",
+          "type": "number"
+        },
+        "tokens_in": {
+          "default": 0,
+          "title": "Tokens In",
+          "type": "integer"
+        },
+        "tokens_out": {
+          "default": 0,
+          "title": "Tokens Out",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "by",
+        "name"
+      ],
+      "title": "CallTotals",
+      "type": "object"
+    },
     "CaseReport": {
       "additionalProperties": false,
       "description": "One test case in a run's report: its result, its test files and the code it covers.",
@@ -228,6 +278,13 @@
   "additionalProperties": false,
   "description": "`code/reports/RUN-####.json`: what one implementation run built and proved (spec 44 s. 9).",
   "properties": {
+    "calls": {
+      "items": {
+        "$ref": "#/$defs/CallTotals"
+      },
+      "title": "Calls",
+      "type": "array"
+    },
     "cases": {
       "items": {
         "$ref": "#/$defs/CaseReport"
@@ -309,6 +366,13 @@
       },
       "title": "Slices",
       "type": "array"
+    },
+    "stops": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Stops",
+      "type": "object"
     },
     "system": {
       "additionalProperties": true,

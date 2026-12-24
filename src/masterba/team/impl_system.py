@@ -611,6 +611,7 @@ def _write_e2e(
             )
             return written
         feedback = problems
+        ctx.ledger.refused(Role.E2E_WRITER.value)
         team.post("sandbox", "e2e-writer", MessageType.FEEDBACK, None, "; ".join(problems))
     raise _Stop(f"system: the e2e writer did not cover the ST cases in {ctx.max_attempts} attempts")
 
@@ -835,6 +836,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     st_ids = level_ids(ctx, Level.ST) if ctx.frontend else []
     if not it_ids and not st_ids:
         return []
+    ctx.ledger.at("system")
     stats.questions = 0  # spec 44 10.12: the quota is per resume, not for the whole run
     ut_ids = sorted(
         tc
@@ -901,6 +903,8 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
                     ctx, stats, state, failing, feedback, ut_ids, it_ids, st_ids
                 )
                 owed = not state.proven
+                if failing or owed:
+                    ctx.ledger.refused(Role.CODER.value)
             if access_lines:  # spec 44 10.36: the fixed behaviour gets its IT tests
                 lines, access_lines = access_lines, []
                 if _access_tests(ctx, stats, state, lines):

@@ -15,7 +15,9 @@ from masterba.impl.docker_sandbox import (
     ensure_image,
     image_tag,
 )
+from masterba.impl.preflight import ModelsUnreachableError, check_models
 from masterba.impl.stack import STACKS_DIR, list_profiles, load_profile
+from masterba.impl.stops import ADVICE
 from masterba.impl.tiers import ModelPicker
 from masterba.llm import LLM
 from masterba.models import StackChoice
@@ -27,6 +29,7 @@ from masterba.pipeline.impl import (
     run_impl_autonomously,
     stack_of,
 )
+from masterba.pipeline.impl_check import check_code
 from masterba.pipeline.stage import Resume
 from masterba.trace_store import ProjectStore
 
@@ -112,6 +115,32 @@ def add_impl_parser(stages: Any, project_id: Callable[[str], str]) -> None:
     )
 
 
+def add_impl_check_parser(commands: Any, project_id: Callable[[str], str]) -> None:
+    check = commands.add_parser(
+        "impl-check",
+        help="run type check, lint, tests and code gates on the generated code as it is; "
+        "no model call, nothing is written to the project",
+    )
+    check.add_argument("--project", type=project_id, required=True)
+
+
+def impl_check_cli(
+    store: ProjectStore, stacks_dir: Path = STACKS_DIR, engine: Engine | None = None
+) -> int:
+    """`masterba impl-check` (spec 47 section 3): 0 when every level passes, else 3."""
+    profile = load_profile(stacks_dir, stack_of(store))
+    try:
+        docker = engine or DockerEngine()
+        docker.ping()
+        tag = ensure_image(docker, stacks_dir / profile.id)
+        report = check_code(store, DockerSandbox(profile, tag, docker), stacks_dir=stacks_dir)
+    except SandboxUnavailableError as error:
+        sys.stderr.write(f"masterba: error: {error}\n")
+        return 1
+    _emit(report.to_json())
+    return 0 if report.passed else 3
+
+
 def run_impl_cli(
     args: argparse.Namespace,
     store: ProjectStore,
@@ -152,9 +181,22 @@ def run_impl_cli(
             resume=(Resume(args.resume, reopen_system=args.reopen_system) if args.resume else None),
             templates_root=templates_root,
             from_dr=args.resume_from_dr,
+            before_open=lambda: check_models(picker),
         )
     except NothingToRerunError as error:
         _emit({"stage": "CODE", "status": "nothing_to_rerun", "reason": str(error)})
         return 0
+    except ModelsUnreachableError as error:
+        sys.stderr.write(f"masterba: error: {error}\n")
+        _emit(
+            {
+                "stage": "CODE",
+                "status": "not_started",
+                "stop_reason": "unreachable",
+                "models": error.models,
+                "advice": ADVICE["unreachable"],
+            }
+        )
+        return 1
     _emit(impl_summary(result))
     return 3 if result.status is TeamRunStatus.ESCALATED else 0

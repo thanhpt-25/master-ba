@@ -49,9 +49,10 @@ The run was resumed 40 times; all of IT and all of ST ran 60 times each. The fir
 ## 3. Preflight and a check without a model (PR 47.1)
 
 - `run impl` sends one small forced-tool request to every distinct model of the tiers before it opens or resumes the run. A model that does not answer stops the command with the reason `unreachable` and the name of the model; no run is opened and no checkpoint is touched. The probe has its own deadline of 60 seconds.
-- `masterba impl-check --project PRJ-###` runs the type check, lint, unit tests, code gates, IT and ST on the workspace as it is, **with no model call**. It prints the results per level and the failures grouped by cause (section 6.1). It writes nothing to the project.
+- `masterba impl-check --project PRJ-###` runs the type check, lint, unit tests, code gates, IT and ST on the workspace as it is, **with no model call**. It prints the results per level and the failures grouped by cause (section 6.1). The code gates compare the workspace with the scaffold of the stack, so every file the team wrote is checked. It writes nothing to the project.
 - **Ledger.** Every model call writes one line to `runs/RUN-####/calls.jsonl`: stage, slice, role, model, attempt, characters sent, tokens in and out as reported, seconds, and the result of the answer (accepted, gate failed, unreadable). The report sums it by stage, role and slice.
-- **Cause of a stop.** Every stop names one class: test, code, design, environment, model or harness limit, with the evidence it was read from; `unknown` is allowed and counted.
+- One line of the ledger is written when the answer arrives and its result is corrected when a gate or a test step refuses that answer. The propagation of a Decision Record is a run of its own and keeps its own token count. The ledger stays local like the transcripts; the report carries its sums.
+- **Cause of a stop.** Every stop names one class: test, code, design, environment, model or harness limit, with the evidence it was read from; `unknown` is allowed and counted. Every stop, also one after which the run is resumed, adds a line to `runs/RUN-####/stops.jsonl`, and the report counts the classes. A slice or a system step that only used up its attempts is `unknown`: the text of the stop does not say what is wrong.
 - Working rule: after a change of the harness, `impl-check` on the stopped workspace comes first. A paid resume starts only when the check shows that the cause of the last stop is gone, or that only a model can remove it.
 
 ## 4. Design readiness (PR 47.2)
@@ -79,7 +80,7 @@ Manual cases are not given to the e2e writer, are not failures, and appear in th
 
 ### 6.1 Causes
 
-Failing cases are grouped by a signature: the level, the step that failed (setup or the case itself) and the message without ids, numbers, dates and quoted values. The coder gets one cause, with the cases it explains, instead of a group of cases.
+Failing cases are grouped by a signature: the level, the step that failed (setup or the case itself) and the message without ids, numbers, dates and quoted values; HTTP status codes stay, because 403 and 500 are different causes. The coder gets one cause, with the cases it explains, instead of a group of cases.
 
 ### 6.2 Run the few, then the many
 
