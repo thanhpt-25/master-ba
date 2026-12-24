@@ -118,9 +118,23 @@ The run does not go on while the smoke case fails. The e2e writer looks first, b
 
 The change of the last round is undone, the tests stay. A resume runs the smoke case again before any other slice.
 
+Findings of RUN-0025 on a copy (2026-12-25), the first full ST after its DR: 1 of 44 passed, as before the DR. The helper of the e2e tests created departments and employees with the administrator, who has no right to; the DR had added the HR account that does it, and nobody told the e2e writer. The plan was older than this section, so it had no first path and no smoke case. Rules:
+
+- **Every plan with a screen has a first path.** A plan that names none (made before this section) gets one when the run opens it: the first slice with a screen and what it builds on, ids and order unchanged.
+- **A DR closes the path again.** When the last slice that a DR runs again is done, the smoke case runs once more: a DR can change an account or the start data. A smoke case that still passes costs no model call.
+- **The helper is corrected, not doubled.** The brief of the smoke case shows in full the files that read an account from the environment, so the writer sees the login id and the role each one gets, and tells the writer to correct an existing helper that uses an account whose role the route does not name.
+- When every slice is built already, the first path runs only the smoke case; the ST cases go to the system step, which works by cause.
+
 ### 5.4 ST cases when their slices are done
 
 After the smoke case, an ST case is written and run as soon as it is ready, by the rule of 5.2. The writer gets only these cases, the helpers and the screens of the slices they verify. A failure goes to the e2e writer once and to the coder at most twice, and is then left to the system step.
+
+### 5.5 An IT case has an integration test
+
+An IT case counts as tested only by a file the integration step runs. A unit test of a screen with a fake API client that carries the id of an IT case does not prove the integration, and the IT step never reports the case. Finding of RUN-0025 (2026-12-25): two such cases of older slices became ready with a later one; no test ran for them, the coder was asked twice to make them pass (226,000 tokens), and it could not.
+
+- The test writer's answer is sent back when an IT case is named only outside the integration tests.
+- An IT case with no integration test, met in an early run or in the system step, goes to the test writer of its slice, once, and never to the coder. When it still has none, an early run leaves it to the system step with an advisory.
 
 The system step writes the ST cases that no slice made ready, runs everything, and fixes what is left and what regressed.
 
