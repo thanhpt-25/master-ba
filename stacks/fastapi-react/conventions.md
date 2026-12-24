@@ -47,6 +47,24 @@ The dependencies are fixed by the sandbox image; never change `requirements*.txt
 - Every screen that loads data shows a `Spinner` while loading, a `Notice kind="error"` when the request fails and an
   `EmptyState` (or the `Table` empty text) when there is nothing; every action that changes data shows a
   `Notice kind="success"` afterwards; every form field shows its error text through `Field`.
+- Load data like this. The lint refuses a `set...` call that runs directly in an effect (`setLoading(true)`, or a function
+  that starts with one): set state only in the callbacks, start with `null` for "loading", and reload by raising `version`.
+
+  ```tsx
+  const [rows, setRows] = useState<Row[] | null>(null); // null: show the Spinner
+  const [error, setError] = useState('');
+  const [version, setVersion] = useState(0); // setVersion((v) => v + 1) after a change loads again
+  useEffect(() => {
+    let active = true;
+    api.listRows().then(
+      (found) => active && setRows(found),
+      (e: Error) => active && setError(e.message),
+    );
+    return () => {
+      active = false;
+    };
+  }, [api, version]);
+  ```
 - Every production file starts with the `@trace` header, as in the backend.
 
 ## System tests (ST)
