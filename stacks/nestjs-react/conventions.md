@@ -104,6 +104,13 @@ The dependencies are fixed by the sandbox image; never change a `package.json` o
 - A stored state or type (`ACTIVE`) is shown with its label of the design.
 - An interface for another system returns exactly the fields its design lists.
 
+## Errors
+
+- Where the design names a status or a body, use it. Where it says nothing: 400 input that breaks a rule, 401 not signed in
+  or a wrong login, 403 no right, 404 not found, 409 a duplicate, a state that does not allow the action or a
+  concurrent change.
+- The body is the body of the Nest exceptions, `{ statusCode, message, error }`. The message is the text of the design.
+
 ## Database tables
 
 - The tables come from the TypeORM entities; an entity states its lengths, nullability, unique constraints and indexes.

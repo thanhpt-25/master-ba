@@ -60,6 +60,22 @@ Return your result only by calling the `submit_basic_design` tool. Do not write 
    When a facet or item field needs a detail the SRS does not give but a confirmed fact does (a
    format, a limit, a code range, an error behaviour, a retention rule), write it as decided and
    name its basis, for example `（DR-0053）`.
+9. **The system starts empty.** On the first day its data stores hold nothing and nobody has an
+   account. Say in `business_rules` or `data_lifecycle` of the item it belongs to:
+   - *Roles*, when the SRS gives users different rights: each role with its name, one identifier
+     (a short code of Latin letters, the same everywhere) and what it may do. Every kind of user
+     the SRS names is one of these roles, or the text says which role it has.
+   - *First accounts*: how the first account of each role comes to exist, in order, from the empty
+     system. No step may need data or a right that only a later step creates. A password is never
+     written: it comes from the environment.
+   - *Start data*: for data that functions choose from or check against (a master, a calendar, a
+     key for another system), the operation that creates it and the role that may use it, or that
+     it is loaded at the first start.
+   - *States*: each state an item names has an operation that leads to it.
+
+   Identifiers and the smallest arrangement that makes the stated functions usable are design
+   decisions: when the input is silent, make them and mark them as such, in Japanese （設計判断）. Give no role a right the
+   SRS does not give it. Who may hold a right is for the customer: write it as open.
 
 ## Depth: what each item contains
 

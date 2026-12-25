@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from masterba.agents import QaReport, QaReview, checklist_path, load_checklist, review
+from masterba.agents.qa_reviewer import revision_checks
 from masterba.change.conflicts import (
     EXTRA as CONFLICTS,
 )
@@ -229,7 +230,7 @@ def _revise(
         active_nodes=active_node_ids(store),
         next_req_number=next_requirement_number(list(requirements.values())),
     )
-    checklist = load_checklist(checklist_path(CHECKLIST_STEM[document.type]))
+    checklist = revision_checks(load_checklist(checklist_path(CHECKLIST_STEM[document.type])))
     team = Team.open(
         store,
         document.type,

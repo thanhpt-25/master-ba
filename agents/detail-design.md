@@ -57,6 +57,12 @@ Return your result only by calling the `submit_detail_design` tool. Do not write
    (a format, a limit, a numbering range, an error behaviour, a retention rule), write it as
    decided and name its basis in the facet, for example `（DR-0053）`. Do this for every such
    detail, not only the ones a reviewer pointed at.
+9. **The first start.** Carry the roles, first accounts, start data and states of the Basic Design
+   down with the same identifiers: the code values in the `rule` of the column that holds them, and
+   the processing step that creates accounts or data at the first start, with what it does when
+   they exist already. A value that differs per installation (an allowed network, a key, an address)
+   has a setting name; never write a password or a key as a value. What the Basic Design leaves
+   out and the item cannot work without, decide in the smallest way and mark it as such, in Japanese （設計判断）.
 
 ## Depth: what each item contains
 

@@ -189,6 +189,8 @@ def test_a_requirement_change_revises_exactly_the_affected_documents(
         "TS-01",
         "DD-01",
     ]
+    # A patch is not judged on what the whole document lacks (spec 52).
+    assert not any(check in system for system in qa_systems for check in ("BD-10", "DD-10"))
     brd_prompt = next(c.user for c in llm.calls if c.tool_name == "submit_patch")
     assert f"<focus_items>\n{BRD2}" in brd_prompt
     srs_prompt = [c.user for c in llm.calls if c.tool_name == "submit_patch"][1]
