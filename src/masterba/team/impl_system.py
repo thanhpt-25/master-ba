@@ -18,6 +18,7 @@ from masterba.impl.agents import (
     CodeChanges,
     CoderQuestion,
     FileChanges,
+    FileWrite,
     answer_questions,
     write_e2e_tests,
 )
@@ -48,7 +49,7 @@ from masterba.impl.workspace import (
     workspace_files,
 )
 from masterba.impl.workspace import Role as WriteRole
-from masterba.llm import LLM, LLMResult
+from masterba.llm import LLM, LLMError, LLMResult
 from masterba.models import Layer, Slice
 from masterba.models.enums import Level, TestResult
 from masterba.team.impl_briefs import (
@@ -918,6 +919,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     run_task = team.add_task("integration and system tests", "coder")
     team.begin_round()
     state = _SliceState(before=snapshot(ctx.workspace, workspace_files(ctx.workspace)))
+    untested = _untested(ctx)
     try:
         if e2e_task is not None:
             team.set_status(e2e_task, TaskStatus.IN_PROGRESS)
@@ -959,10 +961,29 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
             feedback = [failure_text(start), *feedback]
         failing = [*_unit_red(ctx, ut_ids), *failing]
         feedback = [*_contract_problems(ctx), *feedback]  # spec 44 10.38
+        if untested is not None and failing and state.compiles:  # section 6.8
+            team.emit(f"{team.run_id} system: the change of the last stop is tested first")
+            state.proven = state.tested = False
+            failing, feedback = _prove(
+                ctx,
+                stats,
+                state,
+                untested,
+                [],
+                _Target("the change of the last stop", ()),
+                failing,
+                "",
+                ut_ids,
+                it_ids,
+                st_ids,
+            )
+            _count_gain(ctx, stats, state, ut_ids, counted=False)
         attempt = 0
         rounds = _Rounds()
         sweeps = _Rounds()
-        owed = False  # spec 44 10.33: a fix that ended before IT and ST ran is asked again
+        owed = (
+            not state.proven
+        )  # spec 44 10.33: a fix that ended before IT and ST ran is asked again
         access_lines: list[str] = []
         while True:
             while failing or owed:
@@ -1043,6 +1064,43 @@ def _contract_problems(ctx: ImplContext) -> list[str]:
     return check_auth_contract(ctx.workspace, ctx.profile, workspace_files(ctx.workspace)).problems
 
 
+_AFTER_A_STOP = ("system-cause", "system-restore")
+
+
+def _untested(ctx: ImplContext) -> CodeChanges | None:
+    """The coder's last change when a stop took it back before a test judged it (section 6.8)."""
+    folder = ctx.team.transcripts_dir
+    paths = sorted(folder.iterdir(), key=lambda p: int(p.name.split("-")[0]), reverse=True)
+    for path in paths:
+        if path.stem.endswith(_AFTER_A_STOP):
+            continue
+        if not path.stem.endswith("-coder-files"):
+            return None
+        text = path.read_text(encoding="utf-8")
+        if SECRET_TOKEN.search(text):
+            return None
+        try:
+            return CodeChanges.model_validate_json(text)
+        except ValueError:
+            return None
+    return None
+
+
+def _write_down(ctx: ImplContext, best: dict[str, str]) -> None:
+    """Keep the production change a stop takes back, for `_untested` of the next resume."""
+    now = snapshot(ctx.workspace, workspace_files(ctx.workspace))
+    paths = [p for p in (*best, *now) if layer_of(ctx.profile, p) is not Layer.TEST]
+    files = [
+        FileWrite(path=p, content=now[p])
+        for p in dict.fromkeys(paths)
+        if p in now and now[p] != best.get(p)
+    ]
+    delete = [p for p in dict.fromkeys(paths) if p not in now]
+    if files or delete:
+        change = CodeChanges(files=files, delete=delete, note="Stopped before a test judged it.")
+        ctx.team.log("coder-files", change.model_dump_json(indent=2))
+
+
 def _put_back(ctx: ImplContext, files: dict[str, str]) -> None:
     """Make the workspace hold exactly these files (spec 44 10.34)."""
     for rel in workspace_files(ctx.workspace):
@@ -1060,6 +1118,8 @@ def _restored(ctx: ImplContext, state: _SliceState) -> str:
     compiles (spec 44 10.34); returns a note for the stop reason."""
     if state.best is not None:
         if not state.proven:
+            if not state.tested:
+                _write_down(ctx, state.best)
             _put_back(ctx, state.best)
             ctx.team.log("system-restore", "the last change was not proven; the best state is back")
         return ""
@@ -1307,7 +1367,6 @@ def _fix(
         if target.cause:  # the digest has the messages; the end of the output is enough
             feedback = [cut(f, FEEDBACK_CHARS) for f in feedback]
         make = partial(system_brief, ctx, target, unit_output, feedback, digest)
-    prior, prior_failures = dict(stats.results), dict(stats.failures)
     history = history_block(ctx, state.before)
 
     def ask(llm: LLM, brief: str) -> LLMResult[CodeChanges]:
@@ -1322,14 +1381,39 @@ def _fix(
     if changes is None:
         return failing, ["your answer could not be read; call the tool with files and paths"]
     team.log("coder-files", changes.model_dump_json(indent=2))
+    return _prove(
+        ctx, stats, state, changes, problems, target, failing, unit_output, ut_ids, it_ids, st_ids
+    )
+
+
+def _prove(
+    ctx: ImplContext,
+    stats: SystemStats,
+    state: _SliceState,
+    changes: CodeChanges,
+    problems: list[str],
+    target: _Target,
+    failing: list[str],
+    unit_output: str,
+    ut_ids: Sequence[str],
+    it_ids: Sequence[str],
+    st_ids: Sequence[str],
+) -> tuple[list[str], list[str]]:
+    """Apply the coder's change and judge it: type check, lint, unit tests, gates, IT and ST."""
+    team = ctx.team
+    prior, prior_failures = dict(stats.results), dict(stats.failures)
+    red_before = set(_unit_red(ctx, ut_ids))
     before = snapshot(ctx.workspace, workspace_files(ctx.workspace))
     if not problems:
         problems = [*dangling_deletes(ctx, changes), *shrunk_rewrites(ctx, changes)]
     if not problems:
         _, problems = _apply(ctx, CODER, changes)
-    answer = (
-        _answer(ctx, stats, state, changes.questions, st_ids, it_ids) if changes.questions else ""
-    )
+    answer = ""
+    if changes.questions:
+        try:
+            answer = _answer(ctx, stats, state, changes.questions, st_ids, it_ids)
+        except (_Stop, LLMError) as error:  # section 6.8: the change is paid for, test it first
+            answer = f"Your questions could not be asked: {error}"
     extra = [answer] if answer else []
     if problems:
         team.post("sandbox", "coder", MessageType.FEEDBACK, None, "system: " + "; ".join(problems))
@@ -1344,7 +1428,11 @@ def _fix(
             and _only_in_tests(ctx, result)
         ):
             state.test_fixes += 1  # spec 44 10.15: the test writer corrects its own files
-            if _fix_test_types(ctx, stats, state, result):
+            try:
+                corrected = _fix_test_types(ctx, stats, state, result)
+            except (_Stop, LLMError):  # the next call of a model stops the step
+                corrected = False
+            if corrected:
                 result = run_step(ctx, step)
         if step is SandboxStep.TEST_UNIT:
             by_tc = result.results_by_tc()
