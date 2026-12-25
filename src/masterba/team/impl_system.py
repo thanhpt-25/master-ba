@@ -23,7 +23,7 @@ from masterba.impl.agents import (
     write_e2e_tests,
 )
 from masterba.impl.causes import cause_lines, group_causes, signature
-from masterba.impl.code_gates import check_auth_contract, hashes, snapshot
+from masterba.impl.code_gates import check_auth_contract, check_coverage, hashes, snapshot
 from masterba.impl.docker_sandbox import SandboxUnavailableError
 from masterba.impl.e2e_blocks import keep_tests, weakened
 from masterba.impl.e2e_routes import app_routes, route_problems, route_table
@@ -60,6 +60,7 @@ from masterba.team.impl_briefs import (
     _owners,
     _Target,
     _test_layer,
+    _traced,
     _under,
     api_key_names,
     compile_brief,
@@ -84,6 +85,7 @@ from masterba.team.impl_loop import (
     _call,
     _call_with_files,
     _gates,
+    _only_coverage,
     _only_in_tests,
     _review,
     _SliceState,
@@ -133,6 +135,8 @@ class SystemStats:
     failures: dict[str, str] = field(default_factory=dict)
     # Case id -> the rest of the report and the page it ended on (spec 47 section 6.6).
     details: dict[str, tuple[str, str]] = field(default_factory=dict)
+    # Files under the coverage limit that a kept fix brought (spec 47 section 6.9).
+    uncovered: list[str] = field(default_factory=list)
     # The UTC time the last IT or ST step's clock started at, when it was moved (spec 45 s. 6).
     clock: str | None = None
 
@@ -149,6 +153,7 @@ class SystemStats:
             "gate_failures": self.gate_failures,
             "results": {tc: r for tc, r in self.results.items() if tc != SMOKE_ID},
             "advisories": list(self.advisories),
+            "uncovered": list(self.uncovered),
             "clock": self.clock,
         }
 
@@ -1020,6 +1025,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
                     failing, feedback = _run(ctx, stats, it_ids, st_ids)
                     _checked(ctx, state)
                     continue
+            _write_owed_tests(ctx, stats, state)
             contract = _contract_problems(ctx)
             if contract:  # spec 44 10.38: no token claim the token does not carry, in any file
                 failing, feedback, owed = [], contract, True
@@ -1057,6 +1063,57 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     )
     team.emit(f"{team.run_id} system: IT and ST green")
     return []
+
+
+OWED_ROUNDS = 2
+
+
+def _write_owed_tests(ctx: ImplContext, stats: SystemStats, state: _SliceState) -> None:
+    """The test writer writes the unit tests the kept fixes still need (spec 47 section 6.9)."""
+    if not stats.uncovered:
+        return
+    for attempt in range(OWED_ROUNDS + 1):
+        problems = _owed_problems(ctx, stats)
+        if not problems:
+            stats.uncovered = []
+            _checked(ctx, state)
+            if state.compiles:
+                state.best = state.checked
+            return
+        if attempt == OWED_ROUNDS:
+            break
+        state.proven = False  # a stop takes these tests back until they pass
+        plan = ctx.architecture.plan.slices
+        asked: dict[str, list[str]] = {}
+        for path in stats.uncovered:
+            owner = next((s for s in plan if path in _traced(ctx, s)), plan[0])
+            asked.setdefault(owner.id, []).append(path)
+        for item in plan:
+            if item.id not in asked:
+                continue
+            question = CoderQuestion(
+                test_id=item.test_ids[0],
+                question=(
+                    f"These files of a fix have too few unit tests: {', '.join(asked[item.id])}. "
+                    "Add unit tests for the uncovered paths of the code as it is, named after "
+                    "the cases they belong to, and keep the existing tests.\n"
+                    + cut("\n".join(problems), 3000)
+                ),
+            )
+            files = list(hashes(ctx.workspace, _test_layer(ctx)))
+            owner_state = _SliceState(before=state.before, test_files=files)
+            _slice_answer(ctx, item, SliceStats(), owner_state, [question], counted=False)
+        state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
+    raise _Stop(f"system: unit tests are missing for {', '.join(stats.uncovered)}: {problems[0]}")
+
+
+def _owed_problems(ctx: ImplContext, stats: SystemStats) -> list[str]:
+    for step in (SandboxStep.TYPECHECK, SandboxStep.LINT):
+        result = run_step(ctx, step)
+        if not result.passed:
+            return [failure_text(result)]
+    result = run_step(ctx, SandboxStep.COVERAGE)
+    return check_coverage(ctx.profile, result, stats.uncovered, failure_text(result)).problems
 
 
 def _contract_problems(ctx: ImplContext) -> list[str]:
@@ -1468,11 +1525,15 @@ def _prove(
                     "again so that it compiles."
                 )
             return failing, [*notes, *extra]
+    owed: list[str] = []
     if not red_now:  # the coverage gate needs a passing unit run (10.13)
         gates = _gates(ctx, state)
         if not gates.passed:
             stats.gate_failures += 1
             team.log("code-gates", "\n".join(gates.problems))
+        if _only_coverage(gates.problems):  # section 6.9: IT and ST judge the change all the same
+            owed = [p.split(": line coverage ")[0] for p in gates.problems]
+        elif not gates.passed:
             return failing, [
                 "The unit tests pass, but the code gates failed:",
                 *gates.problems,
@@ -1504,6 +1565,7 @@ def _prove(
                 *extra,
             ]
     _checked(ctx, state)
+    stats.uncovered = sorted({*stats.uncovered, *owed})
     still = [*red_now, *still]
     if not texts and red_now:  # spec 44 10.35: IT and ST are green, the unit tests are not
         texts = [
