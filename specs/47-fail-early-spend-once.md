@@ -263,6 +263,20 @@ Rules of the system step:
 - The test writer is asked for tests of a right (spec 44 10.36) when the text of a finding is about rights, not when only the path of its file has such a word.
 - A passing run of IT and ST is written to the progress of the run too, not only a failing one.
 
+### 6.13 A review is paid for once
+
+Finding of RUN-0025 on a copy (2026-12-25, 12:21 to 12:34, 752,000 tokens): the rules of 6.12 worked, but the step met the token limit before its end.
+
+- The access sweep raised four blockers and the coder answered two. The test writer was then asked for tests of the access behaviour "just fixed" (170,000 tokens for the integration tests, 85,000 for a file without unit tests), and the reminder of the two open findings came after that, too late.
+- Nothing of a review was kept over a stop. Each resume read the whole difference and all access files again (about 176,000 tokens), also what the last resume had found clean, and the open findings were lost.
+
+Rules of the system step:
+
+- **The reminder comes first.** When IT and ST pass, the findings nobody answered go back to the coder before any test is written for the fixes: a test written earlier would describe behaviour that is not there yet.
+- **The reviews are part of the progress of the run.** The checkpoint keeps, for the review of the step and for the access sweep, a hash of each file as it was read, the findings of the last review, those still open, the disputes, and the findings that still get IT tests. A resume sends the open findings to the coder first, and its next review reads only the files that changed since and those with a finding. A finding stays open until a call that carried it came back, so a stop in between loses nothing.
+- The number of reviews is counted per resume, as before.
+- The kept reviews hold only for the same design: when a document, a decision, a test case or a review checklist changed, everything is read again. A checkpoint of an older harness has none and is read in full once.
+
 ## 7. The harness is tested without paid runs (PR 47.5)
 
 ### 7.1 Recorded runs
