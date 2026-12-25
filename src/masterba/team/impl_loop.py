@@ -64,6 +64,7 @@ from masterba.impl.workspace import (
     apply_changes,
     change_problems,
     tests_naming,
+    without_it_test,
     workspace_files,
 )
 from masterba.impl.workspace import Role as WriteRole
@@ -374,6 +375,10 @@ def _apply(ctx: ImplContext, role: WriteRole, changes: FileChanges) -> tuple[lis
         return [], [str(refused)]
 
 
+def _is_it(ctx: ImplContext, tc: str) -> bool:
+    return tc in ctx.cases and ctx.cases[tc].level is Level.IT
+
+
 def _unnamed_test_files(ctx: ImplContext, item: Slice, files: Sequence[str]) -> list[str]:
     """Test files of this slice that name none of its cases (spec 44 section 7.1)."""
     wanted = set(item.test_ids)
@@ -490,6 +495,11 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
         written = list(dict.fromkeys([*written, *touched]))
         named = tests_naming(ctx.workspace, written)
         problems += [f"{tc} has no test named after it" for tc in wanted if tc not in named]
+        it_cases = [tc for tc in wanted if tc in named and _is_it(ctx, tc)]
+        problems += [
+            f"{tc} is an integration case: write its test in an integration test file"
+            for tc in without_it_test(ctx.workspace, it_cases, written)
+        ]
         problems += _unnamed_test_files(ctx, item, touched)
         if not problems:
             left = {p: tcs for p, tcs in old.items() if p not in written}

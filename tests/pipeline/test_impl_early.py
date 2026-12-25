@@ -22,7 +22,13 @@ from implhelpers import (
     ut,
 )
 from masterba.impl.agents import ArchitectDraft, CodeChanges, FileChanges, FilePicks, FileWrite
-from masterba.impl.architecture import Architecture, apply_split, assign_architecture, path_first
+from masterba.impl.architecture import (
+    Architecture,
+    apply_split,
+    assign_architecture,
+    path_first,
+    with_first_path,
+)
 from masterba.impl.changes import read_slice_plan
 from masterba.impl.report import get_report
 from masterba.impl.sandbox import FakeSandbox, SandboxResult, SandboxStep
@@ -32,6 +38,7 @@ from masterba.pipeline import Resume, run_impl
 from masterba.pipeline.impl import ImplResult
 from masterba.team.impl_briefs import SMOKE_ID
 from masterba.trace_store import ProjectStore, get_config, set_config
+from pipeline.test_impl_change import change_password_reset, propagated_dr
 from pipeline.test_impl_pipeline import NEST, UNIT, Models, happy_models
 from pipeline.test_impl_system import causes
 
@@ -80,6 +87,15 @@ def test_a_path_without_a_screen_gets_the_first_slice_that_has_one() -> None:
 def test_a_plan_without_a_screen_stays_as_it_is() -> None:
     plan = ordered(demo_architecture().model_copy(update={"first_path": [3]}), [SCREEN]).plan
     assert plan.first_path == [] and [s.title for s in plan.slices][0] == "Sign in"
+
+
+def test_a_plan_from_before_the_first_path_gets_one() -> None:
+    """RUN-0025: its plan was older than section 5, so no smoke case ever ran."""
+    plan = ordered(with_screen(2), []).plan
+    assert plan.first_path == []
+    opened = with_first_path(plan, [SCREEN])
+    assert opened.first_path == ["SL-01", "SL-02"] and opened.slices == plan.slices
+    assert with_first_path(opened, []) == opened and with_first_path(plan, []) == plan
 
 
 def test_a_split_slice_stays_on_the_path() -> None:
@@ -397,3 +413,51 @@ def test_the_e2e_writer_corrects_its_own_test_without_the_coder(chain: ProjectSt
     assert result.status is TeamRunStatus.DONE, result.escalations
     assert len(models.fakes["std"].calls) == 3
     assert [i for s, i in sandbox.probes if s is ST][:2] == [(SMOKE_ID,)] * 2
+
+
+def test_when_all_is_built_only_the_smoke_case_runs_early_and_a_dr_runs_it_again(
+    chain: ProjectStore,
+) -> None:
+    models = happy_models()
+    models.fakes["strong"].responses = [with_screen(1, [1, 2, 3]), *[OK] * 4]
+    models.fakes["light"].responses = [
+        slice_tests(1),
+        slice_tests(2),
+        slice_tests(3, "order-history"),
+        smoke(),
+        st_file("rest", *ST_IDS),
+    ]
+    sandbox = screen_sandbox()
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert [ids for step, ids in sandbox.probes if step is ST] == [(SMOKE_ID,)]
+    brief = models.fakes["light"].calls[3].user
+    seeder = "backend/src/identity/interface/admin-seeder.ts"
+    assert "correct\nit there" in brief and f'<file path="{seeder}">' in brief
+
+    change_password_reset(chain)
+    propagated_dr(chain)
+    again = Models(strong=[OK, OK], std=[code_for(2)], light=[slice_tests(2)])
+    rerun = FakeSandbox()
+    rerun.add(run(UNIT, passed=ut(1, 3), failed=ut(2)), *green(1, 2, 3))
+    rerun.add(run(IT, passed=IT_IDS), run(ST, passed=[*ST_IDS, SMOKE_ID]))
+    result = run_impl(chain, again.picker(), rerun, from_dr="DR-0001")
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert (ST, (SMOKE_ID,)) in rerun.probes
+
+
+def test_an_it_case_named_only_in_a_unit_test_is_sent_back(chain: ProjectStore) -> None:
+    """RUN-0025: a screen's unit test carried the id, and no integration test ever ran."""
+    unit, it = slice_tests(1).files
+    moved = FileWrite(path=unit.path.replace("slice1", "screen1"), content=it.content)
+    models = happy_models()
+    light = models.fakes["light"].responses
+    models.fakes["light"].responses = [FileChanges(files=[unit, moved]), *light]
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1))
+    sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    back = models.fakes["light"].calls[1].user
+    assert "TC-IT-0002 is an integration case" in back

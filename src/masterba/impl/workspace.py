@@ -146,7 +146,8 @@ SECRET_TOKEN = re.compile(r"⟦SECRET-\d+⟧")
 _GUARD_OVERRIDE = re.compile(r"\.?overrideGuard\s*\(|overrideProvider\s*\(\s*APP_GUARD")
 
 
-def _is_it_file(path: str) -> bool:
+def is_it_file(path: str) -> bool:
+    """True for a file the integration step runs."""
     return ".it-spec." in path or "/it/" in path
 
 
@@ -204,7 +205,7 @@ def change_problems(profile: StackProfile, role: Role, changes: FileChanges) -> 
         f"{f.path} replaces a guard of the application ({match.group().strip()}): sign in "
         "through the real login and send the token, so the test meets the guard as a user does"
         for f in changes.files
-        if role.tests_only and _is_it_file(f.path) and (match := _GUARD_OVERRIDE.search(f.content))
+        if role.tests_only and is_it_file(f.path) and (match := _GUARD_OVERRIDE.search(f.content))
     ]
     problems += [
         f"{f.path} is longer than {MAX_FILE_CHARS} characters"
@@ -316,6 +317,12 @@ def scan_workspace(workspace: Path, profile: StackProfile) -> list[ScannedFile]:
             )
         )
     return scanned
+
+
+def without_it_test(workspace: Path, cases: Iterable[str], files: Sequence[str]) -> list[str]:
+    """The cases (IT) no integration test file is named after (spec 47 section 5.5)."""
+    named = tests_naming(workspace, [p for p in files if is_it_file(p)])
+    return [tc for tc in cases if tc not in named]
 
 
 def tests_naming(workspace: Path, paths: Sequence[str]) -> set[str]:

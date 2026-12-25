@@ -801,6 +801,14 @@ def _route_lines(ctx: ImplContext) -> list[str]:
     return lines
 
 
+def _account_files(ctx: ImplContext) -> list[str]:
+    """The files that read an account from the environment, and what they import: its login id
+    and role can be in either."""
+    files = _production_of(ctx, workspace_files(ctx.workspace))
+    seeds = [p for p in files if account_names(ctx.workspace, [p])]
+    return [*seeds, *_production_of(ctx, imports_of(ctx, seeds))]
+
+
 def _e2e_config(ctx: ImplContext) -> list[str]:
     return [p for p in workspace_files(ctx.workspace) if p.startswith("e2e/") and "/" not in p[4:]]
 
@@ -828,7 +836,9 @@ at all, and every later test builds on it:
    account whose role the route names. Do not test what does not exist yet.
 
 Put the sign-in and the creation of data in helper functions of a shared file whose name does not
-end in `.e2e.ts`; the tests written later import them."""
+end in `.e2e.ts`; the tests written later import them. When such a helper exists already, correct
+it there instead of writing a second one: a helper that calls a route with an account whose role
+the route does not name is refused by the application, whatever the test expects."""
 
 
 def early_e2e_brief(ctx: ImplContext, cases: Sequence[str], items: Sequence[Slice]) -> str:
@@ -846,7 +856,8 @@ def early_e2e_brief(ctx: ImplContext, cases: Sequence[str], items: Sequence[Slic
     base = [p for p in workspace_files(ctx.workspace) if p.startswith("e2e/support/")]
     front = set(_frontend_files(ctx))
     near = [p for s in items for p in [*_traced(ctx, s), *_wiring(ctx, s, True)] if p in front]
-    shown = [*helpers, *holding, *base, *_e2e_config(ctx), *near]
+    seeds = _account_files(ctx) if SMOKE_ID in cases else []
+    shown = [*helpers, *holding, *base, *_e2e_config(ctx), *seeds, *near]
     lines += ["## File contents", "", files_view(ctx.workspace, list(dict.fromkeys(shown)))]
     return "\n".join(lines)
 

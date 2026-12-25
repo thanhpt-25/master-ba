@@ -166,6 +166,20 @@ def path_first(
     return replace(architecture, plan=plan)
 
 
+def with_first_path(plan: SlicePlan, screens: Collection[str]) -> SlicePlan:
+    """A plan made before spec 47 section 5 gets its first path; ids and order stay."""
+    if plan.first_path:
+        return plan
+    start = next((s.id for s in plan.slices if set(s.design_refs) & set(screens)), None)
+    if start is None:
+        return plan
+    path = {start}
+    for item in reversed(plan.slices):  # a slice depends only on earlier ones
+        if item.id in path:
+            path |= set(item.depends_on)
+    return plan.model_copy(update={"first_path": [s.id for s in plan.slices if s.id in path]})
+
+
 def check_architecture(
     architecture: Architecture,
     *,

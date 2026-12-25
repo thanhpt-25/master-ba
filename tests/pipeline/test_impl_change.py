@@ -41,6 +41,7 @@ from masterba.trace_store import (
     get_document,
     query_impact,
 )
+from masterba.trace_store.git import commit_paths
 from pipeline.test_impl_pipeline import NEST, Models, happy_models, happy_sandbox
 
 UNIT = SandboxStep.TEST_UNIT
@@ -226,6 +227,27 @@ def test_a_redo_has_its_files_picked_and_a_scout_that_fails_changes_nothing(
     assert "## What changed" in models.fakes["scout"].calls[0].user
     assert f'<file path="{main}">' not in models.fakes["light"].calls[0].user
     assert f'<file path="{main}">' in models.fakes["std"].calls[0].user
+
+
+def test_an_it_case_without_a_test_goes_to_the_test_writer_not_to_the_coder(
+    chain: ProjectStore,
+) -> None:
+    """RUN-0025: the coder was asked twice to pass a case that no test names."""
+    first_run(chain)
+    lost = slice_tests(3, "order-history").files[1]
+    path = chain.path / "code/workspace" / lost.path
+    path.unlink()
+    commit_paths(chain.root, [path], "lose a test")
+    change_password_reset(chain)
+    propagated_dr(chain)
+    light: list[object] = [slice_tests(2), FileChanges(files=[lost])]
+    models = Models(strong=[OK, OK], std=[code_for(2)], light=light)
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, passed=ut(1, 3), failed=ut(2)), *green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, from_dr="DR-0001")
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert "No integration test is named after this case" in models.fakes["light"].calls[1].user
+    assert path.is_file() and len(models.fakes["std"].calls) == 1
 
 
 def test_a_dr_that_changes_nothing_the_code_uses_re_runs_nothing(chain: ProjectStore) -> None:

@@ -108,8 +108,9 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
         team.set_status(review_task, TaskStatus.DONE)
         done.append(item.id)
         ctx.green = {}
-        if item.id in ctx.architecture.plan.first_path:
-            ctx.smoke = False  # built now, or again for a DR
+        last_redo = _is_redo(ctx, item) and ctx.change and set(ctx.change.redo) <= set(done)
+        if item.id in ctx.architecture.plan.first_path or last_redo:
+            ctx.smoke = False  # built now, or a DR may have changed an account or the start data
         ctx.checkpoint(item, ctx.stats)
         upgraded = f", upgraded: {', '.join(stats.upgraded)}" if stats.upgraded else ""
         team.post(

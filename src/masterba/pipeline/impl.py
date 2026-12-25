@@ -24,6 +24,7 @@ from masterba.impl.architecture import (
     check_architecture,
     domain_model_markdown,
     path_first,
+    with_first_path,
 )
 from masterba.impl.causes import cause_lines
 from masterba.impl.changes import (
@@ -915,6 +916,10 @@ def run_impl(
     def checkpoint(item: Slice, all_stats: dict[str, SliceStats]) -> None:
         commit([workspace], f"checkpoint {team.run_id} {item.id}")
         save(progress_of(done, all_stats, system.as_dict(), system_done, context))
+
+    if choice.options.get("frontend", "react") != "none":
+        screens = [i.item_id for i in inputs.basic.items if i.kind is BasicDesignKind.SCREEN]
+        architecture = replace(architecture, plan=with_first_path(architecture.plan, screens))
 
     context = ImplContext(
         team=team,

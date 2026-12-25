@@ -43,6 +43,7 @@ from masterba.team.impl_system import (
     _case_messages,
     _put_back,
     _write_e2e,
+    write_missing_it,
 )
 from masterba.team.models import MessageType
 
@@ -242,6 +243,9 @@ def _run_ready(
 ) -> None:
     item = work.item
     ids = ready_cases(ctx, item, done, Level.IT)
+    untested = write_missing_it(ctx, work.state, ids)
+    _leave(work, untested)
+    ids = [tc for tc in ids if tc not in untested]
     if ids:
         left, _ = _prove(ctx, work, SandboxStep.TEST_IT, ids, asks=0, fixes=IT_FIXES)
         _leave(work, left)
@@ -318,7 +322,8 @@ def run_first_path(ctx: ImplContext, done: Collection[str], required: list[str])
             for tc in level_ids(ctx, Level.ST)
             if (owners := {s.id for s in _owners(ctx, [tc])}) and owners <= {s.id for s in built}
         ]
-        _leave(work, _early_st(ctx, work, ready))
+        if len(built) < len(ctx.architecture.plan.slices):  # else the system step runs them all
+            _leave(work, _early_st(ctx, work, ready))
         if _production(ctx) != production:
             _refactor(ctx, item, stats, state, required, [])
             left, messages = prove(asks=0, fixes=1)

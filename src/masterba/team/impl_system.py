@@ -43,6 +43,7 @@ from masterba.impl.workspace import (
     CODER,
     SECRET_TOKEN,
     change_problems,
+    without_it_test,
     workspace_files,
 )
 from masterba.impl.workspace import Role as WriteRole
@@ -413,6 +414,28 @@ def _ask_test_writer(
     return notes
 
 
+def write_missing_it(ctx: ImplContext, state: _SliceState, ids: Sequence[str]) -> list[str]:
+    """Spec 47 5.5: the test writer writes the IT tests that are missing; what still has none."""
+    missing = without_it_test(ctx.workspace, ids, _test_layer(ctx))
+    if not missing:
+        return []
+    for item in ctx.architecture.plan.slices:
+        own = [tc for tc in missing if tc in item.test_ids]
+        if not own:
+            continue
+        ask = (
+            "No integration test is named after this case, so it was never run. Write it in an "
+            "integration test file, against the running application and its database."
+        )
+        asked = [CoderQuestion(test_id=tc, question=ask) for tc in own]
+        owner = _SliceState(
+            before=state.before, test_files=list(hashes(ctx.workspace, _test_layer(ctx)))
+        )
+        _slice_answer(ctx, item, SliceStats(), owner, asked, counted=False)
+    state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
+    return without_it_test(ctx.workspace, ids, _test_layer(ctx))
+
+
 def _answer(
     ctx: ImplContext,
     stats: SystemStats,
@@ -751,6 +774,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
                 make = partial(early_e2e_brief, ctx, missing, _owners(ctx, missing))
                 state.test_files = _write_e2e(ctx, stats, st_ids, stale, None if whole else make)
             team.set_status(e2e_task, TaskStatus.DONE)
+        write_missing_it(ctx, state, it_ids)
         state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
         team.set_status(run_task, TaskStatus.IN_PROGRESS)
         start = run_step(ctx, SandboxStep.TYPECHECK)
