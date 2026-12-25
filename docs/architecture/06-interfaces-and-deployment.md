@@ -458,8 +458,8 @@ or test reads them), and a new push to a pull request stops the run of the commi
 | Job | Runs | Checks |
 |---|---|---|
 | `quick` | every run | `ruff check`, `ruff format --check`, `mypy src tests`, `pytest -m "not slow and not live and not rag_eval and not sandbox"` (`-m` replaces the default filter, so every marker is named) |
-| `full` | every run | all tests with the 80% coverage gate |
-| `sandbox` | every run | `pytest -m sandbox tests/impl`: both stack scaffolds are green in their real sandbox image, a hostile step is contained, a slow step times out |
+| `full` | every run | all tests with the 80% coverage gate, one `pytest-xdist` worker per CPU |
+| `sandbox` | every run | `pytest -m sandbox tests/impl`, one job per stack (complementary `-k` selections): both stack scaffolds are green in their real sandbox image, a hostile step is contained, a slow step times out |
 | `image` | every run | builds the image; runs `doctor --init` and `init-project` in it as a non-root user; checks the commit author; scans the image history and filesystem for a key or `.env` |
 
 The `slow` marker is set per test module from measured durations, and the `live` marker (real model
