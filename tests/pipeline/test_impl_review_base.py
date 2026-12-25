@@ -3,7 +3,6 @@
 import pytest
 
 from implhelpers import IT_IDS, OK, ST_IDS, demo_architecture, e2e_tests, green, run, system_green
-from masterba.impl.review import MAX_DIFF_CHARS
 from masterba.impl.sandbox import FakeSandbox, SandboxStep
 from masterba.impl.stack import STACKS_DIR, load_profile
 from masterba.models.enums import TeamRunStatus
@@ -50,7 +49,10 @@ def test_production_files_come_first_in_the_difference() -> None:
         profile = load_profile(STACKS_DIR, "nestjs-react")
 
     test = "backend/test/unit/access/a.spec.ts"
-    now = {test: "x" * (MAX_DIFF_CHARS - 200), "frontend/src/App.tsx": "const shown = 1;\n" * 40}
+    now = {
+        test: "x" * (impl_system.SYSTEM_DIFF_CHARS - 200),
+        "frontend/src/App.tsx": "const shown = 1;\n" * 40,
+    }
     text, paths = impl_system._step_diff(Context(), {}, now)  # type: ignore[arg-type]
     assert "const shown" in text and f"not shown, over the size limit: {test}" in text
     assert set(paths) == set(now)

@@ -29,10 +29,10 @@ from masterba.impl.e2e_blocks import keep_tests, weakened
 from masterba.impl.e2e_routes import app_routes, route_problems, route_table
 from masterba.impl.paths import is_junk, layer_of
 from masterba.impl.review import (
-    MAX_DIFF_CHARS,
     MAX_REVIEW_ROUNDS,
     diff_text,
     issue_line,
+    key_of,
     normalise,
     reviewer_system,
     settle,
@@ -471,7 +471,8 @@ def _answer(
     extra: Sequence[str] = (),
     brief: str | None = None,
 ) -> str:
-    """ST questions go to the e2e writer, IT questions to the test writer (10.8); UT are fixed."""
+    """ST questions go to the e2e writer, those on `it_ids` to the test writer (10.8); unit cases
+    are fixed, except while a finding of the reviewer is worked on (spec 47 section 6.12)."""
     team = ctx.team
     from_it = [q for q in questions if q.test_id in it_ids]
     fixed = [q.test_id for q in questions if q.test_id not in st_ids and q not in from_it]
@@ -783,6 +784,7 @@ def _run(
             tc for tc in wanted if by_tc.get(tc) not in (TestResult.PASSED, TestResult.SKIPPED)
         ]
         if result.passed and not missing:
+            ctx.team.emit(f"{ctx.team.run_id} system: {step.value} passed ({len(wanted)} cases)")
             continue
         # spec 44 10.34: a step that did not pass and names no case (a suite that failed to load)
         # is a failure of its own
@@ -969,7 +971,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
         feedback = [*_contract_problems(ctx), *feedback]  # spec 44 10.38
         if ctx.leftover:  # section 6.10: a killed run left more than its last answer
             untested = _leftover_change(ctx)
-        if untested is not None and failing and state.compiles:  # section 6.8
+        if untested is not None and state.compiles:  # sections 6.8 and 6.10
             team.emit(f"{team.run_id} system: the change of the last stop is tested first")
             _leftover_tests(ctx, state)
             state.proven = state.tested = False
@@ -1030,6 +1032,12 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
                     _checked(ctx, state)
                     continue
             _write_owed_tests(ctx, stats, state)
+            left = [line for r in (rounds, sweeps) for line in _left_open(ctx, r)]
+            if left:  # section 6.12: before another review is paid for
+                failing, feedback = _fix(ctx, stats, state, [], left, ut_ids, it_ids, st_ids)
+                ctx.ledger.cause = ""
+                owed = not state.proven
+                continue
             contract = _contract_problems(ctx)
             if contract:  # spec 44 10.38: no token claim the token does not carry, in any file
                 failing, feedback, owed = [], contract, True
@@ -1041,8 +1049,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
                 blockers = _review_system(ctx, stats, state, sweeps, sweep=True)
             if not blockers:
                 break
-            if any(_ABOUT_ACCESS.search(line) for line in blockers):
-                access_lines = [line for line in blockers if _ABOUT_ACCESS.search(line)]
+            access_lines = [line for line in blockers[1:] if _about_access(line)] or access_lines
             failing, feedback = _fix(ctx, stats, state, [], blockers, ut_ids, it_ids, st_ids)
             ctx.ledger.cause = ""
             owed = not state.proven
@@ -1237,6 +1244,8 @@ class _Rounds:
     counts: list[int] = field(default_factory=list)
     previous: frozenset[tuple[str, str | None]] = frozenset()
     seen: dict[str, str] = field(default_factory=dict)
+    # The blockers of the last review, line by line, until the coder was reminded of them.
+    open: list[tuple[tuple[str, str | None], str]] = field(default_factory=list)
 
 
 _ACCESS_NAME = re.compile(r"auth|guard|role|permission|access", re.IGNORECASE)
@@ -1254,6 +1263,32 @@ def access_files(ctx: ImplContext) -> list[str]:
     ]
 
 
+# Characters of the difference a review of the system step reads (spec 47 section 6.12).
+SYSTEM_DIFF_CHARS = 120_000
+
+
+def _left_open(ctx: ImplContext, rounds: _Rounds) -> list[str]:
+    """The blockers nobody answered: the file is as it was and nothing disputes them. Once."""
+    disputed = {(d.checklist_id, d.path) for d in ctx.disputes}
+    lines = [
+        line
+        for (check, path), line in rounds.open
+        if path is not None
+        and (check, path) not in disputed
+        and _text(ctx, path) == rounds.seen.get(path)
+    ]
+    rounds.open = []
+    if not lines:
+        return []
+    return [
+        "These blocking findings of the reviewer are still open: the file did not change and you "
+        "did not dispute them. Fix each one, ask about the test that stands in the way, or list "
+        "it in `disputes` with the file and line that show it is wrong (also when you fixed it in "
+        "another file):",
+        *lines,
+    ]
+
+
 def _step_diff(
     ctx: ImplContext, before: dict[str, str], now: dict[str, str]
 ) -> tuple[str, list[str]]:
@@ -1262,8 +1297,8 @@ def _step_diff(
     def part(files: dict[str, str], tests: bool) -> dict[str, str]:
         return {p: t for p, t in files.items() if (layer_of(ctx.profile, p) is Layer.TEST) is tests}
 
-    code, paths = diff_text(part(before, False), part(now, False))
-    room = max(MAX_DIFF_CHARS - len(code), 0)
+    code, paths = diff_text(part(before, False), part(now, False), SYSTEM_DIFF_CHARS)
+    room = max(SYSTEM_DIFF_CHARS - len(code), 0)
     tests, test_paths = diff_text(part(before, True), part(now, True), room)
     return code + tests, [*paths, *test_paths]
 
@@ -1278,15 +1313,26 @@ def _review_system(
     """Review what the system step changed (or sweep the access code); blockers, [] when clean."""
     team = ctx.team
     now = snapshot(ctx.workspace, workspace_files(ctx.workspace))
+    base = {} if sweep else (ctx.review_base or state.before)
+    held = {path for _, path in rounds.previous}
+    again = bool(rounds.seen) and None not in held  # a finding without a file: all is read again
+    changed = {p for p in {*base, *now} if now.get(p) != rounds.seen.get(p)}
     if sweep:
         keep = set(access_files(ctx))
-        diff, paths = diff_text({}, {p: t for p, t in now.items() if p in keep})
-        if not paths:
-            return []
+        if again:  # with every finding's file changed, the review of the step has read them
+            keep = keep & (held | changed) if keep & (held - changed) else set()
+        shown = {p: t for p, t in now.items() if p in keep}
     else:
-        diff, paths = _step_diff(ctx, ctx.review_base or state.before, now)
-        if not any(layer_of(ctx.profile, p) is not Layer.TEST for p in paths):
-            return []
+        shown = now
+        if again:  # section 6.12: what was read and did not change is not read again
+            keep = {p for p in {*base, *now} if p in changed or p in held}
+            base = {p: t for p, t in base.items() if p in keep}
+            shown = {p: t for p, t in now.items() if p in keep}
+    diff, paths = _step_diff(ctx, base, shown)
+    if not any(layer_of(ctx.profile, p) is not Layer.TEST for p in paths):
+        return []
+    if again:
+        diff += "(the other changed files were reviewed before and are the same since)\n"
     round_no = len(rounds.counts) + 1
     plan = ctx.architecture.plan.slices
     pseudo = Slice(
@@ -1301,14 +1347,16 @@ def _review_system(
     if sweep:  # the code was reviewed when its slice closed; only the security checks count
         notes += [f"[{i.checklist_id}] dropped (access sweep)" for i in issues if not _security(i)]
         issues = [i for i in issues if _security(i)]
-    changed = [p for p in paths if round_no == 1 or rounds.seen.get(p) != now.get(p)]
     settled = settle(
         issues, ctx.checklists, first=round_no == 1, previous=rounds.previous, changed=changed
     )
     for note in [*notes, *settled.notes]:
         team.log("review-note", note)
     stats.advise([issue_line(i) for i in settled.advisories])
+    rounds.seen = now
+    rounds.open = [(key_of(i), issue_line(i)) for i in settled.blockers]
     if not settled.blockers:
+        rounds.previous = frozenset()
         team.post("reviewer", "team", MessageType.DONE, None, "system: no blockers")
         return []
     lines = [issue_line(i) for i in settled.blockers]
@@ -1318,10 +1366,10 @@ def _review_system(
         reason = f"blockers remain after {MAX_REVIEW_ROUNDS} reviews"
     if reason is not None:
         raise _Stop(f"system: {reason}: " + "; ".join(lines[:5]))
-    rounds.previous, rounds.seen = settled.keys, now
+    rounds.previous = settled.keys
     team.post("reviewer", "coder", MessageType.FEEDBACK, None, cut("; ".join(lines), 2000))
     note = ""
-    if any(_ABOUT_ACCESS.search(line) for line in lines):
+    if any(_about_access(line) for line in lines):
         note = (
             " For each change of who may do what, ask the test writer (a coder question) for an "
             "IT case that shows it, for example that the forbidden role gets 403."
@@ -1334,6 +1382,11 @@ _ABOUT_ACCESS = re.compile(
     r"権限|ロール|認可|認証|役割",
     re.IGNORECASE,
 )
+
+
+def _about_access(line: str) -> bool:
+    """True when the text of a finding is about rights; its path (`src/access/`) says nothing."""
+    return _ABOUT_ACCESS.search(line.partition(": ")[2]) is not None
 
 
 def _access_tests(
@@ -1529,10 +1582,15 @@ def _prove(
         problems = [*dangling_deletes(ctx, changes), *shrunk_rewrites(ctx, changes)]
     if not problems:
         _, problems = _apply(ctx, CODER, changes)
+    ctx.disputes += changes.disputes
     answer = ""
     if changes.questions:
+        units = [] if failing else ut_ids  # nothing fails: the coder works on a review
+        tests = dict(state.test_hashes)
         try:
-            answer = _answer(ctx, stats, state, changes.questions, st_ids, it_ids)
+            answer = _answer(ctx, stats, state, changes.questions, st_ids, [*it_ids, *units])
+            if state.test_hashes != tests:  # a corrected case is red until the code follows
+                red_before |= {q.test_id for q in changes.questions if q.test_id in units}
         except (_Stop, LLMError) as error:  # section 6.8: the change is paid for, test it first
             answer = f"Your questions could not be asked: {error}"
     extra = [answer] if answer else []

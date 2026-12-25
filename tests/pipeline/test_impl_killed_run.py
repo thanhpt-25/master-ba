@@ -70,6 +70,19 @@ def test_the_files_of_a_killed_run_are_tested_without_a_model(chain: ProjectStor
     assert (workspace / TEST).is_file()
 
 
+def test_a_review_fix_of_a_killed_run_is_tested_when_every_case_passes(
+    chain: ProjectStore,
+) -> None:
+    run_id, workspace = killed(chain)
+    team, sandbox = models(), FakeSandbox()
+    team.fakes["std"].responses = []
+    team.fakes["strong"].responses = [OK] * 4
+    sandbox.add(run(SandboxStep.TYPECHECK), *system_green(), *green(1, 2, 3), *system_green())
+    result = run_impl(chain, team.picker(), sandbox, resume=Resume(run_id))
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert (workspace / FIX).read_text() == CODE
+
+
 def test_files_of_a_killed_run_that_break_a_case_are_undone(chain: ProjectStore) -> None:
     run_id, workspace = killed(chain)
     with pytest.raises(AssertionError, match="no more queued"):  # then the coder is asked

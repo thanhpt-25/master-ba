@@ -132,10 +132,19 @@ class CoderQuestion(FrozenModel):
     question: str = Field(min_length=1)
 
 
+class Dispute(FrozenModel):
+    """A finding of the reviewer that the coder shows to be wrong (spec 47 section 6.12)."""
+
+    checklist_id: str = Field(min_length=1)
+    path: str | None = None  # the file the finding names
+    reason: str = Field(min_length=1)  # the file and line that show it
+
+
 class CodeChanges(FileChanges):
-    """The coder's answer: files, and questions about tests it cannot change."""
+    """The coder's answer: files, questions about tests, and findings it shows to be wrong."""
 
     questions: list[CoderQuestion] = Field(default_factory=list)
+    disputes: list[Dispute] = Field(default_factory=list)
 
 
 class CodeIssue(FrozenModel):
@@ -237,12 +246,25 @@ def answer_questions(
     return llm.generate(system=system, user=user, output=FileChanges, tool_name=ANSWER_TOOL)
 
 
+def _disputed(disputes: Sequence[Dispute]) -> str:
+    if not disputes:
+        return ""
+    lines = "\n".join(f"- [{d.checklist_id}] {d.path or 'slice'}: {d.reason}" for d in disputes)
+    return f"## Findings the coder disputes\n\n{lines}\n\n"
+
+
 def review_code(
-    llm: LLM, *, system: str, brief: str, diff: str, gates: Sequence[str]
+    llm: LLM,
+    *,
+    system: str,
+    brief: str,
+    diff: str,
+    gates: Sequence[str],
+    disputes: Sequence[Dispute] = (),
 ) -> LLMResult[CodeReview]:
     checks = "\n".join(f"- {line}" for line in gates) or "- (no advisory)"
     user = (
-        f"{brief}\n\n## Gate advisories\n\n{checks}\n\n"
+        f"{brief}\n\n## Gate advisories\n\n{checks}\n\n{_disputed(disputes)}"
         f"## Diff of this slice\n\n<diff>\n{diff}\n</diff>"
     )
     return llm.generate(system=system, user=user, output=CodeReview, tool_name=REVIEW_TOOL)

@@ -825,6 +825,7 @@ def _green(
             problems = [*dangling_deletes(ctx, changes), *shrunk_rewrites(ctx, changes)]
         if not problems:
             _, problems = _apply(ctx, CODER, changes)
+        ctx.disputes += changes.disputes
         if not problems and not changes.questions:  # the sandbox could only say the same
             problems = [
                 f"{path} still does not exist, and the tests import {', '.join(names) or 'it'} "
@@ -945,9 +946,11 @@ def _review(
                 brief=review_brief(ctx, item),
                 diff=diff,
                 gates=tuple(advisories),
+                disputes=tuple(ctx.disputes),
             ),
         )
         if review is not None:
+            ctx.disputes.clear()
             return review
     raise _Stop(f"{item.id}: the reviewer's answer could not be read twice")
 

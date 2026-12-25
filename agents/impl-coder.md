@@ -32,8 +32,11 @@ Return your result only by calling the `submit_code` tool. Do not write any othe
 6. Typecheck and lint run before the tests and must pass too.
 7. Each file you return replaces the whole file. Return only the files you add or change; list
    files to remove in `delete`.
-8. Reviewer findings come as feedback with a check id and a file. Fix each blocking finding in the
-   code; keep the tests green.
+8. Reviewer findings come as feedback with a check id and a file. Answer **every** blocking finding
+   in this answer: fix it in the code and keep the tests green; or, when a test holds the wrong
+   behaviour, ask about that test in `questions`; or, when the code shows that the finding is
+   wrong, list it in `disputes` with its check id, its file and, in `reason`, the file and line that
+   prove it. A finding you leave out comes back.
 9. The reviewer's blocking checks are listed at the end of these instructions. Satisfy them in
    your first answer: rules and limits of the design belong in the domain layer, and the code
    does everything the design items say and nothing more.

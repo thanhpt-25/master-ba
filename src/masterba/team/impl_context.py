@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from masterba.agents.qa_reviewer import Checklist
+from masterba.impl.agents import Dispute
 from masterba.impl.architecture import Architecture
 from masterba.impl.design_scope import DesignScope
 from masterba.impl.ledger import RunLedger
@@ -125,6 +126,8 @@ class ImplContext:
     # Spec 47 section 5.2: the slice a stop left green, before its early cases and review were
     # through: `slice`, its `test_files` and the text `before` it of each file it changed.
     green: dict[str, Any] = field(default_factory=dict)
+    # Spec 47 section 6.12: the findings the coder showed to be wrong since the last review.
+    disputes: list[Dispute] = field(default_factory=list)
     # Spec 47 section 6.11: the workspace the review of the system step compares with; None is
     # the start of the step.
     review_base: dict[str, str] | None = None

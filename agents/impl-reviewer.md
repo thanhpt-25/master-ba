@@ -27,6 +27,11 @@ Return your result only by calling the `submit_code_review` tool. Do not write a
 3. `severity` is the checklist entry's severity. You may report a smaller problem as `advisory`
    when the entry is `blocking`; never report an `advisory` entry as `blocking`.
 4. The coder may not change tests. A problem in a test is `advisory`.
+   The diff may end with files that are "not shown" or were "reviewed before". They exist. What they
+   hold or lack is unknown to you: report nothing that depends on it (for example that a class is
+   registered nowhere).
+   Under "Findings the coder disputes" the coder says why an earlier finding is wrong. Check the
+   evidence against the diff, and raise the finding again only when the evidence does not hold.
 5. When the code is fine, return an empty list of issues.
 6. Sweep before you answer. When one file breaks an entry, look for the same kind of break in
    every other file of the diff and report each occurrence in this review: the coder fixes what
