@@ -7,9 +7,11 @@ import pytest
 from pydantic import BaseModel
 
 from change.test_propagate import EMPTY, TEMPLATES
+from masterba.agents import QaReport
 from masterba.change import approve_dr, new_dr, propagate_dr
-from masterba.change.conflicts import Conflict, ConflictReport, candidates
+from masterba.change.conflicts import Conflict, ConflictReport, candidates, evidence
 from masterba.change.impact import Impact
+from masterba.change.patch import PatchOp, RevisionPatch
 from masterba.llm import FakeLLM
 from masterba.models import DecisionRecord
 from masterba.models.enums import DrStatus, DrTrigger
@@ -69,7 +71,7 @@ def test_a_contradicting_document_is_revised_before_the_ones_below(chain: Projec
     dr = approved(chain)
     found = shown(chain, dr)
     basic, test = of(found, BASIC), of(found, "DOC-TEST_ST-0001")
-    llm = FakeLLM([report(quote(found, basic), quote(found, test)), *[EMPTY] * 4])
+    llm = FakeLLM([report(quote(found, basic), quote(found, test)), *[EMPTY] * 6])
     result = propagate_dr(chain, TEMPLATES, dr.id, llm)
     documents = [BASIC, "DOC-TEST_ST-0001", DETAIL, UT]
     assert result.status is DrStatus.PROPAGATED and result.left == ()
@@ -77,6 +79,39 @@ def test_a_contradicting_document_is_revised_before_the_ones_below(chain: Projec
     assert get_decision_record(chain, dr.id).affected_documents == documents
     focus = llm.calls[1].user.split("<focus_items>")[1].split("</focus_items>")[0]
     assert focus.split() == [basic]
+    # an empty patch goes back once with the quote, then the reviser's word stands
+    said = quote(found, basic).quote
+    assert f'still says "{said}"' in llm.calls[1].user
+    assert "Correct it, or when it does not contradict" in llm.calls[2].user
+    assert "<previous_patch>" not in llm.calls[3].user
+
+
+def test_a_corrected_statement_is_not_asked_about_again(chain: ProjectStore) -> None:
+    dr = approved(chain)
+    found = shown(chain, dr)
+    basic = of(found, BASIC)
+    old = json.loads(found[basic])["description"]
+    fix = PatchOp(
+        op="update",
+        item_id=basic,
+        fields={"description": "The search has a name only."},
+        reason=dr.id,
+        drops=[old],
+    )
+    patch = RevisionPatch(operations=[fix], summary="s")
+    llm = FakeLLM([report(quote(found, basic)), patch, QaReport(), EMPTY, EMPTY])
+    result = propagate_dr(chain, TEMPLATES, dr.id, llm)
+    assert [d.outcome for d in result.documents] == ["revised", "unchanged", "unchanged"]
+    assert "still says" in llm.calls[2].user  # the reviewer knows what had to change
+
+
+def test_the_evidence_starts_with_the_case_that_is_named(chain: ProjectStore) -> None:
+    above = of(shown(chain, approved(chain)), BASIC)
+    lines = [json.loads(x) for x in evidence(chain, [above], ["see TC-ST-0002。"]).splitlines()]
+    assert lines[0]["test_id"] == "TC-ST-0002" and lines[0]["steps"]
+    ids = [x["item_id"] for x in lines]
+    assert any(i.startswith(SRS) for i in ids) and above not in ids
+    assert len(ids) == len(set(ids))
 
 
 def test_no_conflict_adds_no_document(chain: ProjectStore) -> None:
@@ -118,7 +153,7 @@ def test_the_check_is_paid_for_once(chain: ProjectStore) -> None:
     script: list[BaseModel | Exception] = [report(quote(found, of(found, BASIC)))]
     with pytest.raises(AssertionError, match="no more queued"):  # stopped after the check
         propagate_dr(chain, TEMPLATES, dr.id, FakeLLM(script))
-    result = propagate_dr(chain, TEMPLATES, dr.id, FakeLLM([EMPTY] * 3))
+    result = propagate_dr(chain, TEMPLATES, dr.id, FakeLLM([EMPTY] * 4))
     assert [d.doc_id for d in result.documents] == [BASIC, DETAIL, UT]
 
 

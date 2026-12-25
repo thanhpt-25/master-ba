@@ -451,6 +451,8 @@ def test_a_decision_no_document_follows_is_carried_out_word_for_word(chain: Proj
     # both readers get the whole decision and what it was asked about
     for call in (models.fakes["reader"].calls[0], models.fakes["strong"].calls[0]):
         assert "Q-0001: which keys?" in call.user and "END" in call.user
+    stated = models.fakes["strong"].calls[0].user.split("<statements>")[1]
+    assert '"statement"' in stated and '"steps"' in stated  # the SRS and the cases in full
 
 
 def test_the_agents_own_decision_stays_its_own_when_carried_out(chain: ProjectStore) -> None:

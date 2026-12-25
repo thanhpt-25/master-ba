@@ -21,8 +21,9 @@ from masterba.change import (
     reject_dr,
     rows,
 )
+from masterba.change.patch import max_item_number
 from masterba.llm import FakeLLM
-from masterba.models import BrdContent, DecisionRecord
+from masterba.models import BrdContent, DecisionRecord, payload_items
 from masterba.models.enums import DrStatus, DrTrigger, QuestionStatus
 from masterba.questions.answer import answer_question
 from masterba.trace_store import (
@@ -322,6 +323,34 @@ def test_a_new_requirement_enters_through_a_brd_add(chain: ProjectStore) -> None
         link.from_id == "REQ-0006" and link.to_id == "DOC-BRD-0001#item.6"
         for link in get_trace_links(chain)
     )
+
+
+def test_a_document_below_a_new_item_has_to_name_it(chain: ProjectStore) -> None:
+    dr = approved(chain, "DOC-SRS-0001#item.2")
+    _, srs = get_document(chain, "DOC-SRS-0001")
+    base = next(i for i in payload_items(srs) if i.item_id.endswith("#item.2"))
+    fields = base.model_dump(mode="json", include={"derives_from", "kind", "verification_hint"})
+    text = "The system shall refuse a reset link that is older than one hour."
+    # requirement_id is an identity field of an update, but a new item states it
+    fields |= {"requirement_id": base.model_dump()["requirement_id"], "statement": text}
+    add = PatchOp(op="add", fields=fields, reason=dr.id)
+    new = "DOC-SRS-0001#item." + str(max_item_number(srs) + 1)
+    basic = get_document(chain, "DOC-BASIC_DESIGN-0001")[1]
+    item = next(i for i in payload_items(basic) if i.item_id.endswith("#item.3"))
+    named = [*item.model_dump()["realizes"], new]
+    cover = patch(update(item.item_id, realizes=named))
+    llm = FakeLLM([patch(add), qa_pass(), EMPTY, cover, qa_pass(), *[EMPTY] * 6])
+    result = propagate_dr(chain, TEMPLATES, dr.id, llm)
+    assert result.status is DrStatus.PROPAGATED
+    outcomes = {d.doc_id: d.outcome for d in result.documents}
+    assert outcomes["DOC-BASIC_DESIGN-0001"] == "revised"
+    assert text in llm.calls[2].user  # the content of the new item, not only its id
+    back = f"{new} is new above this document"
+    asked = [n for n, c in enumerate(llm.calls) if back in c.user]
+    # the Basic Design names it when asked; the ST document keeps its word the second time;
+    # the documents below the design are not asked about an SRS item
+    assert len(asked) == 2 and asked[0] == 3
+    assert outcomes["DOC-TEST_ST-0001"] == "unchanged"
 
 
 def test_only_an_approved_dr_can_be_propagated(chain: ProjectStore) -> None:

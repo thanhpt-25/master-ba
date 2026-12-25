@@ -6,7 +6,8 @@ there. One model call reads those items; code checks its quotes and adds the doc
 """
 
 import json
-from collections.abc import Sequence
+import re
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from pydantic import Field
@@ -15,11 +16,11 @@ from masterba.agents.requirements_analyst import REPO_ROOT, load_system_prompt
 from masterba.change.impact import Impact, ImpactEntry, order_documents
 from masterba.change.reviser import dr_text
 from masterba.llm import LLM
-from masterba.models import DecisionRecord, payload_items
+from masterba.models import DecisionRecord, Payload, payload_items
 from masterba.models.base import FrozenModel
 from masterba.models.entities import QuestionDraft
 from masterba.models.enums import DocLanguage, DocType, DrTrigger, ItemStatus
-from masterba.models.ids import doc_id_of
+from masterba.models.ids import TC_ID_PATTERN, doc_id_of
 from masterba.trace_store import ProjectStore, latest_documents, query_impact
 
 PROMPT_PATH = REPO_ROOT / "agents" / "conflict-checker.md"
@@ -27,6 +28,8 @@ TOOL_NAME = "submit_conflicts"
 LINK_TYPE = "contradicts"
 EXTRA = "conflicts"
 MAX_CHARS = 60_000
+EVIDENCE_CHARS = 30_000  # of statements given to a second reading
+_TC = re.compile(TC_ID_PATTERN.strip("^$"))
 _TESTS = frozenset({DocType.TEST_IT, DocType.TEST_ST, DocType.TEST_UT})
 # What the customer asked for: a decision MasterBA took alone does not rewrite it.
 _REQUIREMENTS = frozenset({DocType.BRD, DocType.SRS})
@@ -60,31 +63,64 @@ def candidates(store: ProjectStore, dr: DecisionRecord, impact: Impact) -> dict[
 
     Nearest first, at most `MAX_CHARS`; items of documents the DR revises anyway are left out.
     """
-    active = {
+    order = _around(store, _above(store, _decided_on(dr)))
+    ids = [n for n in order if doc_id_of(n) not in impact.documents or not n.startswith("DOC-")]
+    return _fitting(_active(store), ids, MAX_CHARS)
+
+
+def _active(store: ProjectStore) -> dict[str, str]:
+    """Every active item as JSON, by its id."""
+    return {
         i.item_id: json.dumps(i.model_dump(mode="json"), ensure_ascii=False)
         for _, content in latest_documents(store)
         for i in payload_items(content)
         if i.status is ItemStatus.ACTIVE
     }
+
+
+def _above(store: ProjectStore, items: Sequence[str]) -> dict[str, int]:
+    """The nodes above these items with their distance."""
     above: dict[str, int] = {}
-    for item in _decided_on(dr):
+    for item in items:
         for node in query_impact(store, item, "upstream"):
             above[node.node_id] = min(node.depth, above.get(node.node_id, node.depth))
-    order = {n: (depth, 0) for n, depth in above.items()}
-    for node_id, depth in above.items():
+    return above
+
+
+def _around(store: ProjectStore, nodes: Mapping[str, int]) -> list[str]:
+    """These nodes and the test cases that check one of them directly, nearest first."""
+    order = {n: (depth, 0) for n, depth in nodes.items()}
+    for node_id, depth in nodes.items():
         for node in query_impact(store, node_id, "downstream"):
             checks = node.depth == 1 and node.node_id.startswith("DOC-")
             if checks and _type_of(doc_id_of(node.node_id)) in _TESTS:
                 order[node.node_id] = min((depth, 1), order.get(node.node_id, (depth, 1)))
+    return sorted(order, key=lambda n: (order[n], n))
+
+
+def _fitting(active: Mapping[str, str], ids: Iterable[str], room: int) -> dict[str, str]:
     out: dict[str, str] = {}
-    room = MAX_CHARS
-    for node_id in sorted(order, key=lambda n: (order[n], n)):
+    for node_id in ids:
         text = active.get(node_id)
-        if text is None or doc_id_of(node_id) in impact.documents or len(text) > room:
+        if text is None or len(text) > room:
             continue
         room -= len(text)
         out[node_id] = text
     return out
+
+
+def evidence(store: ProjectStore, items: Sequence[str], texts: Sequence[str]) -> str:
+    """What a second reading of contradictions needs in full (spec 49 section 2.2).
+
+    The test cases the texts name, then the items above the given ones and the cases that check
+    them or the items themselves; one JSON object per line, at most `EVIDENCE_CHARS`.
+    """
+    active = _active(store)
+    named = {m for t in texts for m in _TC.findall(t)}
+    cases = [i for i, text in active.items() if json.loads(text).get("test_id") in named]
+    near = _around(store, {**_above(store, items), **dict.fromkeys(items, 0)})
+    rest = [i for i in near if i not in items]  # their own text is with the design
+    return "\n".join(_fitting(active, dict.fromkeys([*cases, *rest]), EVIDENCE_CHARS).values())
 
 
 def _strings(value: Any) -> list[str]:
@@ -116,6 +152,22 @@ def find_conflicts(llm: LLM, dr: DecisionRecord, items: dict[str, str]) -> list[
         for c in report.conflicts
         if c.item_id in items
         and any(_flat(c.quote) in _flat(s) for s in _strings(json.loads(items[c.item_id])))
+    ]
+
+
+def conflict_lines(found: Sequence[Conflict]) -> list[str]:
+    """What the reviser and its reviewer are told about the conflicts of a document."""
+    return [f'{c.item_id} still says "{c.quote}": {c.reason}' for c in found]
+
+
+def remaining(content: Payload, found: Sequence[Conflict]) -> list[Conflict]:
+    """The conflicts whose quote the document still holds in the same active item."""
+    items = {i.item_id: i for i in payload_items(content) if i.status is ItemStatus.ACTIVE}
+    return [
+        c
+        for c in found
+        if c.item_id in items
+        and any(_flat(c.quote) in _flat(s) for s in _strings(items[c.item_id].model_dump()))
     ]
 
 
@@ -157,8 +209,11 @@ __all__ = [
     "Conflict",
     "ConflictReport",
     "candidates",
+    "conflict_lines",
     "conflict_question",
+    "evidence",
     "find_conflicts",
+    "remaining",
     "split_conflicts",
     "with_conflicts",
 ]

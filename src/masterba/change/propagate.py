@@ -1,6 +1,6 @@
 """Propagation: revise the documents affected by an approved DR (spec 07 section 5)."""
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -12,8 +12,10 @@ from masterba.change.conflicts import (
 from masterba.change.conflicts import (
     Conflict,
     candidates,
+    conflict_lines,
     conflict_question,
     find_conflicts,
+    remaining,
     split_conflicts,
     with_conflicts,
 )
@@ -26,19 +28,23 @@ from masterba.change.patch import (
     RevisionPatch,
     apply_patch,
     max_item_number,
+    refs_of,
     validate_patch,
 )
 from masterba.change.reviser import CHECKLIST_STEM, dr_text, patch_view, write_patch
+from masterba.diff import ChangeType
 from masterba.llm import LLM
-from masterba.models import DecisionRecord, RequirementItem, payload_items
+from masterba.models import DecisionRecord, Payload, RequirementItem, payload_items
 from masterba.models.enums import (
     DocStatus,
+    DocType,
     DrStatus,
     DrTrigger,
     ItemStatus,
     PropagationMode,
     TeamRunStatus,
 )
+from masterba.models.ids import doc_id_of
 from masterba.pipeline.brd import next_requirement_number
 from masterba.questions.facts import attach_facts
 from masterba.questions.ledger import record_questions, record_run_questions
@@ -76,6 +82,14 @@ class DocOutcome:
 
 
 _STOPPED = ("escalated", "waiting_for_input")
+# The document whose items each document has to cover, as in the stages.
+_COVERS = {
+    DocType.BASIC_DESIGN: DocType.SRS,
+    DocType.TEST_ST: DocType.SRS,
+    DocType.DETAIL_DESIGN: DocType.BASIC_DESIGN,
+    DocType.TEST_IT: DocType.BASIC_DESIGN,
+    DocType.TEST_UT: DocType.DETAIL_DESIGN,
+}
 
 
 @dataclass(frozen=True)
@@ -179,6 +193,15 @@ def _focus(dr: DecisionRecord, impact: Impact, doc_id: str) -> list[str]:
     return list(dict.fromkeys([*own, *(e.node_id for e in impact.entries if e.doc_id == doc_id)]))
 
 
+def _uncovered(doc_type: DocType, content: Payload, added: Collection[str]) -> list[str]:
+    """The items added above this document that none of its active items names."""
+    above = _COVERS.get(doc_type)
+    if above is None:
+        return []
+    named = {r for i in payload_items(content) if i.status is ItemStatus.ACTIVE for r in refs_of(i)}
+    return [i for i in added if i.startswith(f"DOC-{above.value}-") and i not in named]
+
+
 def _empty_review() -> QaReview:
     return QaReview(QaReport(), 0, 0, 1)
 
@@ -192,6 +215,8 @@ def _revise(
     upstream: Sequence[str],
     llm: LLM,
     qa_llm: LLM | None,
+    against: Sequence[Conflict] = (),
+    added: Collection[str] = (),
 ) -> DocOutcome:
     config = get_config(store)
     language = config.document_language
@@ -215,6 +240,29 @@ def _revise(
     attach_facts(team)
     writer, reviewer = RecordingLLM(llm, team), RecordingLLM(qa_llm or llm, team)
     focus = _focus(dr, impact, doc_id)
+    upstream = [*upstream, *conflict_lines(against)]
+    asked = False
+
+    def gate(patch: RevisionPatch) -> list[str]:
+        """The patch can be applied, and what it leaves open was left on purpose."""
+        nonlocal asked
+        problems = validate_patch(content, patch, ctx, requirements)
+        if problems or asked:
+            return problems
+        revised = apply_patch(content, patch, ctx, requirements).content
+        open_points = [
+            f"{line} Correct it, or when it does not contradict {dr.id}, keep it and say why in "
+            "`summary`."
+            for line in conflict_lines(remaining(revised, against))
+        ] + [
+            f"{item} is new above this document and no item here names it. Name it in the item or "
+            "test case that covers it, add what is missing, or say in `summary` why nothing is "
+            "needed."
+            for item in _uncovered(document.type, revised, added)
+        ]
+        asked = bool(open_points)
+        return open_points
+
     upstream_text = f"{dr_text(dr)}\n\nChanges already made above this document:\n" + (
         "\n".join(upstream) or "(none)"
     )
@@ -245,7 +293,7 @@ def _revise(
             previous=previous,
             feedback=feedback,
         ),
-        gate=lambda p: validate_patch(content, p, ctx, requirements),
+        gate=gate,
         review=review_patch,
     )
     if patch is None:
@@ -302,13 +350,21 @@ def _supersede(
     render_to_project(store, doc_id, templates_root, version=version)
 
 
-def _summaries(store: ProjectStore, doc_id: str, version: int) -> list[str]:
+def _summaries(store: ProjectStore, doc_id: str, version: int) -> tuple[list[str], list[str]]:
+    """What the documents below are told about a revision, and the ids of its new items."""
     diff = diff_versions(store, doc_id, version - 1, version)
-    return [
-        f"{doc_id} v{version}: {c.item_id} {c.change_type.value}"
-        + (f" {c.field}: {c.old!r} -> {c.new!r}" if c.field else "")
-        for c in diff.changes
-    ]
+    items = {i.item_id: i for i in payload_items(get_document(store, doc_id, version)[1])}
+    lines: list[str] = []
+    added: list[str] = []
+    for c in diff.changes:
+        line = f"{doc_id} v{version}: {c.item_id} {c.change_type.value}"
+        if c.field:
+            line += f" {c.field}: {c.old!r} -> {c.new!r}"
+        elif c.change_type is ChangeType.ADDED:
+            line += f": {items[c.item_id].model_dump_json(exclude_defaults=True)}"
+            added.append(c.item_id)
+        lines.append(line)
+    return lines, added
 
 
 def _reach_conflicts(
@@ -369,18 +425,30 @@ def propagate_dr(
     check_order(store, dr)
     dr, impact, left = _reach_conflicts(store, dr, Impact.from_json(stored), llm)
     check_order(store, dr)  # the documents may be more now
+    checked = get_dr_extra(store, dr_id, CONFLICTS) or {"found": []}
+    against = [Conflict.model_validate(c) for c in checked["found"]]
     progress: dict[str, Any] = get_dr_extra(store, dr_id, "propagation") or {"documents": {}}
     done: dict[str, Any] = dict(progress["documents"])
     upstream: list[str] = []
+    added: list[str] = []
+
+    def tell(doc_id: str, version: int) -> None:
+        lines, new = _summaries(store, doc_id, version)
+        upstream.extend(lines)
+        added.extend(new)
+
     outcomes: list[DocOutcome] = []
     for doc_id in impact.documents:
         if doc_id in done:
             entry = done[doc_id]
             if entry["outcome"] == "revised":
-                upstream.extend(_summaries(store, doc_id, int(entry["version"])))
+                tell(doc_id, int(entry["version"]))
             outcomes.append(DocOutcome(doc_id, entry["outcome"], entry["version"], entry["run_id"]))
             continue
-        outcome = _revise(store, templates_root, dr, impact, doc_id, upstream, llm, qa_llm)
+        ours = [c for c in against if doc_id_of(c.item_id) == doc_id]
+        outcome = _revise(
+            store, templates_root, dr, impact, doc_id, upstream, llm, qa_llm, ours, added
+        )
         outcomes.append(outcome)
         if outcome.outcome in _STOPPED:
             return PropagationResult(dr_id, dr.status, tuple(outcomes), left)
@@ -397,6 +465,6 @@ def propagate_dr(
             f"dr({store.project_id}): propagate {dr_id} {doc_id}",
         )
         if outcome.outcome == "revised" and outcome.version is not None:
-            upstream.extend(_summaries(store, doc_id, outcome.version))
+            tell(doc_id, outcome.version)
     final = mark_propagated(store, dr)
     return PropagationResult(dr_id, final.status, tuple(outcomes), left)

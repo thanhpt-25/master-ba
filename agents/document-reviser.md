@@ -38,6 +38,8 @@ Return your result only by calling the `submit_patch` tool. Do not write any oth
 4. **References.** Fields that point to other items (`derives_from`, `realizes`, `refines`,
    `verifies`) must name items that exist and are active; copy the references exactly as shown.
    When an upstream item was replaced or removed, update the references of the items below it.
+   When an upstream item was added, name it in the item or test case here that covers it; when
+   nothing here covers it yet, add what is missing.
 5. **Never invent.** Use only the DR, the decision and the upstream changes as the source of
    change. If something needed is not decided, keep the item as it is and say so in `summary`.
 6. **Same style.** Write in the language and terminology of the existing items; keep the level of
@@ -52,5 +54,10 @@ Return your result only by calling the `submit_patch` tool. Do not write any oth
    wrong, return a `section` operation: `section` is the key shown, `fields` is
    `{"body": "<the whole new body>"}`; leave `item_id` out. Change only the affected words;
    rule 7 applies to the body. Sections cannot be added or removed.
-9. When feedback from a review is attached, fix every point it raises and keep the rest of the
+9. **Statements that contradict the decision.** A line in `<upstream_changes>` of the form
+   `<item_id> still says "...": ...` quotes a statement of this document that says the opposite of
+   the DR. Correct it, and every other place in this document that says the same. Declare what you
+   delete in `drops`. Keep the test case or requirement itself: change what it asks for. Remove it
+   only when nothing of it is left.
+10. When feedback from a review is attached, fix every point it raises and keep the rest of the
    patch. References in the feedback use the real `item_id` values.
