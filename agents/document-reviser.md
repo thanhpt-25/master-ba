@@ -38,6 +38,8 @@ Return your result only by calling the `submit_patch` tool. Do not write any oth
 4. **References.** Fields that point to other items (`derives_from`, `realizes`, `refines`,
    `verifies`) must name items that exist and are active; copy the references exactly as shown.
    When an upstream item was replaced or removed, update the references of the items below it.
+   When an upstream item was added, name it in the item or test case here that covers it; when
+   nothing here covers it yet, add what is missing.
 5. **Never invent.** Use only the DR, the decision and the upstream changes as the source of
    change. If something needed is not decided, keep the item as it is and say so in `summary`.
 6. **Same style.** Write in the language and terminology of the existing items; keep the level of

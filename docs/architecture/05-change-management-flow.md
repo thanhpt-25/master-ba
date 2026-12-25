@@ -82,7 +82,10 @@ A decision taken in a lower document can contradict the item above it, where no 
 leads. When propagation starts, the `conflict-checker` agent therefore reads the items above the
 DR and the test cases that check them; a document with a statement that says the opposite is
 added to the list (spec 49 section 2). A decision MasterBA took alone does not rewrite the BRD or
-the SRS: that conflict becomes a customer question.
+the SRS: that conflict becomes a customer question. The reviser is told the quote, and code sends its
+patch back once while the quote is still there. In the same way a document goes back once when a
+document above it got a new item that nothing in it names; the documents below are told the content
+of new items, not only their ids.
 
 A decision that names no item (an answer to a question without references) reaches no document at
 all. Before any code is written, the design readiness review compares every decision in force with
