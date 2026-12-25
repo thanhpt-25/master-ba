@@ -95,6 +95,16 @@ class SystemRules(FrozenModel):
     api_url: str = "http://127.0.0.1:3000"
 
 
+class MigrationRules(FrozenModel):
+    """How the sandbox writes the database migrations of a finished system (spec 50 section 3)."""
+
+    command: str = Field(min_length=1)
+    folder: str = Field(min_length=1)
+    files: str = Field(min_length=1)
+    # A workspace without this file was made before the stack had migrations: it gets none.
+    needs: str = Field(min_length=1)
+
+
 class StackProfile(FrozenModel):
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,39}$")
     title: str = Field(min_length=1)
@@ -113,6 +123,7 @@ class StackProfile(FrozenModel):
     coverage_layers: list[Layer] = Field(default_factory=lambda: [Layer.DOMAIN, Layer.APPLICATION])
     workspace: WorkspaceRules = Field(default_factory=WorkspaceRules)
     system: SystemRules = Field(default_factory=SystemRules)
+    migrations: MigrationRules | None = None
 
     @model_validator(mode="after")
     def _rules(self) -> Self:

@@ -107,6 +107,7 @@ def test_a_fake_run_goes_red_then_green_per_slice_and_commits(
         SandboxStep.TYPECHECK,
         SandboxStep.TEST_IT,
         SandboxStep.TEST_ST,
+        SandboxStep.MIGRATION,
     ]
     assert result.system["results"] == {tc: "passed" for tc in [*IT_IDS, *ST_IDS]}
     assert result.system["fix_attempts"] == 0

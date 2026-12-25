@@ -39,6 +39,40 @@
       "title": "LayerRule",
       "type": "object"
     },
+    "MigrationRules": {
+      "additionalProperties": false,
+      "description": "How the sandbox writes the database migrations of a finished system (spec 50 section 3).",
+      "properties": {
+        "command": {
+          "minLength": 1,
+          "title": "Command",
+          "type": "string"
+        },
+        "files": {
+          "minLength": 1,
+          "title": "Files",
+          "type": "string"
+        },
+        "folder": {
+          "minLength": 1,
+          "title": "Folder",
+          "type": "string"
+        },
+        "needs": {
+          "minLength": 1,
+          "title": "Needs",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "folder",
+        "files",
+        "needs"
+      ],
+      "title": "MigrationRules",
+      "type": "object"
+    },
     "StackOption": {
       "additionalProperties": false,
       "description": "A choice the UI shows (frontend `react | none`); the first value is the default.",
@@ -287,6 +321,17 @@
       },
       "title": "Layers",
       "type": "object"
+    },
+    "migrations": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MigrationRules"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "options": {
       "additionalProperties": {

@@ -17,7 +17,7 @@ RUN-0025, stack `nestjs-react`, on a copy of PRJ-001 ("HRM"). **Status: `done`**
 
 ## The built system in use
 
-It was started with Docker Compose and used with one account per role. Sign-in, rights per role, the internal-network check, times in Japanese time and the log of a refused update work as designed. What using it showed, not fixed yet:
+It was started with Docker Compose and used with one account per role. Sign-in, rights per role, the internal-network check, times in Japanese time and the log of a refused update work as designed. What using it showed (at the time of the run; findings 1 to 4 and the menu of 5 are fixed by spec 49, the codes of 5 and finding 6 by spec 50):
 
 | # | Finding | Where the cause is |
 |---|---|---|

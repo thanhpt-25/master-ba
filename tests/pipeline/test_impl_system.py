@@ -82,7 +82,15 @@ def test_a_failing_it_case_goes_to_the_coder_until_it_and_st_pass(chain: Project
     assert result.system["fix_attempts"] == 1
     assert result.system["results"]["TC-IT-0001"] == "passed"
     steps = [step for _, step, _ in sandbox.calls][15:]
-    assert steps == [SandboxStep.TYPECHECK, IT, ST, *[c.step for c in green(1, 2, 3)], IT, ST]
+    assert steps == [
+        SandboxStep.TYPECHECK,
+        IT,
+        ST,
+        *[c.step for c in green(1, 2, 3)],
+        IT,
+        ST,
+        SandboxStep.MIGRATION,
+    ]
     brief = models.fakes["std"].calls[3].user
     assert "## System step" in brief and "TC-IT-0001 [IT]" in brief
     assert "Cases failed: TC-IT-0001 (failed)" in brief
@@ -109,7 +117,7 @@ def test_without_a_frontend_there_is_no_st_step(chain: ProjectStore) -> None:
     choice = StackChoice(profile="nestjs-react", options={"frontend": "none"})
     result = run_impl(chain, models.picker(), sandbox, stack=choice)
     assert result.status is TeamRunStatus.DONE, result.escalations
-    assert [step for _, step, _ in sandbox.calls][-1] is IT
+    assert [step for _, step, _ in sandbox.calls][-2:] == [IT, SandboxStep.MIGRATION]
     assert ST not in [step for _, step, _ in sandbox.calls]
     assert "frontend/src/App.tsx" not in models.fakes["light"].calls[0].user.split("## File")[-1]
     assert "frontend/src/ui/Field.tsx" not in models.fakes["std"].calls[0].user.split("## File")[-1]
@@ -210,7 +218,12 @@ def test_a_system_step_that_stays_red_escalates_and_resumes_without_the_slices(
     again.add(*system_green())
     second = run_impl(chain, models.picker(), again, resume=Resume(first.run_id))
     assert second.status is TeamRunStatus.DONE, second.escalations
-    assert [step for _, step, _ in again.calls] == [SandboxStep.TYPECHECK, IT, ST]
+    assert [step for _, step, _ in again.calls] == [
+        SandboxStep.TYPECHECK,
+        IT,
+        ST,
+        SandboxStep.MIGRATION,
+    ]
     assert models.fakes["light"].calls == []  # the valid ST suite is not rewritten (10.13)
     summary = json.loads((chain.path / "runs" / first.run_id / "team-summary.json").read_text())
     assert summary["status"] == "done"
@@ -486,7 +499,12 @@ def test_a_finished_run_reopens_its_system_step_and_sweeps_the_access_code(
         chain, models.picker(), again, resume=Resume(first.run_id, reopen_system=True)
     )
     assert second.status is TeamRunStatus.DONE, second.escalations
-    assert [step for _, step, _ in again.calls] == [SandboxStep.TYPECHECK, IT, ST]
+    assert [step for _, step, _ in again.calls] == [
+        SandboxStep.TYPECHECK,
+        IT,
+        ST,
+        SandboxStep.MIGRATION,
+    ]
     assert "Access sweep" in models.fakes["strong"].calls[-1].user
     stopped = FakeSandbox()
     with pytest.raises(ResumeError, match="does not exist"):

@@ -32,6 +32,8 @@ class SandboxStep(StrEnum):
     TEST_IT = "test_it"
     TEST_ST = "test_st"
     COVERAGE = "coverage"
+    # `[migrations]` of the profile, not one of its `commands` (spec 50 section 3).
+    MIGRATION = "migration"
 
 
 class Network(StrEnum):
@@ -94,6 +96,8 @@ class SandboxResult:
     stderr: str = ""
     # The UTC time the step's clock started at, when it was moved (spec 45 section 6).
     clock: str | None = None
+    # The migration files after the MIGRATION step: path in the workspace -> text (spec 50).
+    files: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def passed(self) -> bool:

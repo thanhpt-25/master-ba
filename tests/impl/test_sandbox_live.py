@@ -5,6 +5,7 @@ no network, no host paths, no MasterBA environment, and a time limit.
 """
 
 import os
+import shlex
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from implhelpers import ENV, IT_IDS, SLICE_TESTS, ST_IDS, Reader, Scout, demo_ar
 from masterba.impl import Limits, SandboxStep, load_profile
 from masterba.impl.agents import CodeChanges, CodeReview, FileChanges, FileWrite
 from masterba.impl.docker_sandbox import DockerEngine, DockerSandbox, ensure_image
+from masterba.impl.sandbox import SandboxResult
 from masterba.impl.stack import STACKS_DIR
 from masterba.impl.tiers import ModelPicker
 from masterba.impl.workspace import copy_scaffold
@@ -213,6 +215,11 @@ def test_the_team_loop_goes_red_then_green_in_the_real_sandbox(
     assert result.system["fix_attempts"] == 0
     units = {u.path for u in get_code_index(chain).units}
     assert any(p.endswith(("slice3.service.ts", "slice3.py")) for p in units)
+    # Spec 50 section 3: the finished system carries the migration that creates its tables.
+    rules = load_profile(STACKS_DIR, profile_id).migrations
+    assert rules is not None
+    migrations = list((chain.path / "code/workspace" / rules.folder).glob(rules.files))
+    assert len(migrations) == 1 and "users" in migrations[0].read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("profile_id", ["nestjs-react", "fastapi-react"])
@@ -275,3 +282,153 @@ def test_a_step_runs_only_the_selected_cases(profile_id: str, tmp_path: Path) ->
         assert result.passed, f"{step}: {result.result_error}\n{output}"
         ran = {tc for tc, r in result.results_by_tc().items() if r is TestResult.PASSED}
         assert ran == {case}, output
+
+
+# An entity of a finished system, version by version (spec 50 section 3): a table, then a longer
+# name with one more column, then a column less.
+_NEST_ENTITY = """// @trace scaffold
+import {{ Column, Entity, PrimaryColumn }} from 'typeorm';
+
+@Entity({{ name: 'departments' }})
+export class DepartmentRecord {{
+  @PrimaryColumn({{ type: 'char', length: 6 }})
+  code!: string;
+
+  @Column({{ type: 'varchar', length: {size}, unique: true }})
+  name!: string;
+{more}}}
+"""
+_FASTAPI_ENTITY = """
+
+class DepartmentRecord(Base):
+    __tablename__ = "departments"
+    code: Mapped[str] = mapped_column(String(6), primary_key=True)
+    name: Mapped[str] = mapped_column(String({size}), unique=True)
+{more}"""
+_NOTE = {
+    "nestjs-react": "\n  @Column({ type: 'text', nullable: true })\n  note!: string | null;\n",
+    "fastapi-react": "    note: Mapped[str | None] = mapped_column(String(10))\n",
+}
+_NEST_MODULE = "backend/src/identity/interface/identity.module.ts"
+_FASTAPI_ORM = "backend/app/identity/infrastructure/orm.py"
+
+
+def _with_department(profile_id: str, workspace: Path, size: int, note: bool) -> None:
+    scaffold = STACKS_DIR / profile_id / "scaffold"
+    more = _NOTE[profile_id] if note else ""
+    if profile_id == "nestjs-react":
+        entity = "backend/src/identity/infrastructure/department.orm-entity.ts"
+        text = _NEST_ENTITY.format(size=size, more=more)
+        (workspace / entity).write_text(text, encoding="utf-8")
+        module = (scaffold / _NEST_MODULE).read_text(encoding="utf-8")
+        module = module.replace("forFeature([", "forFeature([DepartmentRecord, ").replace(
+            "// @trace scaffold:identity\n",
+            "// @trace scaffold:identity\n"
+            "import { DepartmentRecord } from '../infrastructure/department.orm-entity';\n",
+        )
+        assert module.count("DepartmentRecord") == 2
+        (workspace / _NEST_MODULE).write_text(module, encoding="utf-8")
+    else:
+        orm = (scaffold / _FASTAPI_ORM).read_text(encoding="utf-8")
+        text = orm + _FASTAPI_ENTITY.format(size=size, more=more)
+        (workspace / _FASTAPI_ORM).write_text(text, encoding="utf-8")
+
+
+# Starts the application on a database that an earlier version of it filled.
+_UPGRADE = {
+    "nestjs-react": (
+        "cd backend && rm -rf /tmp/later && mkdir /tmp/later && "
+        "for f in $(ls migrations/*.js | tail -n +{keep}); do mv $f /tmp/later/; done && "
+        'npm run --silent build && node -e "$START" && node -e "$FILL" && '
+        "mv /tmp/later/* migrations/ && {then}"
+    ),
+    "fastapi-react": (
+        "cd backend && mkdir /tmp/later && "
+        "for f in $(ls migrations/versions/*.py | tail -n +{keep}); do mv $f /tmp/later/; done && "
+        'python -c "$START" && python -c "$FILL" && '
+        "mv /tmp/later/* migrations/versions/ && {then}"
+    ),
+}
+_ROW = "INSERT INTO departments (code, name, note) VALUES ('D00001', 'sales', 'x')"
+_SHOW = "SELECT name FROM departments"
+_CODE = {
+    "nestjs-react": {
+        "START": "process.env.DB_SYNC='false';const {NestFactory}=require('@nestjs/core');"
+        "const {AppModule}=require('./dist/app.module');"
+        "NestFactory.create(AppModule,{logger:['error'],abortOnError:false})"
+        ".then(async a=>{await a.init();await a.close();process.exit(0)})"
+        ".catch(e=>{console.error(e.message);process.exit(1)})",
+        "SQL": "const {Client}=require('pg');const c=new Client(process.env.DATABASE_URL);"
+        "c.connect().then(()=>c.query(process.env.QUERY)).then(r=>{"
+        "console.log(JSON.stringify(r.rows));process.exit(0)})"
+        ".catch(e=>{console.error(e.message);process.exit(1)})",
+    },
+    "fastapi-react": {
+        "START": "import os;os.environ['DB_SYNC']='false'\n"
+        "from fastapi.testclient import TestClient\nfrom app.main import create_app\n"
+        "with TestClient(create_app()): pass",
+        "SQL": "import os,psycopg\n"
+        "u=os.environ['DATABASE_URL'].replace('+psycopg','')\n"
+        "with psycopg.connect(u) as c:\n r=c.execute(os.environ['QUERY'])\n"
+        " print(r.fetchall() if r.description else [])",
+    },
+}
+
+
+def _upgrade(profile_id: str, workspace: Path, keep: int, allow: bool = False) -> SandboxResult:
+    """Fill the database with the first `keep` migrations, then start the present version."""
+    sandbox = _sandbox(profile_id)
+    run = "node -e" if profile_id == "nestjs-react" else "python -c"
+    code = _CODE[profile_id]
+    option = "PGOPTIONS='-c app.allow_data_loss=true' " if allow else ""
+    then = f'{option}{run} "$START" && QUERY="{_SHOW}" {run} "$SQL"'
+    script = (
+        _UPGRADE[profile_id]
+        .replace("{keep}", str(keep + 1))
+        .replace("{then}", then)
+        .replace(f'{run} "$FILL"', f'QUERY="{_ROW}" {run} "$SQL"')
+    )
+    names = "\n".join(f"{k}={shlex.quote(v)}; export {k}" for k, v in code.items())
+    rules = sandbox.profile.migrations
+    assert rules is not None
+    command = rules.model_copy(update={"command": f"{names}\n{script}"})
+    sandbox.profile = sandbox.profile.model_copy(update={"migrations": command})
+    return sandbox.run(workspace, SandboxStep.MIGRATION, Limits())
+
+
+@pytest.mark.parametrize("profile_id", ["nestjs-react", "fastapi-react"])
+def test_a_finished_system_gets_migrations_that_keep_its_data(
+    profile_id: str, tmp_path: Path
+) -> None:
+    """Spec 50 section 4, criteria 2 and 3, on a real PostgreSQL."""
+    workspace = tmp_path / "workspace"
+    copy_scaffold(STACKS_DIR / profile_id, workspace)
+    sandbox = _sandbox(profile_id)
+
+    def generate(size: int, note: bool) -> str:
+        """The text of the one new migration for this version of the entity ("" for none)."""
+        _with_department(profile_id, workspace, size, note)
+        result = sandbox.run(workspace, SandboxStep.MIGRATION, Limits())
+        assert result.passed, f"{result.stdout[-3000:]}\n{result.stderr[-3000:]}"
+        new = {p: t for p, t in result.files.items() if not (workspace / p).exists()}
+        for path, text in new.items():
+            (workspace / path).write_text(text, encoding="utf-8")
+        assert len(new) <= 1
+        return "".join(new.values())
+
+    first = generate(30, True)
+    assert "users" in first and "departments" in first and "@data-loss" not in first
+    assert generate(30, True) == ""
+
+    longer = generate(50, True)
+    assert "TYPE" in longer or "alter_column" in longer
+    assert "users" not in longer and "@data-loss" not in longer
+    kept = _upgrade(profile_id, workspace, keep=1)
+    assert kept.passed and "sales" in kept.stdout, f"{kept.stdout}\n{kept.stderr}"
+
+    assert "@data-loss departments.note" in generate(50, False)
+    stopped = _upgrade(profile_id, workspace, keep=2)
+    assert not stopped.passed
+    assert "departments.note" in stopped.stdout + stopped.stderr
+    allowed = _upgrade(profile_id, workspace, keep=2, allow=True)
+    assert allowed.passed and "sales" in allowed.stdout, f"{allowed.stdout}\n{allowed.stderr}"

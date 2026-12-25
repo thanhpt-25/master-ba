@@ -18,6 +18,12 @@ _STYLE_ATTR = re.compile(r"\bstyle\s*=\s*[{\"']")
 _RAW = re.compile(r"<(table|button|input|select|textarea)\b([^>]*)")
 _COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(")
 _FETCH = re.compile(r"\bfetch\(|\bapi\.|\buseEffect\(|\buseQuery\(")
+# A column of a `Table`: its key, its header and, when it has one, how it shows a row.
+_COLUMN = re.compile(
+    r"\bkey:\s*['\"](\w+(?:Code|Id))['\"]\s*,\s*header:\s*['\"]([^'\"]*)['\"]"
+    r"(?:\s*,\s*render:\s*\([^)]*\)\s*=>\s*([^,}\n]+))?"
+)
+_SAYS_CODE = re.compile(r"コード|番号|ID|ＩＤ|No\b|№|\bcode\b|\bid\b", re.IGNORECASE)
 _FEEDBACK = ("Spinner", "Notice", "EmptyState", "Table")
 
 
@@ -59,6 +65,15 @@ def _check_tsx(path: str, text: str, report: GateReport) -> None:
                 )
         if _COLOUR.search(line):
             report.problems.append(f"{where}: a colour literal; use a token (var(--color-*))")
+    for match in _COLUMN.finditer(text):
+        key, header, shown = match.groups()
+        raw = shown is None or re.fullmatch(rf"\w+\.{key}(\s*\?\?.*)?", shown.strip())
+        if raw and not _SAYS_CODE.search(header):
+            number = text.count("\n", 0, match.start()) + 1
+            report.advisories.append(
+                f"{path}:{number}: the column {header} shows `{key}` as it is; show the name, "
+                "unless the design asks for the code (UI-07)"
+            )
     if path.endswith(SCREEN_SUFFIXES):
         if not _kit_imports(text):
             report.advisories.append(f"{path}: a screen that uses no part of the design kit")

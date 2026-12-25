@@ -1,4 +1,5 @@
 # Every installed package, pinned (pip freeze); the image installs with these constraints.
+alembic==1.20.1
 annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0
@@ -13,6 +14,8 @@ httpx2==2.18.1
 idna==3.22
 iniconfig==2.3.1
 librt==0.17.0
+Mako==1.4.3
+MarkupSafe==3.0.4
 mypy==2.4.1
 mypy_extensions==1.2.0
 opentelemetry-api==1.46.1

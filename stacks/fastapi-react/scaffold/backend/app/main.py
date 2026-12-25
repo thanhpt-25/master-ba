@@ -13,7 +13,8 @@ from app.identity.infrastructure.jwt_tokens import JwtTokenIssuer
 from app.identity.infrastructure.sqlalchemy_user_repository import SqlAlchemyUserRepository
 from app.identity.interface import api as identity_api
 from app.identity.interface.auth import current_user
-from app.shared.infrastructure.db import Base, make_engine, make_sessions, session_scope
+from app.shared.infrastructure.db import make_engine, make_sessions, session_scope
+from app.shared.infrastructure.schema import prepare_schema
 
 
 def create_app(database_url: str | None = None, jwt_secret: str | None = None) -> FastAPI:
@@ -23,9 +24,7 @@ def create_app(database_url: str | None = None, jwt_secret: str | None = None) -
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        # The scaffold creates tables from the models; a real release adds migrations.
-        if os.environ.get("DB_SYNC", "true") != "false":
-            Base.metadata.create_all(engine)
+        prepare_schema(engine)
         login_id, password = os.environ.get("ADMIN_LOGIN_ID"), os.environ.get("ADMIN_PASSWORD")
         if login_id and password:
             for session in session_scope(sessions):

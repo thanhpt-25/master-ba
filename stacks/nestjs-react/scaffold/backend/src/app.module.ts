@@ -3,18 +3,11 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { HealthController } from './health/health.controller';
 import { IdentityModule } from './identity/interface/identity.module';
+import { databaseOptions } from './shared/infrastructure/database';
 
 @Module({
   imports: [
-    TypeOrmModule.forRootAsync({
-      useFactory: () => ({
-        type: 'postgres',
-        url: process.env.DATABASE_URL,
-        autoLoadEntities: true,
-        // The scaffold creates tables from the entities; a real release adds migrations.
-        synchronize: process.env.DB_SYNC !== 'false',
-      }),
-    }),
+    TypeOrmModule.forRootAsync({ useFactory: () => databaseOptions() }),
     IdentityModule,
   ],
   controllers: [HealthController],

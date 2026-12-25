@@ -10,7 +10,8 @@
     "lint": "eslint src test",
     "test:unit": "JEST_JUNIT_OUTPUT_NAME=backend-unit.xml jest --selectProjects unit",
     "test:it": "JEST_JUNIT_OUTPUT_NAME=backend-it.xml jest --selectProjects it --runInBand",
-    "coverage": "JEST_JUNIT_OUTPUT_NAME=backend-unit.xml jest --selectProjects unit --coverage"
+    "coverage": "JEST_JUNIT_OUTPUT_NAME=backend-unit.xml jest --selectProjects unit --coverage",
+    "migration:generate": "npm run --silent build && node scripts/generate-migration.js"
   },
   "dependencies": {
     "@nestjs/common": "11.2.12",

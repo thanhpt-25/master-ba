@@ -417,3 +417,24 @@ def test_every_key_the_app_reads_gets_a_random_test_value(workspace: Path) -> No
     env = dict(e.split("=", 1) for e in engine.config["Env"])
     assert len(env["EMPLOYEE_LOOKUP_API_KEY"]) == 64 and len(env["MAIL_TOKEN"]) == 64
     assert env["JWT_SECRET"] != env["MAIL_TOKEN"] and "PORT" not in env
+
+
+def test_the_docker_step_has_a_database_and_brings_only_migration_files_back(
+    tmp_path: Path,
+) -> None:
+    """Spec 50 section 3.2."""
+    folder = "backend/migrations"
+    engine = FakeEngine(
+        files={
+            f"{folder}/1-schema.js": "one",
+            f"{folder}/README.md": "no",
+            f"{folder}/deep/2-schema.js": "no",
+        }
+    )
+    sandbox = DockerSandbox(load_profile(STACKS_DIR, "nestjs-react"), "image", engine)
+    result = sandbox.run(tmp_path, SandboxStep.MIGRATION, Limits())
+    assert result.passed and result.files == {f"{folder}/1-schema.js": "one"}
+    command = engine.config["Cmd"][0]
+    assert "db:5432" in command and "migration:generate" in command
+    engine.code = 1
+    assert sandbox.run(tmp_path, SandboxStep.MIGRATION, Limits()).files == {}
