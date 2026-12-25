@@ -51,7 +51,8 @@ settle, and say where.
 A gap "decision in force not carried out" names a decision that was already made. Do not decide it
 again. Set `gap` to true when the text it names really says the opposite of that decision and no
 newer decision changed it; the words of that decision are then carried out, not yours. Set `gap` to
-false when the text agrees with it, is only less detailed, or follows a newer decision.
+false when the text agrees with it, is only less detailed, or follows a newer decision. The full
+text of the requirements and test cases around it is between `<statements>` tags.
 
 For the first account of a role, prefer start data created by the system itself, with its password
 read from a named environment value, over any wider permission.

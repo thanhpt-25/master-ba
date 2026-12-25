@@ -1261,12 +1261,20 @@ def _settle_readiness(
             limit = get_config(store).autonomous_dr_limit
             return f"the limit of {limit} decision(s) of the decision agent was reached", []
         inputs = load_inputs(store)
+        documents = documents_view(inputs, design_lines(inputs))
+        against = [g for g in result.gaps if g.decision]
+        if against:
+            from masterba.change.conflicts import evidence  # change imports pipeline
+
+            items = list(dict.fromkeys(i for g in against for i in g.items))
+            stated = evidence(store, items, [g.text for g in against])
+            documents += f"\n\n<statements>\n{stated}\n</statements>"
         try:
             settled, problem = settle(
                 decision_ledger(store, result.run_id),
                 picker,
                 result.gaps,
-                documents=documents_view(inputs, design_lines(inputs)),
+                documents=documents,
                 decisions=full_decisions(store),
                 known=_decidable(store),
             )

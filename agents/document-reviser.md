@@ -52,5 +52,10 @@ Return your result only by calling the `submit_patch` tool. Do not write any oth
    wrong, return a `section` operation: `section` is the key shown, `fields` is
    `{"body": "<the whole new body>"}`; leave `item_id` out. Change only the affected words;
    rule 7 applies to the body. Sections cannot be added or removed.
-9. When feedback from a review is attached, fix every point it raises and keep the rest of the
+9. **Statements that contradict the decision.** A line in `<upstream_changes>` of the form
+   `<item_id> still says "...": ...` quotes a statement of this document that says the opposite of
+   the DR. Correct it, and every other place in this document that says the same. Declare what you
+   delete in `drops`. Keep the test case or requirement itself: change what it asks for. Remove it
+   only when nothing of it is left.
+10. When feedback from a review is attached, fix every point it raises and keep the rest of the
    patch. References in the feedback use the real `item_id` values.

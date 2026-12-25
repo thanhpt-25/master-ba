@@ -12,8 +12,10 @@ from masterba.change.conflicts import (
 from masterba.change.conflicts import (
     Conflict,
     candidates,
+    conflict_lines,
     conflict_question,
     find_conflicts,
+    remaining,
     split_conflicts,
     with_conflicts,
 )
@@ -39,6 +41,7 @@ from masterba.models.enums import (
     PropagationMode,
     TeamRunStatus,
 )
+from masterba.models.ids import doc_id_of
 from masterba.pipeline.brd import next_requirement_number
 from masterba.questions.facts import attach_facts
 from masterba.questions.ledger import record_questions, record_run_questions
@@ -192,6 +195,7 @@ def _revise(
     upstream: Sequence[str],
     llm: LLM,
     qa_llm: LLM | None,
+    against: Sequence[Conflict] = (),
 ) -> DocOutcome:
     config = get_config(store)
     language = config.document_language
@@ -215,6 +219,23 @@ def _revise(
     attach_facts(team)
     writer, reviewer = RecordingLLM(llm, team), RecordingLLM(qa_llm or llm, team)
     focus = _focus(dr, impact, doc_id)
+    upstream = [*upstream, *conflict_lines(against)]
+    asked = False
+
+    def gate(patch: RevisionPatch) -> list[str]:
+        """The patch can be applied, and a conflict it leaves was left on purpose."""
+        nonlocal asked
+        problems = validate_patch(content, patch, ctx, requirements)
+        if problems or asked:
+            return problems
+        left = remaining(apply_patch(content, patch, ctx, requirements).content, against)
+        asked = bool(left)
+        return [
+            f"{line} Correct it, or when it does not contradict {dr.id}, keep it and say why in "
+            "`summary`."
+            for line in conflict_lines(left)
+        ]
+
     upstream_text = f"{dr_text(dr)}\n\nChanges already made above this document:\n" + (
         "\n".join(upstream) or "(none)"
     )
@@ -245,7 +266,7 @@ def _revise(
             previous=previous,
             feedback=feedback,
         ),
-        gate=lambda p: validate_patch(content, p, ctx, requirements),
+        gate=gate,
         review=review_patch,
     )
     if patch is None:
@@ -369,6 +390,8 @@ def propagate_dr(
     check_order(store, dr)
     dr, impact, left = _reach_conflicts(store, dr, Impact.from_json(stored), llm)
     check_order(store, dr)  # the documents may be more now
+    checked = get_dr_extra(store, dr_id, CONFLICTS) or {"found": []}
+    against = [Conflict.model_validate(c) for c in checked["found"]]
     progress: dict[str, Any] = get_dr_extra(store, dr_id, "propagation") or {"documents": {}}
     done: dict[str, Any] = dict(progress["documents"])
     upstream: list[str] = []
@@ -380,7 +403,8 @@ def propagate_dr(
                 upstream.extend(_summaries(store, doc_id, int(entry["version"])))
             outcomes.append(DocOutcome(doc_id, entry["outcome"], entry["version"], entry["run_id"]))
             continue
-        outcome = _revise(store, templates_root, dr, impact, doc_id, upstream, llm, qa_llm)
+        ours = [c for c in against if doc_id_of(c.item_id) == doc_id]
+        outcome = _revise(store, templates_root, dr, impact, doc_id, upstream, llm, qa_llm, ours)
         outcomes.append(outcome)
         if outcome.outcome in _STOPPED:
             return PropagationResult(dr_id, dr.status, tuple(outcomes), left)
