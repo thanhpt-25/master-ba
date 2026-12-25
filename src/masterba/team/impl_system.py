@@ -63,6 +63,7 @@ from masterba.team.impl_briefs import (
     _test_layer,
     _traced,
     _under,
+    account_keys,
     api_key_names,
     case_line,
     compile_brief,
@@ -392,7 +393,7 @@ def _e2e_problems(ctx: ImplContext, changes: FileChanges) -> list[str]:
         if not _under(root, path) or not path.endswith(".ts"):
             problems.append(f"{path}: write only {root}/*.ts files")
     allowed = set(ctx.profile.workspace.e2e_env) | set(
-        account_names(ctx.workspace, workspace_files(ctx.workspace))  # spec 44 10.44
+        account_keys(ctx)  # spec 44 10.44
     )
     allowed |= set(api_key_names(ctx))
     known = app_routes(ctx.workspace, ctx.profile, workspace_files(ctx.workspace))

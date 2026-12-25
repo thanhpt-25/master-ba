@@ -12,7 +12,7 @@ from functools import partial
 
 from masterba.impl.agents import CoderQuestion
 from masterba.impl.code_gates import hashes, snapshot
-from masterba.impl.docker_sandbox import SandboxUnavailableError
+from masterba.impl.docker_sandbox import SandboxUnavailableError, unset_settings
 from masterba.impl.paths import layer_of
 from masterba.impl.sandbox import SandboxStep, cut, tc_ids_in
 from masterba.impl.test_accounts import refused
@@ -153,16 +153,33 @@ def _fix(ctx: ImplContext, work: _Work, feedback: list[str]) -> bool:
     return True
 
 
+def _unset_note(names: Sequence[str]) -> str:
+    return (
+        f"The system was started without a value for {', '.join(names)}. The test environment "
+        "sets a setting of the design to the value .env.example gives it; compose.yaml is not "
+        "used there. Give it a working example value in .env.example (never a real secret), and "
+        "add no default to the code that the design does not name."
+    )
+
+
 def _prove(
     ctx: ImplContext, work: _Work, step: SandboxStep, ids: Sequence[str], *, asks: int, fixes: int
 ) -> tuple[list[str], dict[str, str]]:
     """Run `ids` and fix what fails, the e2e writer and the coder in turn; what still fails."""
     writer = asks > 0
+    told: list[str] = []
     while True:
         left, text, messages = _failing(ctx, step, ids)
         if not left or not fixes:
             return left, messages
         feedback = [text]
+        # Spec 47 6.15: neither the test nor a second turn of the coder gives a setting its value.
+        if unset := unset_settings(ctx.workspace, ctx.profile, text):
+            note = _unset_note(unset)
+            if unset == told:
+                return left, {tc: f"{note} {messages.get(tc, '')}".strip() for tc in left}
+            told, writer = unset, False
+            feedback.insert(0, note)
         if writer and asks:
             asks, writer = asks - 1, False
             note, changed = _ask_writer(ctx, work, left, text)

@@ -4,6 +4,8 @@ from masterba.impl.test_accounts import (
     account_names,
     account_password,
     account_values,
+    person_names,
+    person_values,
     provisioning_gap,
 )
 
@@ -58,3 +60,14 @@ def test_a_generated_password_meets_a_password_rule_of_the_design() -> None:
     assert len(password) == 16 and password != account_password()
     kinds = (str.isupper, str.islower, str.isdigit, lambda c: not c.isalnum())
     assert all(any(kind(c) for c in password) for kind in kinds)
+
+
+def test_only_a_whole_account_gets_the_settings_of_its_person() -> None:
+    """Spec 47 6.15."""
+    accounts = ["A_LOGIN_ID", "A_PASSWORD", "B_LOGIN_ID", "B_PASSWORD", "DB_PASSWORD"]
+    needed = ["A_NAME", "A_EMAIL", "A_MODE", "B_NAME", "B_NAME_KANA", "DB_NAME", "NAME"]
+    names = person_names(accounts, needed)
+    assert names == ["A_EMAIL", "A_NAME", "B_NAME", "B_NAME_KANA"]
+    values = person_values(names)
+    assert values["A_EMAIL"].endswith("@example.com")
+    assert len(set(values.values())) == len(names)

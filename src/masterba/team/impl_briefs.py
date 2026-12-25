@@ -13,13 +13,14 @@ from masterba.impl.code_gates import (
     snapshot,
 )
 from masterba.impl.e2e_routes import route_table
+from masterba.impl.env_names import settings_read
 from masterba.impl.paths import glob_match, is_junk, layer_of
 from masterba.impl.review import (
     diff_text,
 )
 from masterba.impl.sandbox import cut, tc_ids_in
 from masterba.impl.surface import surface
-from masterba.impl.test_accounts import account_names
+from masterba.impl.test_accounts import account_names, person_names
 from masterba.impl.workspace import files_view, scan_workspace, tests_naming, workspace_files
 from masterba.llm.base import STABLE_END
 from masterba.models import DomainModel, Layer, Slice, TestCaseItem
@@ -809,7 +810,7 @@ def _route_lines(ctx: ImplContext) -> list[str]:
         *routes,
         "",
     ]
-    keys = account_names(ctx.workspace, workspace_files(ctx.workspace))
+    keys = account_keys(ctx)
     if keys:  # spec 44 10.44: accounts of other roles, read from the environment
         lines += [
             "Accounts of other roles are read from the environment: "
@@ -823,6 +824,14 @@ def _route_lines(ctx: ImplContext) -> list[str]:
             "",
         ]
     return lines
+
+
+def account_keys(ctx: ImplContext) -> list[str]:
+    """The settings of sign-in accounts a test may read: id, password and what completes them."""
+    files = workspace_files(ctx.workspace)
+    accounts = account_names(ctx.workspace, files)
+    settings = settings_read(ctx.workspace, _production_of(ctx, files))
+    return [*accounts, *person_names(accounts, [n for n, needed in settings.items() if needed])]
 
 
 _API_KEY_READ = re.compile(

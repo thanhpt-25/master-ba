@@ -14,12 +14,14 @@ from masterba.impl import Limits, SandboxStep, load_profile
 from masterba.impl.docker_sandbox import (
     DockerSandbox,
     app_secret_names,
+    app_values,
     build_context,
     coverage_lines,
     demux,
     ensure_image,
     image_tag,
     stack_digest,
+    unset_settings,
     workspace_archive,
 )
 from masterba.impl.stack import STACKS_DIR
@@ -438,3 +440,45 @@ def test_the_docker_step_has_a_database_and_brings_only_migration_files_back(
     assert "db:5432" in command and "migration:generate" in command
     engine.code = 1
     assert sandbox.run(tmp_path, SandboxStep.MIGRATION, Limits()).files == {}
+
+
+SEEDER = """
+const loginId = process.env.INITIAL_ADMIN_LOGIN_ID;
+const password = process.env.INITIAL_ADMIN_PASSWORD;
+const name = process.env.INITIAL_ADMIN_NAME;
+const mail = process.env.INITIAL_ADMIN_EMAIL ?? '';
+const mode = process.env.APP_MODE;
+const now = process.env.SYSTEM_FIXED_NOW;
+const size = process.env.PAGE_SIZE ?? '50';
+"""
+
+
+def test_an_account_setting_and_an_example_value_reach_the_step(workspace: Path) -> None:
+    """Spec 47 6.15: RUN-0005 of the car booking project had no INITIAL_ADMIN_NAME."""
+    profile = load_profile(STACKS_DIR, "nestjs-react")
+    source = workspace / "backend/src/identity/interface/initial-admin-seeder.ts"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(SEEDER, encoding="utf-8")
+    example = workspace / ".env.example"
+    example.write_text(
+        "INITIAL_ADMIN_LOGIN_ID=fleet\nINITIAL_ADMIN_NAME=\nPAGE_SIZE=20 # rows\n"
+        "# APP_MODE=real\nPATH=/evil\nADMIN_LOGIN_ID=other\n",
+        encoding="utf-8",
+    )
+    values = app_values(workspace, profile)
+    assert values["INITIAL_ADMIN_NAME"].startswith("試験 利用者")
+    assert values["INITIAL_ADMIN_LOGIN_ID"] != "fleet"  # a generated value wins
+    assert values["PAGE_SIZE"] == "20"
+    absent = {"INITIAL_ADMIN_EMAIL", "APP_MODE", "SYSTEM_FIXED_NOW", "PATH"}
+    assert not absent & set(values)
+    log = "ERROR missing: INITIAL_ADMIN_NAME, INITIAL_ADMIN_EMAIL, APP_MODE, PAGE_SIZE"
+    assert unset_settings(workspace, profile, log) == ["APP_MODE"]
+
+    engine = FakeEngine(files={"backend/reports/junit/backend-it.xml": JUNIT_OK})
+    DockerSandbox(profile, "img", engine).run(workspace, SandboxStep.TEST_IT, Limits())
+    env = dict(e.split("=", 1) for e in engine.config["Env"])
+    assert env["INITIAL_ADMIN_NAME"] == values["INITIAL_ADMIN_NAME"]
+    assert env["ADMIN_LOGIN_ID"] == "admin" and env["PAGE_SIZE"] == "20"
+
+    example.write_text("APP_MODE=real\n", encoding="utf-8")
+    assert unset_settings(workspace, profile, log) == []
