@@ -37,7 +37,14 @@ from masterba.impl.changes import (
     write_slice_plan,
 )
 from masterba.impl.code_gates import is_production, snapshot
-from masterba.impl.decision import DECISION_AGENT, GapDecision, decide_gap, refusal, settleable
+from masterba.impl.decision import (
+    DECISION_AGENT,
+    GapDecision,
+    decide_gap,
+    merged,
+    refusal,
+    settleable,
+)
 from masterba.impl.design_scope import design_scope
 from masterba.impl.env_names import complete_example
 from masterba.impl.index import assign_code_units
@@ -76,6 +83,7 @@ from masterba.models.enums import (
     BasicDesignKind,
     CodeStage,
     DetailDesignKind,
+    DocLanguage,
     DrStatus,
     DrTrigger,
     ItemStatus,
@@ -123,6 +131,7 @@ from masterba.trace_store.git import commit_paths, git_text, restore_paths
 
 ARCHITECT_ATTEMPTS = 3
 DECISION_LINE = 240  # characters of one decision in a brief (spec 44 10.16)
+DECISION_FULL = 1000  # and where the documents are compared with it (spec 49 section 2.2)
 REQUIRED_DOCS = (DESIGN_DOC_ID, DETAIL_DOC_ID, UT_DOC_ID)
 OPTIONAL_DOCS = (IT_DOC_ID, ST_DOC_ID)
 TEST_DOCS = (UT_DOC_ID, IT_DOC_ID, ST_DOC_ID)
@@ -220,6 +229,16 @@ def decision_texts(store: ProjectStore) -> tuple[str, ...]:
             text = " ".join(dr.decision.split())
             lines.append(f"{dr.id}: {text[:DECISION_LINE]}")
     return tuple(lines)
+
+
+def full_decisions(store: ProjectStore) -> tuple[str, ...]:
+    """The decisions in force with what they were asked about, newest first."""
+    return tuple(
+        f"{dr.id}: {' '.join(dr.description.split())[:DECISION_LINE]} -> "
+        f"{' '.join(dr.decision.split())[:DECISION_FULL]}"
+        for dr in reversed(list_decision_records(store))
+        if dr.status in (DrStatus.APPROVED, DrStatus.PROPAGATED) and dr.decision
+    )
 
 
 def decision_items(store: ProjectStore) -> dict[str, tuple[str, ...]]:
@@ -826,7 +845,7 @@ def run_impl(
             design="\n".join(lines.values()),
             cases=inputs.cases,
             conventions=stack_conventions,
-            decisions=decision_texts(store),
+            decisions=full_decisions(store),
             known=set(lines),
             tokens_by_model=tokens_by_model,
             tokens_by_role=tokens_by_role,
@@ -1160,6 +1179,37 @@ def _gap_dr(store: ProjectStore, decision: GapDecision, source: str) -> Decision
     return sourced
 
 
+def _carry_dr(store: ProjectStore, gaps: Sequence[ReadinessGap], source: str) -> DecisionRecord:
+    """Record that decisions already made reach the documents that do not follow them.
+
+    The text is that of the decisions, oldest first, so it may correct a requirement; not when
+    one of them was the agent's own (spec 49 section 2.2).
+    """
+    ids = sorted({g.decision for g in gaps if g.decision})
+    decided = [get_decision_record(store, i) for i in ids]
+    ours = any(d.trigger is DrTrigger.DESIGN_GAP for d in decided)
+    japanese = get_config(store).document_language is DocLanguage.JA
+    names = ", ".join(ids)
+    dr = new_dr(
+        store,
+        DrTrigger.DESIGN_GAP if ours else DrTrigger.CLARIFICATION,
+        f"確定済みの決定（{names}）を、未反映の文書に反映する。"
+        if japanese
+        else f"Carry out the decisions already made ({names}) in the documents that differ.",
+        list(dict.fromkeys(i for g in gaps for i in g.items)),
+    )
+    approved, _ = approve_dr(
+        store,
+        dr.id,
+        DECISION_AGENT,
+        "\n".join(f"{d.id}: {d.decision}" for d in decided),
+        rationale="\n".join(g.text for g in gaps),
+    )
+    sourced = approved.model_copy(update={"source": source})
+    save_decision_record(store, sourced, "record the source of")
+    return sourced
+
+
 def propagator(
     store: ProjectStore, templates_root: Path, picker: ModelPicker
 ) -> Callable[[str], bool]:
@@ -1198,36 +1248,58 @@ def _settle_readiness(
     result: ImplResult,
     propagate: Callable[[str], bool],
     allowed: int,
-) -> tuple[str | None, str | None]:
-    """Settle the gaps of the readiness review: why the run stays stopped, and the DR made.
+    planned: bool,
+) -> tuple[str | None, list[str]]:
+    """Settle the gaps of the readiness review: why the run stays stopped, and the DRs made.
 
-    (None, None) when the agent sees no gap in any of them (spec 47 section 4).
+    (None, []) when the agent sees no gap in any of them (spec 47 section 4). Decisions made
+    before are carried out by a DR of their own, except in a run that has a plan: that one
+    applies one DR (spec 49 section 2.2).
     """
-    pending = unfinished_dr(store, result.run_id)
-    if pending is not None:  # decided before, stopped half way: finish it
-        return (None if propagate(pending) else not_propagated(store, pending)), pending
-    if allowed <= 0:
-        limit = get_config(store).autonomous_dr_limit
-        return f"the limit of {limit} decision(s) of the decision agent was reached", None
-    inputs = load_inputs(store)
-    try:
-        decision, problem = settle(
-            decision_ledger(store, result.run_id),
-            picker,
-            result.gaps,
-            documents=documents_view(inputs, design_lines(inputs)),
-            decisions=decision_texts(store),
-            known=_decidable(store),
-        )
-    except LLMError as error:
-        return f"the decision agent gave no usable answer: {error}", None
-    if problem is not None or decision is None:
-        return problem, None
-    source = f"{result.run_id}: " + "; ".join(result.escalations)[:500]
-    dr = _gap_dr(store, decision, source)
-    if not propagate(dr.id):
-        return not_propagated(store, dr.id), dr.id
-    return None, dr.id
+    if unfinished_dr(store, result.run_id) is None:  # else decided before, stopped half way
+        if allowed <= 0:
+            limit = get_config(store).autonomous_dr_limit
+            return f"the limit of {limit} decision(s) of the decision agent was reached", []
+        inputs = load_inputs(store)
+        try:
+            settled, problem = settle(
+                decision_ledger(store, result.run_id),
+                picker,
+                result.gaps,
+                documents=documents_view(inputs, design_lines(inputs)),
+                decisions=full_decisions(store),
+                known=_decidable(store),
+            )
+        except LLMError as error:
+            return f"the decision agent gave no usable answer: {error}", []
+        if problem is not None:
+            return problem, []
+        source = f"{result.run_id}: " + "; ".join(result.escalations)[:500]
+        own = settled.decision
+        if planned and own and settled.carried:
+            own = merged([own, *(_as_decision(store, g) for g in settled.carried)])
+        elif settled.carried:
+            _carry_dr(store, settled.carried, source)
+        if own is not None:
+            _gap_dr(store, own, source)
+    made: list[str] = []
+    while (dr_id := unfinished_dr(store, result.run_id)) is not None:
+        made.append(dr_id)
+        if not propagate(dr_id):
+            return not_propagated(store, dr_id), made
+    return None, made
+
+
+def _as_decision(store: ProjectStore, gap: ReadinessGap) -> GapDecision:
+    assert gap.decision is not None
+    text = get_decision_record(store, gap.decision).decision or ""
+    return GapDecision(
+        gap=True,
+        description=gap.line(),
+        decision=f"{gap.decision}: {text}",
+        rationale=gap.text,
+        items=gap.items,
+    )
 
 
 def run_impl_autonomously(
@@ -1252,13 +1324,15 @@ def run_impl_autonomously(
     gap: str | None = None
     while result.status is TeamRunStatus.ESCALATED and settleable(result.escalations):
         if result.gaps:  # spec 47 section 4: all gaps of the design in one decision step
+            planned = stopped_run(store) is not None
             with charged(store, result.run_id):
-                gap, dr_id = _settle_readiness(store, picker, result, propagate, limit - len(made))
-            if dr_id:
-                made.append(dr_id)
+                gap, ids = _settle_readiness(
+                    store, picker, result, propagate, limit - len(made), planned
+                )
+            made += ids
             if gap:
                 break
-            planned = stopped_run(store) is not None
+            dr_id = ids[-1] if ids else None
             go_on = (
                 {"resume": None, "from_dr": dr_id}
                 if dr_id and planned

@@ -84,6 +84,11 @@ DR and the test cases that check them; a document with a statement that says the
 added to the list (spec 49 section 2). A decision MasterBA took alone does not rewrite the BRD or
 the SRS: that conflict becomes a customer question.
 
+A decision that names no item (an answer to a question without references) reaches no document at
+all. Before any code is written, the design readiness review compares every decision in force with
+the design and the test cases, and one DR carries out those that a document still contradicts, word
+for word (spec 49 section 2.2).
+
 That order matters: a document is revised after everything it depends on, so each reviser can see
 what the documents above it have already changed.
 

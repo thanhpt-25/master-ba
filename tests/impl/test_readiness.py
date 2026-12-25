@@ -102,3 +102,14 @@ def test_manual_cases_are_marked_in_the_results() -> None:
     assert out["TC-ST-0001"] == {"result": "passed"}
     assert out["TC-ST-0002"] == {"result": "manual", "reason": "30日間の稼働が必要"}
     assert results["TC-ST-0002"] == {"result": "failed"}
+
+
+def test_a_contradiction_names_a_decision_in_force() -> None:
+    against = ReadinessGap(check="contradiction", text="t", items=[ITEM], decision="DR-0001")
+    other = against.model_copy(update={"decision": "DR-0009"})
+    result, problems = checked(ReadinessReview(gaps=[against, other]), {ITEM}, [], {"DR-0001"})
+    assert result.gaps == [against] and against.line().endswith(f"DR-0001: t ({ITEM})")
+    assert problems == ["a contradiction names no decision in force: t"]
+    # no other check speaks of a decision
+    stray = gap("a").model_copy(update={"decision": "DR-0001"})
+    assert checked(ReadinessReview(gaps=[stray]), {ITEM}, [], {"DR-0001"})[0].gaps == [gap("a")]

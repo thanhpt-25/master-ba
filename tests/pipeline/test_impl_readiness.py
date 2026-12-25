@@ -1,6 +1,7 @@
 """The design is read before the architect; its gaps and manual cases (spec 47 section 4)."""
 
 import json
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,7 @@ from implhelpers import (
     slice_tests,
     ut,
 )
-from masterba.change.lifecycle import mark_propagated
+from masterba.change.lifecycle import approve_dr, mark_propagated, new_dr
 from masterba.impl.decision import GapDecisions, NumberedDecision
 from masterba.impl.ledger import RunLedger
 from masterba.impl.readiness import ManualCase, ReadinessGap, ReadinessReview
@@ -29,7 +30,7 @@ from masterba.impl.report import get_report
 from masterba.impl.sandbox import FakeSandbox, SandboxStep
 from masterba.llm import LLM, FakeLLM, LLMOutputError
 from masterba.models import TestSpecContent
-from masterba.models.enums import DocType, TeamRunStatus, TestResult
+from masterba.models.enums import DocType, DrTrigger, TeamRunStatus, TestResult
 from masterba.pipeline import Resume, run_impl
 from masterba.pipeline.impl import ImplResult, impl_summary, propagator, run_impl_autonomously
 from masterba.pipeline.impl_check import check_code
@@ -90,7 +91,11 @@ class Propagation:
 
 
 def autonomous(
-    chain: ProjectStore, models: Models, sandbox: FakeSandbox, propagate: Propagation, **more: Any
+    chain: ProjectStore,
+    models: Models,
+    sandbox: FakeSandbox,
+    propagate: Callable[[str], bool],
+    **more: Any,
 ) -> ImplResult:
     return run_impl_autonomously(chain, models.picker(), sandbox, propagate, stack=NEST, **more)
 
@@ -415,3 +420,61 @@ def test_the_reader_knows_what_the_stack_fixes(chain: ProjectStore) -> None:
     run_impl(chain, models.picker(), FakeSandbox(), stack=NEST)
     asked = models.fakes["reader"].calls[0].user
     assert "`DATABASE_URL`" in asked and "`JWT_SECRET`" in asked
+
+
+FULL = "Search by number, name and department only. " + "Other keys are errors. " * 12 + "END"
+AGAINST = ReadinessGap(
+    check="contradiction", text="The item still asks for more.", items=[d(1)], decision="DR-0001"
+)
+
+
+def _unreached(store: ProjectStore, trigger: DrTrigger = DrTrigger.CLARIFICATION) -> None:
+    """A decision in force; as an answer to a question without items it reached no document."""
+    items = [] if trigger is DrTrigger.CLARIFICATION else [d(1)]
+    dr = new_dr(store, trigger, "Q-0001: which keys?", items)
+    mark_propagated(store, approve_dr(store, dr.id, "admin", FULL)[0])
+
+
+def test_a_decision_no_document_follows_is_carried_out_word_for_word(chain: ProjectStore) -> None:
+    _unreached(chain)
+    reviews = ReadinessReview(gaps=[AGAINST, NO_NAME])
+    models = with_reader(settling(answer(1, effect="looser", removes=True), answer(2)), reviews)
+    propagate = Propagation(chain)
+    result = autonomous(chain, models, happy_sandbox(), propagate)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    # the decision made before goes first and may correct a requirement; the gap is its own DR
+    assert result.decisions == ("DR-0002", "DR-0003")
+    carried, own = (get_decision_record(chain, i) for i in result.decisions)
+    assert carried.trigger is DrTrigger.CLARIFICATION and carried.impacted_items == [d(1)]
+    assert carried.decision == f"DR-0001: {FULL}"
+    assert own.trigger is DrTrigger.DESIGN_GAP and own.decision == "Decision 2."
+    # both readers get the whole decision and what it was asked about
+    for call in (models.fakes["reader"].calls[0], models.fakes["strong"].calls[0]):
+        assert "Q-0001: which keys?" in call.user and "END" in call.user
+
+
+def test_the_agents_own_decision_stays_its_own_when_carried_out(chain: ProjectStore) -> None:
+    _unreached(chain, DrTrigger.DESIGN_GAP)
+    models = with_reader(settling(answer(1)), ReadinessReview(gaps=[AGAINST]))
+    result = autonomous(chain, models, happy_sandbox(), Propagation(chain))
+    assert result.decisions == ("DR-0002",)
+    assert get_decision_record(chain, "DR-0002").trigger is DrTrigger.DESIGN_GAP
+
+
+def test_a_contradiction_the_agent_does_not_see_changes_nothing(chain: ProjectStore) -> None:
+    _unreached(chain)
+    models = with_reader(settling(answer(1, gap=False)), ReadinessReview(gaps=[AGAINST]))
+    result = autonomous(chain, models, happy_sandbox(), Propagation(chain))
+    assert result.status is TeamRunStatus.DONE and result.decisions == ()
+
+
+def test_a_second_dr_left_after_a_stop_is_finished_by_the_resume(chain: ProjectStore) -> None:
+    _unreached(chain)
+    reviews = ReadinessReview(gaps=[AGAINST, NO_NAME])
+    models = with_reader(settling(answer(1), answer(2)), reviews)
+    stopped = autonomous(chain, models, FakeSandbox(), lambda _: False)
+    assert stopped.known_gap and stopped.decisions == ("DR-0002",)
+    propagate = Propagation(chain)
+    result = autonomous(chain, models, happy_sandbox(), propagate, resume=Resume(stopped.run_id))
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert propagate.made == ["DR-0002", "DR-0003"]
