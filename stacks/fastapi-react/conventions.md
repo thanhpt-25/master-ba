@@ -40,7 +40,10 @@ The dependencies are fixed by the sandbox image; never change `requirements*.txt
   one component per screen (`OrderListPage.tsx`), and its unit test next to it (`OrderListPage.test.tsx`,
   Vitest with Testing Library, named after its `TC-UT-` case like the backend tests).
 - Call the API only through `frontend/src/api/client.ts` (`ApiClient`): add one method per endpoint there; it sends
-  the bearer token. A screen takes the `ApiClient` as a prop, so its test passes a fake.
+  the bearer token. A screen takes the `ApiClient` as a prop.
+- The test of a screen passes a real `ApiClient` with a fake `fetch` that answers the routes of the design, as
+  `frontend/src/auth/LoginPage.test.tsx` does: `new ApiClient('http://api', fetchFn)`. Never cast an object to
+  `ApiClient`: the names of its methods are the coder's, and a wrong name only shows when the test runs.
 - `frontend/src/App.tsx` shows the application shell after sign-in: add one `{ id, label }` entry per screen to its
   `NAV` array and show the screen when `page` is its id. A screen not every role may use gets `roles` too: the codes
   the design gives for its functions (`{ id, label, roles: ['HR'] }`), so the menu shows a user only what they may open.

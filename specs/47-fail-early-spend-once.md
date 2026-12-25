@@ -167,7 +167,7 @@ An answer of the coder replaces whole files. A file is therefore in one of three
 - The public surface of a file is its exported names with their signatures, types and decorators, and its constructors, without function bodies and private members. It is read from the text by code, not by a model. A file whose surface cannot be read safely is shown in full, never as a guess.
 - In full for the coder: the files an error, a gate or a reviewer names and the files that declare a type they name; the files this slice changed; its test files; the existing files that carry a trace header of its design items or domain elements, or that its tests import; and the wiring files of the application and of its contexts (module, `App`, API client). For the test writer: the test files of the slice only.
 - As surface: what the files in full import, the other files of the slice's contexts, and the files of the slices it builds on **directly**. Slices further back are named only.
-- The files in full and the surfaces each have a budget in characters. The files an error names or the role asked for are never dropped, but they use the budget of the files in full, so a brief with many named files adds little else. A file meant to be shown in full that does not fit is named with the words "ask for it"; a surface that does not fit is only in the list of files.
+- The files in full and the surfaces each have a budget in characters. The files an error names or the role asked for come before the budget (up to the limit of section 6.14), but they use the budget of the files in full, so a brief with many named files adds little else. A file meant to be shown in full that does not fit is named with the words "ask for it"; a surface that does not fit is only in the list of files.
 - The workspace files are listed by folder, not one path per line.
 - Decisions in force are ranked by how close they are to the slice: those that name one of its design items or test cases, then those that name an item these come from (one link away before two), then those that name no item. They are shown in that order, the newest first, up to a budget of 6,000 characters. A decision that names only other items is left out; the ones left out are counted in one line. A propagated decision is already in the documents, so the block only settles what a document still says differently. The system step ranks them the same way for the slices it works on.
 - **A retry** sends the slice, its design lines and test cases, the files in full and the errors, with the surfaces of only what those files import. A call has no memory of the last one, so the design and the cases stay; the surfaces of everything around the slice do not. Both budgets are half of those of a first call: what the error does not name can be asked for.
@@ -282,6 +282,27 @@ Rules of the system step:
 - **The reviews are part of the progress of the run.** The checkpoint keeps, for the review of the step and for the access sweep, a hash of each file as it was read, the findings of the last review, those still open, the disputes, and the findings that still get IT tests. A resume sends the open findings to the coder first, and its next review reads only the files that changed since and those with a finding. A finding stays open until a call that carried it came back, so a stop in between loses nothing.
 - The number of reviews is counted per resume, as before.
 - The kept reviews hold only for the same design: when a document, a decision, a test case or a review checklist changed, everything is read again. A checkpoint of an older harness has none and is read in full once.
+
+### 6.14 What a brief says it shows, it shows
+
+Finding of the car booking project (RUN-0005, 2026-12-25): SL-07 used 798,568 tokens in 13 calls and did not get green, where the six slices before it took 237,000 on average. The screen called `listDepartments` and `registerUser`, the fake of its test offered `listDepartmentOptions` and `createUser`. Two names, and nobody could repair them:
+
+- The coder asked for the screen three times and never got it. The files an error names had filled the 120,000 characters of the file part, because the output of a unit test run also lists every test file that **passed**. The screen fell out of the text at the end, but the harness still counted it as shown in full, so it took the question for answered.
+- The coder had written the screen without seeing its test: the files it had asked for used the budget, and the test was cut to its surface.
+- The public surface of `ApiClient` ended at a method that returns a function (`(): () => void`): the arrow of the return type was read as the start of a body, and every method after it was lost without a word.
+- The test writer had seen the API client in its first call. That answer was refused as a whole (it held a masked value), nothing was written, and the next call counted as a retry, whose brief leaves out what is around the slice. It then invented the names.
+- A fake that is cast (`as unknown as ApiClient`) hides such a difference from the type check.
+
+Rules:
+
+- **A file counts as shown in full only when its text is in the brief.** The files that are never dropped have the limit of the file part, 120,000 characters, in this order: the files the role asked for, the test files of the slice (for the coder), the files an error names. One that does not fit is treated like any other file without room: its surface, or its name with the words "ask for it"; a question for it is a real question.
+- **A test file the runner lists as passed is not a file the error names.**
+- **The coder always sees the test files of its slice in full**, within that limit.
+- The arrow of a return type is part of the signature. A body starts at an arrow only after an assignment.
+- **A retry of the test writer is a call after something was written.** Until then its brief is that of a first call.
+- The test writer is told that a masked value (`⟦SECRET-1⟧`) cannot be copied and that it chooses a value of its own that fits the rule under test.
+- **The architect that splits a stalled slice sees its test cases in full** (precondition, input, steps, expected), not only their ids: it has to put each case with the part whose code makes it pass. In SL-07 it got the ids alone and said that its assignment was a guess.
+- **The test of a screen uses the real `ApiClient` with a fake `fetch`**, as the test of the scaffold does. The design names the routes; the names of the client's methods are the coder's choice, so no test depends on them.
 
 ## 7. The harness is tested without paid runs (PR 47.5)
 

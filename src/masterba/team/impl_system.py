@@ -56,7 +56,6 @@ from masterba.models import Layer, Slice
 from masterba.models.enums import Level, TestResult
 from masterba.team.impl_briefs import (
     SMOKE_ID,
-    _case_line,
     _e2e_files,
     _failing_files,
     _owners,
@@ -65,6 +64,7 @@ from masterba.team.impl_briefs import (
     _traced,
     _under,
     api_key_names,
+    case_line,
     compile_brief,
     e2e_brief,
     early_e2e_brief,
@@ -919,7 +919,7 @@ def _passing(ctx: ImplContext, stats: SystemStats, ut_ids: Sequence[str]) -> int
 def _design(ctx: ImplContext) -> list[str]:
     parts = list(ctx.decisions)
     parts += [f"{ref} {text}" for ref, text in sorted(ctx.design_lines.items())]
-    return parts + [_case_line(case) for _, case in sorted(ctx.cases.items())]
+    return parts + [case_line(case) for _, case in sorted(ctx.cases.items())]
 
 
 def _open_reviews(ctx: ImplContext, stats: SystemStats) -> _Reviews:
