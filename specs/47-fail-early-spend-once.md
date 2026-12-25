@@ -189,6 +189,19 @@ A **file scout** (role `file-scout`, light tier, `agents/impl-file-scout.md`, to
 - The picked files stay in the briefs of that role for the slice, like asked ones; in the system step they hold for that attempt.
 - The ledger has the role, so its cost and the number of calls that still ask are read from a run. When it does not lower the tokens per finished slice, it is removed.
 
+### 6.6 A fix starts from what the test saw
+
+Finding of RUN-0025 on a copy (2026-12-25), 20 of 45 ST cases passing: three fixes cost 1.1 million tokens and brought two cases. Four of the five calls of the e2e writer only asked for files that nobody gave it, and the coder wrote "the report does not say which step or locator timed out". Playwright's JUnit report has a short `message` ("expect(locator).toBeVisible() failed") and the rest in the body of the element: the locator, the expected value, the line of the test. The sandbox kept only the attribute. So ten failures with ten different locators were one "cause", and both roles worked blind. Most of the remaining failures were faults of the tests, each fixed or not fixed one group at a time.
+
+- **The whole failure is read.** Beside the message, a case result has a `detail` (locator, expected and received, the first lines of the call log, the failing line of the test, where it was called from) and, for ST, `page`: the text snapshot of the page that Playwright writes for a failed test, cut to 1,500 characters. Both go to the brief of the case.
+- **The locator belongs to the cause.** Two cases that wait for different elements have different signatures; ids and numbers inside a locator still do not count. A case that now waits for the next element fails for another reason, so the fix helped.
+- **The e2e writer judges every failing case of a file in one call**, not one cause at a time: the test files that hold failing cases, those of the chosen cause first, up to 50,000 characters of test files and 30 cases. It corrects the tests that are wrong and names each case whose fault is in the application, one line per case with the file and what must change. Its brief follows section 6.4: these test files and their helpers in full, the screens of the owner slices, the rest as surface; it may ask for files, and the file scout picks for it.
+- **Corrected tests run before the coder is asked.** When the writer changed tests, IT and ST run at once; no model is called for that. Fewer passing cases undo the change. More passing cases and no fault named in the application end the round without the coder. Otherwise the coder gets the cases that were named, up to twelve, with the writer's report.
+- A change of the tests that a gate refuses is sent back once with the reason.
+- When the next round has the same cases with the same messages, the writer's last report is used again, once, instead of a new call.
+- The tests may read the API keys the application itself reads from the environment (names ending in `_KEY`); the sandbox gives both the same value. The brief names them.
+- An IT test does not rely on an id the database assigns or on a name the start data already uses; the coder asks the test writer to correct such a test instead of bending the code.
+
 ## 7. The harness is tested without paid runs (PR 47.5)
 
 ### 7.1 Recorded runs

@@ -16,6 +16,8 @@ EXAMPLE_CHARS = 400
 NO_MESSAGE = "(no message in the report)"
 NOT_RUN = "(did not run)"
 
+# What a browser test waited for tells two failures apart (section 6.6), quotes included.
+_WAITED = re.compile(r"(?:Locator:|waiting for) .*", re.DOTALL)
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _UUID = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.IGNORECASE)
 _DATE = re.compile(r"\b\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z?)?")
@@ -69,6 +71,8 @@ class Cause:
 def normalised(message: str) -> str:
     """The message without ids, numbers, dates and quoted values, on one line."""
     text = _ANSI.sub("", message)
+    found = _WAITED.search(text)
+    head, waited = (text[: found.start()], found[0]) if found else (text, "")
     for pattern, mark in (
         (_CASE_ID, "<case>"),
         (_UUID, "<id>"),
@@ -76,8 +80,9 @@ def normalised(message: str) -> str:
         (_QUOTED, "<value>"),
         (_NUMBER, "<n>"),
     ):
-        text = pattern.sub(mark, text)
-    return " ".join(text.split())[:MESSAGE_CHARS]
+        head = pattern.sub(mark, head)
+        waited = waited if pattern is _QUOTED else pattern.sub(mark, waited)
+    return " ".join(f"{head} {waited}".split())[:MESSAGE_CHARS]
 
 
 def signature(case_id: str, message: str) -> Signature:
@@ -109,7 +114,7 @@ def failures_of(result: SandboxResult, wanted: Iterable[str]) -> dict[str, str]:
     for case in result.cases:
         if case.result in (TestResult.FAILED, TestResult.ERROR):
             for tc in case.tc_ids:
-                messages.setdefault(tc, case.message or NO_MESSAGE)
+                messages.setdefault(tc, case.reason or NO_MESSAGE)
     by_tc = result.results_by_tc()
     out: dict[str, str] = {}
     for tc in wanted:

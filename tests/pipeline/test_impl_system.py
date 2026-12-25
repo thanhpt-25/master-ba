@@ -157,7 +157,7 @@ def test_coder_questions_on_st_tests_go_to_the_e2e_writer(chain: ProjectStore) -
     assert result.system["questions"] == 2
     # the e2e writer saw the app's code before the coder (spec 44 10.19)
     review = models.fakes["light"].calls[4]
-    assert "the app is right" in review.user and 'file path="backend/src/' in review.user
+    assert "the app is right" in review.user and 'path="backend/src/' in review.user
     calls = models.fakes["light"].calls
     # an IT question goes to the test writer with the brief of the slice that owns it (10.8)
     it_answer = calls[5]

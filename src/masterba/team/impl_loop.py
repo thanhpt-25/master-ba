@@ -138,6 +138,10 @@ class _SliceState:
     best: dict[str, str] | None = None
     # spec 47 section 5.2: the workspace when the slice was last green
     green: dict[str, str] | None = None
+    # spec 47 section 6.6: the failing ST cases (case, message) the e2e writer judged last, and
+    # its report
+    judged: frozenset[tuple[str, str]] = frozenset()
+    report: str = ""
 
 
 class _Stop(Exception):
@@ -359,6 +363,8 @@ def failure_text(result: SandboxResult) -> str:
                 f"FAILED {case.classname} {case.name}: "
                 f"{cut(plain(case.message), CASE_OUTPUT_CHARS)}"
             )
+            if case.detail:
+                lines.append(case.detail)
     tail = cut(plain(f"{result.stdout}\n{result.stderr}").strip(), RUN_OUTPUT_CHARS)
     if tail:
         lines += ["Output:", tail]

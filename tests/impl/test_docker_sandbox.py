@@ -98,6 +98,8 @@ class FakeEngine:
     def get_archive(self, container: str, path: str) -> bytes | None:
         root = path.removeprefix("/workspace/")
         top = root.rsplit("/", 1)[-1]
+        if root in self.files:
+            return _tar({top: self.files[root]})
         found = {
             f"{top}/{name[len(root) + 1 :]}": text
             for name, text in self.files.items()

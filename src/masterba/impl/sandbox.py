@@ -65,6 +65,19 @@ class CaseOutcome:
     seconds: float = 0.0
     message: str = ""
     tc_ids: tuple[str, ...] = ()
+    # Spec 47 section 6.6: what the body of the report adds to a short message, the text snapshot
+    # of the page of a failed browser test, and the files the runner attached (relative to it).
+    detail: str = ""
+    page: str = ""
+    attachments: tuple[str, ...] = ()
+
+    @property
+    def reason(self) -> str:
+        """The message with the element the test waited for, when the report names one."""
+        found = _WAITED.search(self.detail)
+        if found is None or found[0] in self.message:
+            return self.message
+        return f"{self.message} {found[0]}"
 
 
 @dataclass(frozen=True)
@@ -122,7 +135,49 @@ class JUnitError(ValueError):
     """The JUnit XML is missing, too large, unsafe or not JUnit."""
 
 
-def _outcome(case: ET.Element) -> tuple[TestResult, str]:
+_WAITED = re.compile(r"(?:Locator:|waiting for) \S.{0,200}")
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+# Lines of a failure's body worth reading: the comparison, the failing line of the test (Playwright
+# and pytest mark it with `>`, pytest its error with `E`) and where it was called from.
+_POINT = re.compile(r"(?:Locator|Expected[^:]*|Received[^:]*|Timeout|Error|\w+Error): |> |E  |at ")
+_CALL_LOG = re.compile(r"- (?!locator resolved|waiting \d|retrying|\d+ ×)")
+DETAIL_CHARS = 1_200
+_CALL_LOG_LINES = 4
+_CALLERS = 3
+PAGE_CHARS = 1_500
+_ATTACHMENT = re.compile(r"\[\[ATTACHMENT\|([^\]\n]+)\]\]")
+_SNAPSHOT = re.compile(r"^```yaml\n(.*?)^```", re.DOTALL | re.MULTILINE)
+
+
+def _detail(body: str, message: str) -> str:
+    """The lines of a failure's body that say what was expected and where it failed."""
+    lines: list[str] = []
+    log = callers = 0
+    for raw in _ANSI.sub("", body).splitlines():
+        line = raw.strip()
+        if line in lines or line.removeprefix("Error: ") in message:
+            continue
+        if _CALL_LOG.match(line):
+            log += 1
+            if log > _CALL_LOG_LINES:
+                continue
+        elif not _POINT.match(line):
+            continue
+        elif line.startswith("at "):
+            callers += 1
+            if callers > _CALLERS or "node_modules" in line or "node:" in line:
+                continue
+        lines.append(line)
+    return "\n".join(lines)[:DETAIL_CHARS]
+
+
+def page_snapshot(text: str) -> str:
+    """The page as text, from the context file Playwright attaches to a failed test."""
+    found = _SNAPSHOT.search(text)
+    return found[1].rstrip()[:PAGE_CHARS] if found else ""
+
+
+def _outcome(case: ET.Element) -> tuple[TestResult, str, str]:
     for tag, result in (
         ("error", TestResult.ERROR),
         ("failure", TestResult.FAILED),
@@ -130,9 +185,11 @@ def _outcome(case: ET.Element) -> tuple[TestResult, str]:
     ):
         node = case.find(tag)
         if node is not None:
-            text = node.get("message") or (node.text or "")
-            return result, text.strip()[:4000]
-    return TestResult.PASSED, ""
+            message, body = (node.get("message") or "").strip(), node.text or ""
+            if not message:
+                return result, body.strip()[:4000], ""
+            return result, message[:4000], _detail(body, message)
+    return TestResult.PASSED, "", ""
 
 
 def _properties(case: ET.Element) -> list[str]:
@@ -155,7 +212,8 @@ def parse_junit(text: str) -> list[CaseOutcome]:
     for case in root.iter("testcase"):
         name = case.get("name", "")
         classname = case.get("classname", "")
-        result, message = _outcome(case)
+        result, message, detail = _outcome(case)
+        output = "".join(node.text or "" for node in case.findall("system-out"))
         try:
             seconds = float(case.get("time", "0") or 0)
         except ValueError:
@@ -168,6 +226,8 @@ def parse_junit(text: str) -> list[CaseOutcome]:
                 seconds=seconds,
                 message=message,
                 tc_ids=tc_ids_in(name, classname, *_properties(case)),
+                detail=detail,
+                attachments=tuple(_ATTACHMENT.findall(output)) if message else (),
             )
         )
     return outcomes
