@@ -225,7 +225,7 @@ Finding of RUN-0025 on a copy (2026-12-25): the coder's answer with 15 corrected
 Finding of RUN-0025 on a copy (2026-12-25): the same 15 files passed the type check, lint and the unit tests, then the coverage gate refused them: two new files (a screen's missing service and its domain rule) had no unit test. IT and ST did not run. The coder may not write tests, and in the system step nobody else was asked, so a fix that needs a new domain or application file could never pass. A slice already asks the test writer (spec 44 10.10).
 
 - When coverage is the only gate that fails, IT and ST run all the same and decide whether the change is kept. The files under the limit are written down as owed, in the checkpoint too.
-- Before the system step may end, the test writer writes the unit tests of the owed files, one call per slice, at most twice. Type check, lint and coverage must then pass. If they do not, the step stops with that reason; it never ends as done with a file owed.
+- Before the system step may end, the test writer writes the unit tests of the owed files, one call per slice, at most twice. Type check, lint and coverage must then pass. If they do not, the step stops with that reason; it never ends as done with a file owed. A stop half way (the token budget) keeps the unit tests already written when they pass, and a resume asks only for the files still under the limit.
 - Every other gate refuses a change before IT and ST, as before. The limit itself does not change.
 
 ### 6.10 A killed run loses nothing, and one failure is not paid for twice
