@@ -10,6 +10,7 @@ from masterba.impl.sandbox import FakeSandbox, SandboxResult, SandboxStep
 from masterba.models.enums import TeamRunStatus
 from masterba.pipeline import run_impl
 from masterba.team import impl_system
+from masterba.team.impl_loop import _Stop
 from masterba.trace_store import ProjectStore
 from pipeline.test_impl_pipeline import NEST, Models
 from pipeline.test_impl_system import IT, SLICE_CODE, SLICE_TESTS, ST, slices_green
@@ -74,4 +75,43 @@ def test_the_step_does_not_end_while_unit_tests_are_missing(chain: ProjectStore)
     assert result.system["uncovered"] == [NEW]
     workspace = chain.path / "code" / "workspace"
     assert (workspace / NEW).is_file()  # the fix that IT and ST proved stays
-    assert not (workspace / TEST).exists()
+    assert (workspace / TEST).is_file()  # and so do the unit tests that pass
+
+
+def test_a_stop_half_way_keeps_the_unit_tests_that_pass(
+    chain: ProjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = chain.path / "code" / "workspace" / TEST
+
+    def half(*_: object, **__: object) -> str:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(unit_test(1).files[0].content, encoding="utf-8")
+        raise _Stop("token budget would be exceeded")
+
+    monkeypatch.setattr(impl_system, "_slice_answer", half)
+    sandbox = fixed_but_uncovered()
+    sandbox.add(*owed(0), *owed(40))
+    result = run_impl(chain, models().picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.ESCALATED
+    assert path.is_file()
+    assert result.system["uncovered"] == [NEW]
+
+
+def test_a_stop_half_way_drops_unit_tests_that_fail(
+    chain: ProjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = chain.path / "code" / "workspace" / TEST
+
+    def half(*_: object, **__: object) -> str:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("it('TC-UT-0001 broken', () => {});\n", encoding="utf-8")
+        raise _Stop("token budget would be exceeded")
+
+    monkeypatch.setattr(impl_system, "_slice_answer", half)
+    sandbox = fixed_but_uncovered()
+    red = run(SandboxStep.COVERAGE, exit_code=1)
+    sandbox.add(*owed(0), run(SandboxStep.TYPECHECK), run(SandboxStep.LINT), red)
+    result = run_impl(chain, models().picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.ESCALATED
+    assert not path.exists()
+    assert result.system["uncovered"] == [NEW]

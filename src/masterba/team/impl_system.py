@@ -1105,9 +1105,26 @@ def _write_owed_tests(ctx: ImplContext, stats: SystemStats, state: _SliceState) 
             )
             files = list(hashes(ctx.workspace, _test_layer(ctx)))
             owner_state = _SliceState(before=state.before, test_files=files)
-            _slice_answer(ctx, item, SliceStats(), owner_state, [question], counted=False)
+            try:
+                _slice_answer(ctx, item, SliceStats(), owner_state, [question], counted=False)
+            except _Stop:
+                _keep_written_tests(ctx, stats, state, _owed_problems(ctx, stats))
+                raise
         state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
+    _keep_written_tests(ctx, stats, state, problems)
     raise _Stop(f"system: unit tests are missing for {', '.join(stats.uncovered)}: {problems[0]}")
+
+
+def _keep_written_tests(
+    ctx: ImplContext, stats: SystemStats, state: _SliceState, problems: Sequence[str]
+) -> None:
+    """A stop keeps the unit tests written so far when they pass; the rest stays owed."""
+    if problems and not _only_coverage(problems):
+        return
+    stats.uncovered = [p.split(": line coverage ")[0] for p in problems]
+    _checked(ctx, state)
+    if state.compiles:
+        state.best = state.checked
 
 
 def _owed_problems(ctx: ImplContext, stats: SystemStats) -> list[str]:
