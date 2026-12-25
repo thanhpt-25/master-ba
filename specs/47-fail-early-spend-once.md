@@ -267,11 +267,16 @@ Rules of the system step:
 
 Finding of RUN-0025 on a copy (2026-12-25, 12:21 to 12:34, 752,000 tokens): the rules of 6.12 worked, but the step met the token limit before its end.
 
-- The access sweep raised four blockers and the coder answered two. The test writer was then asked for tests of the access behaviour "just fixed" (170,000 tokens for the integration tests, 85,000 for a file without unit tests), and the reminder of the two open findings came after that, too late.
+- The access sweep raised four blockers and the coder was told of two. The other two were right (every time shown nine hours off, a refused update that is not logged), but they were no security matter, so spec 44 10.31 dropped them: paid for and thrown away, for the second time.
+- The tests of the fixed access behaviour are asked for before the reminder of open findings. A finding the coder left open would be described by a test, for about 170,000 tokens, before it is fixed.
 - Nothing of a review was kept over a stop. Each resume read the whole difference and all access files again (about 176,000 tokens), also what the last resume had found clean, and the open findings were lost.
+
+- Nobody could tell from the files of the run whether IT and ST had passed on the last change: a passing run left no trace.
 
 Rules of the system step:
 
+- **The first access sweep keeps every blocker.** This replaces the filter of spec 44 10.31 and 10.33 for the first sweep of a design. A later sweep keeps what is a security matter; another blocker it raises is written to the advisories of the report, so the step still ends. Remarks of the sweep that do not block and are no security matter are left out as before.
+- **A passing run of IT or ST leaves a line** in the transcripts of the run, with the number of cases.
 - **The reminder comes first.** When IT and ST pass, the findings nobody answered go back to the coder before any test is written for the fixes: a test written earlier would describe behaviour that is not there yet.
 - **The reviews are part of the progress of the run.** The checkpoint keeps, for the review of the step and for the access sweep, a hash of each file as it was read, the findings of the last review, those still open, the disputes, and the findings that still get IT tests. A resume sends the open findings to the coder first, and its next review reads only the files that changed since and those with a finding. A finding stays open until a call that carried it came back, so a stop in between loses nothing.
 - The number of reviews is counted per resume, as before.

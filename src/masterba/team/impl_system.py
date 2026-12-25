@@ -17,6 +17,7 @@ from typing import Any
 from masterba.impl.agents import (
     CodeChanges,
     CoderQuestion,
+    Dispute,
     FileChanges,
     FileWrite,
     answer_questions,
@@ -117,6 +118,64 @@ _ENV_READ = re.compile(
 
 
 @dataclass
+class _Rounds:
+    """The reviews of the system step so far (spec 44 10.26)."""
+
+    counts: list[int] = field(default_factory=list)  # of this process, a resume starts again
+    previous: frozenset[tuple[str, str | None]] = frozenset()
+    # The files as the last review read them: path -> hash.
+    seen: dict[str, str] = field(default_factory=dict)
+    # The blockers of the last review, line by line, until the coder was reminded of them.
+    open: list[tuple[tuple[str, str | None], str]] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "previous": sorted(([c, p] for c, p in self.previous), key=str),
+            "seen": dict(self.seen),
+            "open": [[check, path, line] for (check, path), line in self.open],
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "_Rounds":
+        return cls(
+            previous=frozenset((c, p) for c, p in data.get("previous", [])),
+            seen=dict(data.get("seen", {})),
+            open=[((c, p), line) for c, p, line in data.get("open", [])],
+        )
+
+
+@dataclass
+class _Reviews:
+    """What the reviews of the step found, kept over a stop (spec 47 section 6.13)."""
+
+    key: str = ""  # the design and the checklists they were made for
+    step: _Rounds = field(default_factory=_Rounds)
+    sweep: _Rounds = field(default_factory=_Rounds)
+    disputes: list[Dispute] = field(default_factory=list)
+    # Findings about rights whose fix still gets IT tests (spec 44 10.36).
+    access: list[str] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "key": self.key,
+            "step": self.step.as_dict(),
+            "sweep": self.sweep.as_dict(),
+            "disputes": [d.model_dump() for d in self.disputes],
+            "access": list(self.access),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "_Reviews":
+        return cls(
+            key=str(data.get("key", "")),
+            step=_Rounds.from_dict(data.get("step", {})),
+            sweep=_Rounds.from_dict(data.get("sweep", {})),
+            disputes=[Dispute.model_validate(d) for d in data.get("disputes", [])],
+            access=list(data.get("access", [])),
+        )
+
+
+@dataclass
 class SystemStats:
     e2e_attempts: int = 0
     fix_attempts: int = 0
@@ -140,6 +199,11 @@ class SystemStats:
     uncovered: list[str] = field(default_factory=list)
     # The UTC time the last IT or ST step's clock started at, when it was moved (spec 45 s. 6).
     clock: str | None = None
+    reviews: _Reviews = field(default_factory=_Reviews)
+
+    def progress(self) -> dict[str, Any]:
+        """What the checkpoint keeps: the stats, and the reviews a resume goes on from."""
+        return {**self.as_dict(), "reviews": self.reviews.as_dict()}
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -784,7 +848,9 @@ def _run(
             tc for tc in wanted if by_tc.get(tc) not in (TestResult.PASSED, TestResult.SKIPPED)
         ]
         if result.passed and not missing:
-            ctx.team.emit(f"{ctx.team.run_id} system: {step.value} passed ({len(wanted)} cases)")
+            line = f"{step.value} passed ({len(wanted)} cases)"
+            ctx.team.emit(f"{ctx.team.run_id} system: {line}")
+            ctx.team.log("system-passed", line)  # section 6.13: the proof stays with the run
             continue
         # spec 44 10.34: a step that did not pass and names no case (a suite that failed to load)
         # is a failure of its own
@@ -849,11 +915,26 @@ def _passing(ctx: ImplContext, stats: SystemStats, ut_ids: Sequence[str]) -> int
     return units + sum(1 for result in stats.results.values() if result == "passed")
 
 
+def _design(ctx: ImplContext) -> list[str]:
+    parts = list(ctx.decisions)
+    parts += [f"{ref} {text}" for ref, text in sorted(ctx.design_lines.items())]
+    return parts + [_case_line(case) for _, case in sorted(ctx.cases.items())]
+
+
+def _open_reviews(ctx: ImplContext, stats: SystemStats) -> _Reviews:
+    """The reviews of the last resume, or new ones when the design or a checklist changed."""
+    parts = [*_design(ctx), *(c.model_dump_json() for c in ctx.checklists)]
+    key = hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
+    if stats.reviews.key != key:
+        stats.reviews = _Reviews(key=key)
+    ctx.disputes[:] = stats.reviews.disputes
+    stats.reviews.disputes = ctx.disputes  # one list: the review that reads them clears it
+    return stats.reviews
+
+
 def _basis(ctx: ImplContext) -> str:
     """What the count of fixes without gain depends on: design, harness version and models."""
-    parts = [harness_version(), *ctx.decisions]
-    parts += [f"{ref} {text}" for ref, text in sorted(ctx.design_lines.items())]
-    parts += [_case_line(case) for _, case in sorted(ctx.cases.items())]
+    parts = [harness_version(), *_design(ctx)]
     parts += [
         ctx.picker.model(role, upgraded)
         for role in (Role.CODER, Role.E2E_WRITER, Role.TEST_WRITER)
@@ -990,12 +1071,11 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
             )
             _count_gain(ctx, stats, state, ut_ids, counted=False)
         attempt = 0
-        rounds = _Rounds()
-        sweeps = _Rounds()
+        reviews = _open_reviews(ctx, stats)
+        rounds, sweeps = reviews.step, reviews.sweep
         owed = (
             not state.proven
         )  # spec 44 10.33: a fix that ended before IT and ST ran is asked again
-        access_lines: list[str] = []
         while True:
             while failing or owed:
                 refusal = setup_refusal(stats.failures, st_ids)
@@ -1025,19 +1105,21 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
                 _count_gain(ctx, stats, state, ut_ids, counted)
                 if failing or owed:
                     ctx.ledger.refused(Role.CODER.value)
-            if access_lines:  # spec 44 10.36: the fixed behaviour gets its IT tests
-                lines, access_lines = access_lines, []
+            left = [line for r in (rounds, sweeps) for line in _left_open(ctx, r)]
+            if left:  # section 6.12: before a test or another review is paid for (6.13)
+                failing, feedback = _fix(ctx, stats, state, [], left, ut_ids, it_ids, st_ids)
+                ctx.ledger.cause = ""
+                owed = not state.proven
+            rounds.open, sweeps.open = [], []  # a stop in the call above keeps them
+            if left:
+                continue
+            if reviews.access:  # spec 44 10.36: the fixed behaviour gets its IT tests
+                lines, reviews.access = reviews.access, []
                 if _access_tests(ctx, stats, state, lines):
                     failing, feedback = _run(ctx, stats, it_ids, st_ids)
                     _checked(ctx, state)
                     continue
             _write_owed_tests(ctx, stats, state)
-            left = [line for r in (rounds, sweeps) for line in _left_open(ctx, r)]
-            if left:  # section 6.12: before another review is paid for
-                failing, feedback = _fix(ctx, stats, state, [], left, ut_ids, it_ids, st_ids)
-                ctx.ledger.cause = ""
-                owed = not state.proven
-                continue
             contract = _contract_problems(ctx)
             if contract:  # spec 44 10.38: no token claim the token does not carry, in any file
                 failing, feedback, owed = [], contract, True
@@ -1049,7 +1131,8 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
                 blockers = _review_system(ctx, stats, state, sweeps, sweep=True)
             if not blockers:
                 break
-            access_lines = [line for line in blockers[1:] if _about_access(line)] or access_lines
+            about = [line for line in blockers[1:] if _about_access(line)]
+            reviews.access = about or reviews.access
             failing, feedback = _fix(ctx, stats, state, [], blockers, ut_ids, it_ids, st_ids)
             ctx.ledger.cause = ""
             owed = not state.proven
@@ -1237,17 +1320,6 @@ def _restored(ctx: ImplContext, state: _SliceState) -> str:
     return " (the workspace did not compile, so the last green copy was put back)"
 
 
-@dataclass
-class _Rounds:
-    """The reviews of the system step so far (spec 44 10.26)."""
-
-    counts: list[int] = field(default_factory=list)
-    previous: frozenset[tuple[str, str | None]] = frozenset()
-    seen: dict[str, str] = field(default_factory=dict)
-    # The blockers of the last review, line by line, until the coder was reminded of them.
-    open: list[tuple[tuple[str, str | None], str]] = field(default_factory=list)
-
-
 _ACCESS_NAME = re.compile(r"auth|guard|role|permission|access", re.IGNORECASE)
 
 
@@ -1267,17 +1339,21 @@ def access_files(ctx: ImplContext) -> list[str]:
 SYSTEM_DIFF_CHARS = 120_000
 
 
+def _hashed(ctx: ImplContext) -> dict[str, str]:
+    return hashes(ctx.workspace, workspace_files(ctx.workspace))
+
+
 def _left_open(ctx: ImplContext, rounds: _Rounds) -> list[str]:
     """The blockers nobody answered: the file is as it was and nothing disputes them. Once."""
     disputed = {(d.checklist_id, d.path) for d in ctx.disputes}
+    now = _hashed(ctx) if rounds.open else {}
     lines = [
         line
         for (check, path), line in rounds.open
         if path is not None
         and (check, path) not in disputed
-        and _text(ctx, path) == rounds.seen.get(path)
+        and now.get(path) == rounds.seen.get(path)
     ]
-    rounds.open = []
     if not lines:
         return []
     return [
@@ -1316,7 +1392,8 @@ def _review_system(
     base = {} if sweep else (ctx.review_base or state.before)
     held = {path for _, path in rounds.previous}
     again = bool(rounds.seen) and None not in held  # a finding without a file: all is read again
-    changed = {p for p in {*base, *now} if now.get(p) != rounds.seen.get(p)}
+    seen = _hashed(ctx)
+    changed = {p for p in {*base, *now} if seen.get(p) != rounds.seen.get(p)}
     if sweep:
         keep = set(access_files(ctx))
         if again:  # with every finding's file changed, the review of the step has read them
@@ -1344,16 +1421,21 @@ def _review_system(
     review = _review(ctx, pseudo, system, diff, [])
     team.log("system-review", review.model_dump_json(indent=2))
     issues, notes = normalise(review, ctx.checklists, ctx.profile, paths)
-    if sweep:  # the code was reviewed when its slice closed; only the security checks count
-        notes += [f"[{i.checklist_id}] dropped (access sweep)" for i in issues if not _security(i)]
-        issues = [i for i in issues if _security(i)]
+    if sweep:  # the first sweep keeps every blocker (section 6.13), a later one what is security
+        first = not rounds.seen
+        other = [i for i in issues if not _security(i)]
+        kept = [i for i in other if first and i.severity == "blocking"]
+        if not first:
+            stats.advise([issue_line(i) for i in other if i.severity == "blocking"])
+        notes += [f"[{i.checklist_id}] dropped (access sweep)" for i in other if i not in kept]
+        issues = [i for i in issues if _security(i) or i in kept]
     settled = settle(
         issues, ctx.checklists, first=round_no == 1, previous=rounds.previous, changed=changed
     )
     for note in [*notes, *settled.notes]:
         team.log("review-note", note)
     stats.advise([issue_line(i) for i in settled.advisories])
-    rounds.seen = now
+    rounds.seen = seen
     rounds.open = [(key_of(i), issue_line(i)) for i in settled.blockers]
     if not settled.blockers:
         rounds.previous = frozenset()
@@ -1741,8 +1823,10 @@ def _undo(ctx: ImplContext, before: dict[str, str]) -> bool:
 
 def system_stats_from(data: dict[str, Any] | None) -> SystemStats:
     """The stats of a checkpoint; a field of an older harness is left out."""
-    known = {f.name for f in fields(SystemStats)}
-    return SystemStats(**{k: v for k, v in (data or {}).items() if k in known})
+    known = {f.name for f in fields(SystemStats)} - {"reviews"}
+    stats = SystemStats(**{k: v for k, v in (data or {}).items() if k in known})
+    stats.reviews = _Reviews.from_dict((data or {}).get("reviews", {}))
+    return stats
 
 
 __all__ = [

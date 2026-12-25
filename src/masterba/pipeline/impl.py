@@ -964,7 +964,7 @@ def run_impl(
 
     def checkpoint(item: Slice, all_stats: dict[str, SliceStats]) -> None:
         commit([workspace], f"checkpoint {team.run_id} {item.id}")
-        save(progress_of(done, all_stats, system.as_dict(), system_done, context))
+        save(progress_of(done, all_stats, system.progress(), system_done, context))
 
     if choice.options.get("frontend", "react") != "none":
         screens = [i.item_id for i in inputs.basic.items if i.kind is BasicDesignKind.SCREEN]
@@ -1008,7 +1008,7 @@ def run_impl(
         leftover=leftover,
         calls=ledger,
     )
-    save(progress_of(done, stats, system.as_dict(), system_done, context))
+    save(progress_of(done, stats, system.progress(), system_done, context))
     system_ran = False
     try:
         escalations = run_slices(context, done)
@@ -1021,7 +1021,7 @@ def run_impl(
         raise
     if system_ran:
         system_done = not escalations
-        save(progress_of(done, stats, system.as_dict(), system_done, context))
+        save(progress_of(done, stats, system.progress(), system_done, context))
         if system_done:
             commit([workspace], f"system tests {team.run_id}")
         else:
