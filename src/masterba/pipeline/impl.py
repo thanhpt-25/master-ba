@@ -118,7 +118,7 @@ from masterba.trace_store import (
     save_decision_record,
     write_code_index,
 )
-from masterba.trace_store.git import commit_paths, restore_paths
+from masterba.trace_store.git import commit_paths, git_text, restore_paths
 
 ARCHITECT_ATTEMPTS = 3
 DECISION_LINE = 240  # characters of one decision in a brief (spec 44 10.16)
@@ -387,6 +387,43 @@ def _write_json(path: Path, data: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False)
     path.write_text(text + "\n", encoding="utf-8")
+
+
+# Commits of the workspace that do not end a slice or a run: their files are not reviewed yet.
+_IN_PROGRESS = "system fixes in progress "
+_REFRESH = "refresh lint configuration "
+
+
+def _review_base(root: Path, workspace: Path, profile: StackProfile) -> dict[str, str] | None:
+    """The files at the last commit before the system step's own (spec 47 section 6.11).
+
+    None when the step has no commit yet: its review then starts from the workspace as it is.
+    """
+    log = git_text(["log", "--format=%H%x09%s", "--", str(workspace)], root) or ""
+    base, open_fixes = "", False
+    for line in log.splitlines():
+        commit, _, subject = line.partition("\t")
+        text = subject.partition("): ")[2]
+        if not text.startswith((_IN_PROGRESS, _REFRESH)):
+            base = commit
+            break
+        open_fixes = open_fixes or text.startswith(_IN_PROGRESS)
+    if not base or not open_fixes:
+        return None
+    changed = git_text(
+        ["diff", "--no-renames", "--name-only", "-z", "--relative", base, "HEAD", "--", "."],
+        workspace,
+    )
+    files = snapshot(workspace, workspace_files(workspace))
+    for rel in filter(None, (changed or "").split("\0")):
+        if protected(profile, rel):
+            continue
+        old = git_text(["show", f"{base}:./{rel}"], workspace)
+        if old is None:
+            files.pop(rel, None)
+        else:
+            files[rel] = old
+    return files
 
 
 def _all_built(saved: Mapping[str, Any]) -> bool:
@@ -767,7 +804,7 @@ def run_impl(
             stacks_dir / profile.id, workspace, profile.workspace.refresh
         )
         if refreshed:
-            commit([workspace], f"refresh lint configuration {team.run_id}")
+            commit([workspace], f"{_REFRESH}{team.run_id}")
 
     tokens_by_model: dict[str, int] = {}
     saved_progress = ImplProgress.model_validate(saved.get("progress") or {})
@@ -977,6 +1014,7 @@ def run_impl(
         escalations = run_slices(context, done)
         if not escalations and not system_done:
             system_ran = True
+            context.review_base = _review_base(store.root, workspace, profile)
             escalations = run_system(context, system)
     except LLMError as error:  # it ends the command, not the run; the stop is counted all the same
         ledger.stopped(stop_class(str(error)), str(error), str(error))
@@ -988,7 +1026,7 @@ def run_impl(
             commit([workspace], f"system tests {team.run_id}")
         else:
             # spec 44 10.7: the coder's fixes survive the restore of the next resume
-            commit([workspace], f"system fixes in progress {team.run_id}")
+            commit([workspace], f"{_IN_PROGRESS}{team.run_id}")
     if escalations:
         _escalate(team, ledger, escalations, system.failures if system_ran else {})
         run = team.finish(TeamRunStatus.ESCALATED)

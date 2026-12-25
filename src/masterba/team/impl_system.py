@@ -29,6 +29,7 @@ from masterba.impl.e2e_blocks import keep_tests, weakened
 from masterba.impl.e2e_routes import app_routes, route_problems, route_table
 from masterba.impl.paths import is_junk, layer_of
 from masterba.impl.review import (
+    MAX_DIFF_CHARS,
     MAX_REVIEW_ROUNDS,
     diff_text,
     issue_line,
@@ -1253,6 +1254,20 @@ def access_files(ctx: ImplContext) -> list[str]:
     ]
 
 
+def _step_diff(
+    ctx: ImplContext, before: dict[str, str], now: dict[str, str]
+) -> tuple[str, list[str]]:
+    """What the step changed, production files first (spec 47 section 6.11)."""
+
+    def part(files: dict[str, str], tests: bool) -> dict[str, str]:
+        return {p: t for p, t in files.items() if (layer_of(ctx.profile, p) is Layer.TEST) is tests}
+
+    code, paths = diff_text(part(before, False), part(now, False))
+    room = max(MAX_DIFF_CHARS - len(code), 0)
+    tests, test_paths = diff_text(part(before, True), part(now, True), room)
+    return code + tests, [*paths, *test_paths]
+
+
 def _review_system(
     ctx: ImplContext,
     stats: SystemStats,
@@ -1269,7 +1284,7 @@ def _review_system(
         if not paths:
             return []
     else:
-        diff, paths = diff_text(state.before, now)
+        diff, paths = _step_diff(ctx, ctx.review_base or state.before, now)
         if not any(layer_of(ctx.profile, p) is not Layer.TEST for p in paths):
             return []
     round_no = len(rounds.counts) + 1
