@@ -236,6 +236,7 @@ Finding of RUN-0025 on a copy (2026-12-25): ST at 43 of 45, then no IT or ST run
 - **The same failure of the test files is sent to the test writer once.** When a type check or lint failure inside the test files comes back unchanged at the next attempt, the step stops with the files named, instead of paying for it again.
 - **Tokens are counted at every call.** The number is on disk after each call, so a killed process does not lower it and the budget holds over a resume.
 - **A resume of the system step tries the files a killed run left.** The workspace goes back to the last commit first, and IT and ST measure it. Then the files that differed are put in and judged by the same checks as a new answer, without a model; a case they break takes them back. A half-written slice is still thrown away (spec 44 section 10.2).
+- **A decision also wins over a test case that is older than it.** The brief said this only about the Basic Design. The e2e writer kept a system test that searches by two dates a decision had left out of the search conditions, and the coder then built that search.
 
 ## 7. The harness is tested without paid runs (PR 47.5)
 
