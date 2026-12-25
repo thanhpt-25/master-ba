@@ -304,6 +304,17 @@ Rules:
 - **The architect that splits a stalled slice sees its test cases in full** (precondition, input, steps, expected), not only their ids: it has to put each case with the part whose code makes it pass. In SL-07 it got the ids alone and said that its assignment was a guess.
 - **The test of a screen uses the real `ApiClient` with a fake `fetch`**, as the test of the scaffold does. The design names the routes; the names of the client's methods are the coder's choice, so no test depends on them.
 
+### 6.15 A setting without a value is not a fault of the code
+
+Finding of the car booking project (RUN-0005, 2026-12-25): the smoke case failed three times and the run stopped, after 680,120 tokens, about 456,000 of them on fixes. The design names three settings for the first administrator: `INITIAL_ADMIN_LOGIN_ID`, `INITIAL_ADMIN_PASSWORD` and `INITIAL_ADMIN_NAME`, and says that no account is made when one is missing. The environment of the step gave the first two (spec 44 section 10.44 knows the endings `_LOGIN_ID` and `_PASSWORD`) and not the third. The backend said so in its log at the first run. No agent could repair it: a default in the code contradicts the design, `compose.yaml` is protected and is not used by the step anyway, and the test was right. The integration tests were green because each sets the three values itself.
+
+Rules:
+
+- **An account has more than an id and a password.** For a `<ROLE>` whose `_LOGIN_ID` and `_PASSWORD` the application reads, `<ROLE>_NAME`, `_FULL_NAME`, `_DISPLAY_NAME`, `_NAME_KANA`, `_EMAIL` and `_MAIL_ADDRESS` get a generated value too, when the code reads them without a default. The end-to-end tests may read them.
+- **The step starts the application as its README does.** A setting the application reads and `.env.example` gives a value gets that value, unless the step sets it itself. So a setting of any other kind has a place where the coder can give it a working value. A generated value always wins over the example.
+- **Nothing else is made up.** A setting such as a fixed clock or an environment name works when it is absent and breaks on a random word.
+- **A failure that names such a setting is told as what it is.** When the output of an early or smoke case names a setting that the code reads without a default and the step gives no value, the end-to-end writer is not asked, and the coder is told the name and the place (`.env.example`). When the next run still names it, the fixes end: more turns would pay for the same answer. The stop names the setting.
+
 ## 7. The harness is tested without paid runs (PR 47.5)
 
 ### 7.1 Recorded runs
