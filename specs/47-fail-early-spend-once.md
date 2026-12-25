@@ -301,6 +301,7 @@ Rules:
 - The arrow of a return type is part of the signature. A body starts at an arrow only after an assignment.
 - **A retry of the test writer is a call after something was written.** Until then its brief is that of a first call.
 - The test writer is told that a masked value (`⟦SECRET-1⟧`) cannot be copied and that it chooses a value of its own that fits the rule under test.
+- **The architect that splits a stalled slice sees its test cases in full** (precondition, input, steps, expected), not only their ids: it has to put each case with the part whose code makes it pass. In SL-07 it got the ids alone and said that its assignment was a guess.
 - **The test of a screen uses the real `ApiClient` with a fake `fetch`**, as the test of the scaffold does. The design names the routes; the names of the client's methods are the coder's choice, so no test depends on them.
 
 ## 7. The harness is tested without paid runs (PR 47.5)
