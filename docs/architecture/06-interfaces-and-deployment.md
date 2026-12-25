@@ -451,14 +451,16 @@ flowchart LR
 
 ## 6.8 Continuous integration
 
-`.github/workflows/ci.yml` runs on every push and pull request:
+`.github/workflows/ci.yml` runs on every pull request and on every push to `main`. A push to a branch
+without a pull request starts nothing, a change to `docs/` or `specs/` alone starts nothing (no code
+or test reads them), and a new push to a pull request stops the run of the commit it replaces:
 
 | Job | Runs | Checks |
 |---|---|---|
-| `quick` | always | `ruff check`, `ruff format --check`, `mypy src tests`, `pytest -m "not slow and not live"` |
-| `full` | on `main` and on pull requests | all tests with the 80% coverage gate |
-| `sandbox` | on `main` and on pull requests | `pytest -m sandbox tests/impl`: both stack scaffolds are green in their real sandbox image, a hostile step is contained, a slow step times out |
-| `image` | on `main` and on pull requests | builds the image; runs `doctor --init` and `init-project` in it as a non-root user; checks the commit author; scans the image history and filesystem for a key or `.env` |
+| `quick` | every run | `ruff check`, `ruff format --check`, `mypy src tests`, `pytest -m "not slow and not live and not rag_eval and not sandbox"` (`-m` replaces the default filter, so every marker is named) |
+| `full` | every run | all tests with the 80% coverage gate |
+| `sandbox` | every run | `pytest -m sandbox tests/impl`: both stack scaffolds are green in their real sandbox image, a hostile step is contained, a slow step times out |
+| `image` | every run | builds the image; runs `doctor --init` and `init-project` in it as a non-root user; checks the commit author; scans the image history and filesystem for a key or `.env` |
 
 The `slow` marker is set per test module from measured durations, and the `live` marker (real model
 calls, needs a key) is excluded everywhere in CI. Every automated test uses `FakeLLM`.

@@ -1,9 +1,20 @@
 # Continuous integration (spec 11 section 4). The live marker is excluded everywhere.
 name: ci
 
+# One run per change: a branch is tested by its pull request, `main` by its push. No code or test
+# reads docs/ or specs/, so a change to those folders alone starts nothing.
 on:
   push:
+    branches: [main]
+    paths-ignore: ["docs/**", "specs/**"]
   pull_request:
+    paths-ignore: ["docs/**", "specs/**"]
+
+# A new push to a pull request stops the run of the commit it replaces. Every push to `main`
+# keeps its own run (the group is unique there), so each commit on `main` has a result.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -11,7 +22,6 @@ permissions:
 jobs:
   quick:
     runs-on: ubuntu-latest
-    # The quick tests take about 9 to 10 minutes on a hosted runner (2026-12-19).
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -24,7 +34,9 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy src tests
-      - run: uv run pytest -m "not slow and not live" --no-cov
+      # -m replaces the default filter of pyproject.toml, so every marker is named again: without
+      # `not sandbox` this job repeated the whole sandbox job (10 of its 12 minutes).
+      - run: uv run pytest -m "not slow and not live and not rag_eval and not sandbox" --no-cov
 
   frontend:
     runs-on: ubuntu-latest
@@ -39,7 +51,6 @@ jobs:
         run: node --test
 
   full:
-    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -56,7 +67,6 @@ jobs:
     # Spec 44 section 6: both stack scaffolds are green in their real sandbox (unit tests, IT
     # against PostgreSQL, ST with Playwright), and a hostile step cannot reach the network, host
     # paths or MasterBA's environment. The stack images are large (Playwright base image).
-    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -69,7 +79,6 @@ jobs:
       - run: uv run pytest -m sandbox --no-cov tests/impl
 
   image:
-    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
