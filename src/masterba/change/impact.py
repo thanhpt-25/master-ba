@@ -79,7 +79,7 @@ def _doc_of(node_id: str) -> str | None:
     return doc_id_of(node_id) if node_id.startswith("DOC-") else None
 
 
-def _ordered(doc_ids: set[str]) -> tuple[str, ...]:
+def order_documents(doc_ids: set[str]) -> tuple[str, ...]:
     def key(doc_id: str) -> tuple[int, str]:
         doc_type = doc_id.split("-", 1)[1].rsplit("-", 1)[0]
         return (V_ORDER.index(DocType(doc_type)), doc_id)
@@ -109,4 +109,4 @@ def analyse_impact(
             entries.append(
                 ImpactEntry(found.node_id, doc, found.depth, found.link_type, found.direction)
             )
-    return Impact(tuple(entries), _ordered(docs))
+    return Impact(tuple(entries), order_documents(docs))

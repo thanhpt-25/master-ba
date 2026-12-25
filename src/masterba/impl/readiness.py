@@ -19,7 +19,7 @@ from masterba.models.enums import Level
 
 READINESS_TOOL = "submit_design_readiness"
 MANUAL = "manual"  # the result of a manual case in a report
-Check = Literal["first_account", "start_data", "error_contract", "environment"]
+Check = Literal["first_account", "start_data", "error_contract", "environment", "contradiction"]
 ManualKind = Literal["long_period", "backup_restore", "load"]
 
 CHECKS: dict[Check, str] = {
@@ -27,6 +27,7 @@ CHECKS: dict[Check, str] = {
     "start_data": "start data of the test cases",
     "error_contract": "error contract",
     "environment": "environment value",
+    "contradiction": "decision in force not carried out",
 }
 # What the text of a case must speak of to be manual: the kind alone is the model's word.
 _MANUAL_WORDS: dict[ManualKind, re.Pattern[str]] = {
@@ -52,9 +53,11 @@ class ReadinessGap(FrozenModel):
     check: Check
     text: str = Field(min_length=1)
     items: list[str] = Field(default_factory=list)
+    decision: str | None = None  # the Decision Record a `contradiction` goes against (spec 49)
 
     def line(self) -> str:
-        return f"{CHECKS[self.check]}: {self.text} ({', '.join(self.items)})"
+        against = f"{self.decision}: " if self.decision else ""
+        return f"{CHECKS[self.check]}: {against}{self.text} ({', '.join(self.items)})"
 
 
 class ManualCase(FrozenModel):
@@ -96,7 +99,11 @@ def case_view(case: TestCaseItem) -> str:
     )
 
 
-def _gap_problem(gap: ReadinessGap, known: Collection[str]) -> str | None:
+def _gap_problem(
+    gap: ReadinessGap, known: Collection[str], in_force: Collection[str]
+) -> str | None:
+    if gap.check == "contradiction" and gap.decision not in in_force:
+        return f"a contradiction names no decision in force: {gap.text[:200]}"
     unknown = [i for i in gap.items if i not in known]
     if unknown:
         return f"the gap names items that do not exist: {', '.join(unknown)}"
@@ -115,20 +122,24 @@ def _manual_problem(item: ManualCase, cases: Mapping[str, TestCaseItem]) -> str 
 
 
 def checked(
-    review: ReadinessReview, known: Collection[str], cases: Sequence[TestCaseItem]
+    review: ReadinessReview,
+    known: Collection[str],
+    cases: Sequence[TestCaseItem],
+    in_force: Collection[str] = (),
 ) -> tuple[Readiness, list[str]]:
     """What of the answer may stand, and why the rest may not."""
     by_id = {c.test_id: c for c in cases}
     problems: list[str] = []
     gaps: list[ReadinessGap] = []
     for gap in review.gaps:
-        problem = _gap_problem(gap, known)
+        problem = _gap_problem(gap, known, in_force)
         if problem:
             problems.append(problem)
         # a gap with one wrong id among known ones still stands on the known ones
         items = [i for i in gap.items if i in known]
-        if items:
-            gaps.append(gap.model_copy(update={"items": items}))
+        against = gap.decision if gap.check == "contradiction" else None
+        if items and (gap.check != "contradiction" or against in in_force):
+            gaps.append(gap.model_copy(update={"items": items, "decision": against}))
     manual: dict[str, ManualCase] = {}
     for item in review.manual:
         problem = _manual_problem(item, by_id)

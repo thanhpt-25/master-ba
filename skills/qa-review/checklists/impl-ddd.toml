@@ -23,6 +23,11 @@ keeps_blocking = true
 text = "The code does what the slice's design items say, including every error exit, limit and branch they state, and nothing the design does not ask for."
 
 [[checks]]
+id = "DDD-08"
+severity = "blocking"
+text = "A day, a shown time, 'today' or a period in days that a user reads or types is in the time zone of the project: a search by day starts at 00:00 of that zone and ends before 00:00 of the next day there. Code that cuts a day in UTC or shows a UTC time breaks this entry."
+
+[[checks]]
 id = "DDD-05"
 severity = "advisory"
 text = "Names of classes, methods and fields follow the domain model and the design (the ubiquitous language), not technical or invented names."

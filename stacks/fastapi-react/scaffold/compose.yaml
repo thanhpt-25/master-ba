@@ -16,6 +16,7 @@ services:
     image: python:3.12-slim-bookworm
     working_dir: /app
     command: sh -c "pip install -q -r requirements.txt -c constraints.txt && uvicorn app.main:create_app --factory --host 0.0.0.0 --port 3000"
+    env_file: [.env]   # every setting of the design; the lines below win
     environment:
       DATABASE_URL: postgresql+psycopg://app:${DB_PASSWORD}@db:5432/app
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}

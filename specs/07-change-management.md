@@ -14,7 +14,7 @@ Make change safe and traceable. A change to a requirement, a design, a defect or
 - No `auto_low_risk` propagation mode (the setting stays in `ProjectConfig`, unused).
 - No change to approved history: documents are never overwritten, only new versions are added.
 - No new intake text or new BRD generation; a change request is a DR, not an intake.
-- No LLM in impact analysis or in the DR lifecycle. The only LLM-driven step is the revision of a document (section 5).
+- No LLM in impact analysis or in the DR lifecycle (spec 49 section 2 adds one check for contradictions when propagation starts). The only LLM-driven step is the revision of a document (section 5).
 
 ## 1. Lifecycle
 

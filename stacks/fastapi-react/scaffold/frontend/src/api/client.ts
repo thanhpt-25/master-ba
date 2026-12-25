@@ -16,6 +16,8 @@ export interface LoginResult {
 
 export class ApiClient {
   private token: string | null = null;
+  /** The roles of the signed-in user, for the menu; the backend checks every request itself. */
+  roles: string[] = [];
 
   constructor(
     private readonly baseUrl: string,
@@ -28,11 +30,13 @@ export class ApiClient {
 
   signOut(): void {
     this.token = null;
+    this.roles = [];
   }
 
   async login(loginId: string, password: string): Promise<LoginResult> {
     const result = await this.request<LoginResult>('POST', '/auth/login', { loginId, password });
     this.token = result.accessToken;
+    this.roles = result.roles;
     return result;
   }
 

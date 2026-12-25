@@ -1,0 +1,52 @@
+"""The settings the generated system reads from its environment (spec 49 section 4).
+
+`compose.yaml` passes `.env` to the backend whole, so a setting reaches the application as soon as
+`.env.example` names it. The names come from the code, not from a model.
+"""
+
+import re
+from collections.abc import Iterable
+from pathlib import Path
+
+EXAMPLE = ".env.example"
+_NAME = r"([A-Z][A-Z0-9_]*)"
+_READS = (
+    re.compile(rf"process\.env\.{_NAME}\b(\s*(?:\?\?|\|\|))?"),
+    re.compile(rf"process\.env\[\s*['\"]{_NAME}['\"]\s*\](\s*(?:\?\?|\|\|))?"),
+    re.compile(rf"\bos\.environ\[\s*['\"]{_NAME}['\"]\s*\]()"),
+    re.compile(rf"\bos\.(?:environ\.get|getenv)\(\s*['\"]{_NAME}['\"]\s*(,)?"),
+)
+# Given by compose.yaml itself, or a switch of the scaffold with a default.
+GIVEN = frozenset({"DATABASE_URL", "FRONTEND_ORIGIN", "PORT", "DB_SYNC", "NODE_ENV", "TZ"})
+_LISTED = re.compile(rf"^#?\s*{_NAME}=", re.MULTILINE)
+HEADING = "# この設計で使う設定です。先頭が # の行は省略できます（使うときは # を外します）。"
+
+
+def settings_read(workspace: Path, files: Iterable[str]) -> dict[str, bool]:
+    """Name -> True when some read of it has no default, over the given production files."""
+    found: dict[str, bool] = {}
+    for rel in files:
+        path = workspace / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for pattern in _READS:
+            for name, default in pattern.findall(text):
+                found[name] = found.get(name, False) or not default
+    return {name: found[name] for name in sorted(found) if name not in GIVEN}
+
+
+def complete_example(workspace: Path, files: Iterable[str]) -> list[str]:
+    """Add the settings `.env.example` lacks; returns their names. A value is never written."""
+    path = workspace / EXAMPLE
+    if not path.is_file():
+        return []
+    text = path.read_text(encoding="utf-8")
+    listed = set(_LISTED.findall(text))
+    missing = {n: need for n, need in settings_read(workspace, files).items() if n not in listed}
+    if not missing:
+        return []
+    lines = [f"{name}=" if need else f"# {name}=" for name, need in missing.items()]
+    head = [] if HEADING in text else ["", HEADING]
+    path.write_text("\n".join([text.rstrip("\n"), *head, *lines]) + "\n", encoding="utf-8")
+    return list(missing)

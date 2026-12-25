@@ -24,3 +24,8 @@ text = "Frontend files only: accessibility basics hold: every field has a label 
 id = "UI-05"
 severity = "advisory"
 text = "Frontend files only: on-screen texts are natural Japanese in the wording of the design, and the same term names the same thing on every screen."
+
+[[checks]]
+id = "UI-06"
+severity = "blocking"
+text = "Frontend files only: the menu entry of a screen that not every role may use names its roles, and they are the roles the design gives for the functions of that screen. A backend-only change raises nothing here."

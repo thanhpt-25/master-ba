@@ -27,19 +27,28 @@ something no document fixes.
    that creates it, and a role that may call that API.
 3. `error_contract`: for every error a case expects, the status and the body are fixed.
 4. `environment`: every setting or environment value a case or the design needs has a name.
+5. `contradiction`: go through the decisions in force one by one. Is there a design item or an IT or
+   ST case that still says the opposite: that asks for an input, condition, value, role, screen or
+   step the decision removed or replaced, or expects a result it makes wrong? When the decision
+   gives a complete list, something of the same kind outside the list is a contradiction. The
+   decisions are listed newest first: where two disagree the newer one holds, and only that one can
+   be contradicted. A text that is only less detailed than the decision is no contradiction.
 
 The stack conventions say what the stack already fixes: the names of the environment values of the
 scaffold, the first administrator, the sign-in. That is settled and never a gap.
 
 Do not report: style, wording, missing detail that any careful developer decides alone, or
-something a decision in force already settles.
+something a decision in force already settles (except a text that says the opposite, check 5).
 
 For each gap:
 
-- `check`: one of the four names above.
+- `check`: one of the five names above.
 - `text`: what is missing and which cases it blocks, in one or two sentences, in the language of
   the documents. One gap per cause: do not list the same cause once per case.
 - `items`: the ids of the design items (`DOC-...#item.N`) it concerns, copied exactly; at least one.
+  For a test case that contradicts a decision, name the design item that covers its subject and
+  put the id of the case in `text`.
+- `decision`: only for `contradiction`, the id of the decision (`DR-....`); one gap per decision.
 
 ## Manual cases
 

@@ -16,6 +16,7 @@ services:
     image: node:24-bookworm-slim
     working_dir: /app
     command: sh -c "npm ci && npm run build && npm start"
+    env_file: [.env]   # every setting of the design; the lines below win
     environment:
       DATABASE_URL: postgres://app:${DB_PASSWORD}@db:5432/app
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}

@@ -42,7 +42,10 @@ The dependencies are fixed by the sandbox image; never change `requirements*.txt
 - Call the API only through `frontend/src/api/client.ts` (`ApiClient`): add one method per endpoint there; it sends
   the bearer token. A screen takes the `ApiClient` as a prop, so its test passes a fake.
 - `frontend/src/App.tsx` shows the application shell after sign-in: add one `{ id, label }` entry per screen to its
-  `NAV` array and show the screen when `page` is its id.
+  `NAV` array and show the screen when `page` is its id. A screen not every role may use gets `roles` too: the codes
+  the design gives for its functions (`{ id, label, roles: ['HR'] }`), so the menu shows a user only what they may open.
+- A list or a detail shows the name of a department, a position or a state, not its code; the code stands next to the
+  name only when the design asks for it.
 - Labels, headings and messages are the Japanese texts of the Basic Design screens; give every input a `<label>`.
 - Look and feel (spec 46): build every screen from the kit in `frontend/src/ui/` (it is protected: use it, do not edit it):
   `AppShell`, `PageTitle` (the one `h1`), `Field` (label, 必須 mark, error text) for every input, `Button`
@@ -89,6 +92,16 @@ The dependencies are fixed by the sandbox image; never change `requirements*.txt
   created at start when missing), `FRONTEND_ORIGIN` (allowed origin) and `VITE_API_URL` (API address of the frontend).
 - An account of another role that the design creates at start reads `<ROLE>_LOGIN_ID` and `<ROLE>_PASSWORD`.
 - A setting only the design needs has the name the design gives it.
+
+## Dates and times
+
+- Moments are stored and compared in UTC. Everything a user reads or types is in the time zone of the project (named at
+  the end of these conventions): a shown time, a day to search by, "today", a deadline, a retention period in days.
+- A day a user gives is a day of that zone: it starts at 00:00 there and ends before 00:00 of the next day there. For
+  Japan, `2026/12/25` is `2026-12-24T15:00:00Z` up to, not including, `2026-12-25T15:00:00Z`. Never cut a day with
+  `date.today()`, `datetime.combine(day, time.min)` without the zone, or `.date()` of a UTC moment.
+- One shared function turns a day into its start and end, and one formats a moment; no file has its own.
+- A unit test of a search by day has a moment just after 00:00 and one just before 24:00 of that day in the zone.
 
 ## Trace header
 

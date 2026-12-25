@@ -48,5 +48,10 @@ The decisions become one Decision Record, so they must agree with each other and
 for the same thing. Set `gap` to false for one that the documents or a decision in force already
 settle, and say where.
 
+A gap "decision in force not carried out" names a decision that was already made. Do not decide it
+again. Set `gap` to true when the text it names really says the opposite of that decision and no
+newer decision changed it; the words of that decision are then carried out, not yours. Set `gap` to
+false when the text agrees with it, is only less detailed, or follows a newer decision.
+
 For the first account of a role, prefer start data created by the system itself, with its password
 read from a named environment value, over any wider permission.

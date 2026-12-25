@@ -6,6 +6,17 @@ from pathlib import Path
 from typing import Any
 
 from masterba.agents import QaReport, QaReview, checklist_path, load_checklist, review
+from masterba.change.conflicts import (
+    EXTRA as CONFLICTS,
+)
+from masterba.change.conflicts import (
+    Conflict,
+    candidates,
+    conflict_question,
+    find_conflicts,
+    split_conflicts,
+    with_conflicts,
+)
 from masterba.change.diffview import diff_versions
 from masterba.change.impact import Impact
 from masterba.change.lifecycle import LifecycleError, mark_propagated
@@ -30,7 +41,7 @@ from masterba.models.enums import (
 )
 from masterba.pipeline.brd import next_requirement_number
 from masterba.questions.facts import attach_facts
-from masterba.questions.ledger import record_run_questions
+from masterba.questions.ledger import record_questions, record_run_questions
 from masterba.rendering import render_to_project
 from masterba.team import RecordingLLM, Team, run_writer_review
 from masterba.trace_store import (
@@ -47,6 +58,7 @@ from masterba.trace_store import (
     list_decision_records,
     list_requirements,
     list_reviews,
+    save_decision_record,
     set_document_status,
     update_requirement,
     write_dr_extra,
@@ -71,6 +83,9 @@ class PropagationResult:
     dr_id: str
     status: DrStatus
     documents: tuple[DocOutcome, ...]
+    # Statements of the customer's documents that contradict a decision MasterBA took alone:
+    # a person settles them (spec 49 section 2).
+    left: tuple[Conflict, ...] = ()
 
     @property
     def escalated(self) -> bool:
@@ -100,6 +115,7 @@ class PropagationResult:
                 }
                 for d in self.documents
             ],
+            "conflicts_left": [c.model_dump() for c in self.left],
         }
 
 
@@ -295,6 +311,46 @@ def _summaries(store: ProjectStore, doc_id: str, version: int) -> list[str]:
     ]
 
 
+def _reach_conflicts(
+    store: ProjectStore, dr: DecisionRecord, impact: Impact, llm: LLM
+) -> tuple[DecisionRecord, Impact, tuple[Conflict, ...]]:
+    """Add the documents that still say the opposite of the DR (spec 49 section 2), once per DR."""
+    stored = get_dr_extra(store, dr.id, CONFLICTS)
+    if stored is not None:
+        return dr, impact, tuple(Conflict.model_validate(c) for c in stored["left"])
+    # A review revision stays in its phase; a propagation under way keeps the documents it has.
+    under_way = get_dr_extra(store, dr.id, "propagation") is not None
+    if dr.trigger is DrTrigger.REVIEW_FEEDBACK or under_way or not impact.documents:
+        return dr, impact, ()
+    items = candidates(store, dr, impact)
+    if not items:
+        return dr, impact, ()
+    config = get_config(store)
+    stage = get_document(store, impact.documents[0])[0].type
+    team = Team.open(store, stage, 1, config.team_token_budget, trigger=dr.id)
+    try:
+        found = find_conflicts(RecordingLLM(llm, team), dr, items)
+    except Exception:
+        team.finish(TeamRunStatus.ESCALATED)
+        raise
+    team.finish(TeamRunStatus.DONE)
+    ours, left = split_conflicts(dr, found)
+    impact = with_conflicts(impact, ours)
+    dr = dr.model_copy(update={"affected_documents": list(impact.documents)})
+    extras = {
+        "impact": impact.to_json(),
+        CONFLICTS: {
+            "found": [c.model_dump() for c in ours],
+            "left": [c.model_dump() for c in left],
+        },
+    }
+    save_decision_record(store, dr, "check conflicts of", extras)
+    if left:
+        drafts = [conflict_question(dr, c, config.document_language) for c in left]
+        record_questions(store, team.run_id, stage, drafts)
+    return dr, impact, tuple(left)
+
+
 def propagate_dr(
     store: ProjectStore,
     templates_root: Path,
@@ -311,7 +367,8 @@ def propagate_dr(
     if stored is None:
         raise LifecycleError(f"{dr.id} has no stored impact analysis")
     check_order(store, dr)
-    impact = Impact.from_json(stored)
+    dr, impact, left = _reach_conflicts(store, dr, Impact.from_json(stored), llm)
+    check_order(store, dr)  # the documents may be more now
     progress: dict[str, Any] = get_dr_extra(store, dr_id, "propagation") or {"documents": {}}
     done: dict[str, Any] = dict(progress["documents"])
     upstream: list[str] = []
@@ -326,7 +383,7 @@ def propagate_dr(
         outcome = _revise(store, templates_root, dr, impact, doc_id, upstream, llm, qa_llm)
         outcomes.append(outcome)
         if outcome.outcome in _STOPPED:
-            return PropagationResult(dr_id, dr.status, tuple(outcomes))
+            return PropagationResult(dr_id, dr.status, tuple(outcomes), left)
         done[doc_id] = {
             "outcome": outcome.outcome,
             "version": outcome.version,
@@ -342,4 +399,4 @@ def propagate_dr(
         if outcome.outcome == "revised" and outcome.version is not None:
             upstream.extend(_summaries(store, doc_id, outcome.version))
     final = mark_propagated(store, dr)
-    return PropagationResult(dr_id, final.status, tuple(outcomes))
+    return PropagationResult(dr_id, final.status, tuple(outcomes), left)

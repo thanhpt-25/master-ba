@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 
 from masterba.impl.decision import GapDecision, decide_gaps, merged, refusal
 from masterba.impl.ledger import RunLedger
@@ -69,7 +70,8 @@ def read_design(
         if review is None:
             feedback = ["your answer could not be read; call the tool with the full structure"]
             continue
-        best, feedback = checked(review, known, cases)
+        in_force = {d.partition(":")[0] for d in decisions}
+        best, feedback = checked(review, known, cases, in_force)
         if not feedback:
             break
         ledger.refused(READER)
@@ -94,6 +96,14 @@ def read_design(
     return best, gap_escalations(best)
 
 
+@dataclass(frozen=True)
+class Settled:
+    """What the decision agent made of the gaps."""
+
+    decision: GapDecision | None = None  # its own decision on what no document fixes
+    carried: tuple[ReadinessGap, ...] = ()  # decisions in force the documents do not follow
+
+
 def settle(
     ledger: RunLedger,
     picker: ModelPicker,
@@ -102,8 +112,12 @@ def settle(
     documents: str,
     decisions: Sequence[str],
     known: Collection[str],
-) -> tuple[GapDecision | None, str | None]:
-    """One decision for all gaps, or why there is none; (None, None): none of them is a gap."""
+) -> tuple[Settled, str | None]:
+    """The answers on all gaps, or why they may not stand; empty: none of them is a gap.
+
+    For a contradiction the agent only says whether it is one: the decision was made before, so
+    its own words are carried out and not the agent's (spec 49 section 2.2).
+    """
     model, llm = picker.llm(Role.DECISION_AGENT)
     answer = decide_gaps(
         ledger.wrap(llm, Role.DECISION_AGENT.value, model),
@@ -113,19 +127,22 @@ def settle(
     ).value
     by_number = {d.number: d for d in answer.decisions}
     kept: list[GapDecision] = []
+    carried: list[ReadinessGap] = []
     problems: list[str] = []
     for number, gap in enumerate(gaps, start=1):
         decision = by_number.get(number)
         if decision is None:
             problems.append(f"the decision agent gave no decision on: {gap.line()}")
+        elif decision.gap and gap.decision:
+            carried.append(gap)
         elif decision.gap:
             problem = refusal(decision, known)
             if problem:
                 problems.append(f"{problem}: {gap.line()}")
             kept.append(decision)
     if problems:
-        return None, "; ".join(problems)
-    return (merged(kept) if kept else None), None
+        return Settled(), "; ".join(problems)
+    return Settled(merged(kept) if kept else None, tuple(carried)), None
 
 
 def manual_cases(store: ProjectStore) -> list[ManualCase]:
@@ -143,4 +160,4 @@ def manual_cases(store: ProjectStore) -> list[ManualCase]:
     return [ManualCase(test_id=c.test_id, reason=c.reason or MANUAL) for c in cases]
 
 
-__all__ = ["manual_cases", "read_design", "settle"]
+__all__ = ["Settled", "manual_cases", "read_design", "settle"]

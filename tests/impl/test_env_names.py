@@ -1,0 +1,78 @@
+"""The generated system names every setting it reads (spec 49 section 4)."""
+
+from pathlib import Path
+
+import pytest
+
+from masterba.impl.env_names import HEADING, complete_example, settings_read
+from masterba.impl.stack import STACKS_DIR
+
+STACKS = ["nestjs-react", "fastapi-react"]
+
+
+def write(root: Path, rel: str, text: str) -> str:
+    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+    (root / rel).write_text(text, encoding="utf-8")
+    return rel
+
+
+def test_typescript_and_python_reads_are_found_with_their_defaults(tmp_path: Path) -> None:
+    files = [
+        write(
+            tmp_path,
+            "a.ts",
+            "process.env.HR_PASSWORD; process.env['API_KEY'] ; process.env.PAGE_SIZE ?? '50';"
+            "process.env.DATABASE_URL",
+        ),
+        write(
+            tmp_path,
+            "b.py",
+            "os.environ['HR_LOGIN_ID']; os.environ.get('LIMIT', '5'); os.getenv('REGION')",
+        ),
+    ]
+    assert settings_read(tmp_path, [*files, "gone.ts"]) == {
+        "API_KEY": True,
+        "HR_LOGIN_ID": True,
+        "HR_PASSWORD": True,
+        "LIMIT": False,
+        "PAGE_SIZE": False,
+        "REGION": True,
+    }
+
+
+def test_the_example_gets_the_missing_settings_once_and_no_value(tmp_path: Path) -> None:
+    write(tmp_path, ".env.example", "# Copy\nJWT_SECRET=\n")
+    code = [
+        write(
+            tmp_path,
+            "a.ts",
+            "process.env.JWT_SECRET; process.env.HR_PASSWORD; process.env.SIZE ?? '5'",
+        )
+    ]
+    assert complete_example(tmp_path, code) == ["HR_PASSWORD", "SIZE"]
+    text = (tmp_path / ".env.example").read_text(encoding="utf-8")
+    assert text == f"# Copy\nJWT_SECRET=\n\n{HEADING}\nHR_PASSWORD=\n# SIZE=\n"
+    assert complete_example(tmp_path, code) == []
+    code.append(write(tmp_path, "b.ts", "process.env.MORE"))
+    assert complete_example(tmp_path, code) == ["MORE"]
+    assert (tmp_path / ".env.example").read_text(encoding="utf-8") == text + "MORE=\n"
+
+
+def test_a_workspace_without_an_example_is_left_alone(tmp_path: Path) -> None:
+    code = [write(tmp_path, "a.ts", "process.env.HR_PASSWORD")]
+    assert complete_example(tmp_path, code) == []
+
+
+@pytest.mark.parametrize("stack", STACKS)
+def test_the_scaffold_passes_every_setting_to_the_backend(stack: str) -> None:
+    root = STACKS_DIR / stack / "scaffold"
+    compose = (root / "compose.yaml").read_text(encoding="utf-8")
+    assert "env_file: [.env]" in compose.split("  backend:")[1].split("  frontend:")[0]
+    code = [
+        str(p.relative_to(root))
+        for folder in ("src", "app")
+        for p in (root / "backend" / folder).rglob("*")
+        if p.suffix in (".ts", ".py")
+    ]
+    example = (root / ".env.example").read_text(encoding="utf-8")
+    assert all(f"{name}=" in example for name in settings_read(root, code))
