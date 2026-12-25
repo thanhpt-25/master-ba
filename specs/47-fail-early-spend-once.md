@@ -202,6 +202,16 @@ Finding of RUN-0025 on a copy (2026-12-25), 20 of 45 ST cases passing: three fix
 - The tests may read the API keys the application itself reads from the environment (names ending in `_KEY`); the sandbox gives both the same value. The brief names them.
 - An IT test does not rely on an id the database assigns or on a name the start data already uses; the coder asks the test writer to correct such a test instead of bending the code.
 
+### 6.7 The root cause, the smallest change, nothing that passes gets worse
+
+Neo's rule for every fix (2026-12-25): find the root cause first, then cut like a surgeon; no regression. A check of the system step found four ways to lose a passing case, all closed in code, because a prompt alone does not hold.
+
+- **Per case, not per count.** Corrected end-to-end tests were kept when the number of passing cases did not fall, so eight new ones could hide one lost. Now one ST case that passed and does not pass any more undoes the correction. The writer gets it back once, with the cases it broke and what they reported. A correction of end-to-end tests runs ST only: nothing IT reads has changed.
+- **The test of a passing case is not touched.** An answer replaces whole files. When it changes the body of a test whose case passes, code puts the old body back before anything runs; only the failing cases and shared helpers can change.
+- **No case is switched off.** A correction that adds `test.skip`, `test.fixme`, `test.fail` or `test.only` is refused, and so is a corrected test that checks nothing any more (no `expect`) although it did.
+- **A regression takes back the test change too.** When a fix of the coder breaks a passing case, the production files go back, and so does every test file that holds a broken case and was changed in the same attempt.
+- The prompts of the coder and the e2e writer ask for the root cause in one sentence of `note`, and for a change of only what it needs.
+
 ## 7. The harness is tested without paid runs (PR 47.5)
 
 ### 7.1 Recorded runs
