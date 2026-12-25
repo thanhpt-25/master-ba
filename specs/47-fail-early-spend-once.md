@@ -64,6 +64,7 @@ Before the architect of a new run, and before the first resume of a run that has
 3. Every error the test cases expect: status and body are defined.
 4. Every environment value a test needs is named.
 5. Cases that cannot be automated in the sandbox (uptime over days, backup and restore, load beyond the sandbox) are listed as **manual**.
+6. No design item and no IT or ST case says the opposite of a decision in force (added by spec 49 section 2.2, which says how it is settled).
 
 The answer (`agents/impl-readiness.md`, role `design-reader`, strong tier) is a list of gaps, each with its check and the design items it concerns, and a list of manual cases. Code checks that the items and cases exist; an answer with unknown ones goes back, and what is still unknown after the last attempt is dropped with a note in the run's messages.
 

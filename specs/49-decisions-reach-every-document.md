@@ -8,12 +8,14 @@ RUN-0025 ended `done` with every test passing. Using the system showed faults no
 
 | # | Finding | Cause in MasterBA |
 |---|---|---|
-| 1 | The employee search still has birth date and hire date, which DR-0092 took out | The DR changed the Detail Design. The Basic Design item above it and an ST case still ask for both. Impact analysis follows trace links **down** from the items a DR names, so nothing leads to the item above or to the test cases of that item. The code followed the ST case and passed |
+| 1 | The employee search still has birth date and hire date, which DR-0092 took out | The DR answers a question that names no item, so it reached **no** document and counted as propagated (132 of the 138 DRs of the project are like this). The Detail Design took it over because its writer reads all decisions; the SRS, the Basic Design and an ST case still ask for both. A DR that does name an item has a second hole: impact analysis follows trace links **down**, so nothing leads to the item above or to its test cases. The code followed the ST case and passed |
 | 2 | A search of the log by day takes UTC days | The conventions speak of local time for opening hours and closing dates only, and no review check names it |
 | 3 | The system does not start from `compose.yaml` and `.env.example` with what the design needs; the README names one account | The scaffold is fixed. The settings the code reads are known only at the end, and nobody compares |
 | 4 | The menu shows every screen to every role, the menu page is empty, lists show codes | The shell of the kit has no roles, and no convention or check asks for them |
 
 ## 2. A decision reaches what says the opposite
+
+### 2.1 When a DR is propagated
 
 Before the first document of a DR is revised, propagation looks for statements that contradict it.
 
@@ -28,6 +30,18 @@ This changes the rule of spec 07 that no model takes part in finding the documen
 Rejected: following all links up and down for every trigger. It would have every document read and revised by a model for each small decision, about 65,000 tokens per document.
 
 Limit: the check follows trace links. A sentence in an item that has no link to the changed one is not seen.
+
+### 2.2 Before code is written
+
+A DR without items has nothing to start from, and a check per answered question would cost a call each. The design readiness review (spec 47 section 4) already reads the design, the IT and ST cases and the decisions in force once, before the architect. It gets a fifth check, `contradiction`: a design item or a case that still says the opposite of a decision in force.
+
+- The reader and the decision agent get each decision with what it was asked about, up to 1,000 characters instead of 240: a list of conditions was cut before its end.
+- A contradiction names the decision and at least one design item. Code refuses one that names a decision that is not in force.
+- The decision agent reads each a second time and only says whether it is one. An older decision that a newer one replaced is none. Its own words are not used and the fail-closed checks of spec 45 do not apply: nothing is decided here.
+- All contradictions become one DR that repeats the decisions word for word, oldest first, propagated like any other and before the DR for the other gaps. Section 2.1 then takes it to the SRS and to the cases of the items above. Its trigger is `clarification`, so it may correct the SRS; when one of the decisions was the agent's own it is `design_gap` and leaves the BRD and the SRS alone.
+- A run that has a plan applies one DR, so there everything goes into one `design_gap` DR.
+
+Limits: the check runs where the readiness review runs, so not for a DR on finished code nor when every slice is built. It can miss a contradiction, and a run started without the decision agent stops and lists what was found.
 
 ## 3. A day is a day of the project
 
@@ -54,6 +68,7 @@ Not here: migrations instead of `synchronize`, and a screen for the administrati
 1. A DR on a Detail Design item whose Basic Design item and ST case contradict it revises both, the Basic Design first; without a conflict only the documents below are revised.
 2. An answer with an unknown item or a quote that is not there adds nothing; a second start of the propagation makes no second check.
 3. A `design_gap` DR that contradicts the SRS leaves the SRS as it is and opens a question.
-4. After a run that ended `done`, `.env.example` names every setting the production code reads, without values.
-5. The shell shows an entry with `roles` only to those roles; the scaffold's type check, lint and unit tests pass.
-6. `uv run pytest`, `ruff` and `mypy` pass; the code map and the change management document describe the check.
+4. A design item or case that contradicts a decision in force is found before the architect; the DR for it repeats the decision word for word, and a run without contradictions makes none.
+5. After a run that ended `done`, `.env.example` names every setting the production code reads, without values.
+6. The shell shows an entry with `roles` only to those roles; the scaffold's type check, lint and unit tests pass.
+7. `uv run pytest`, `ruff` and `mypy` pass; the code map and the change management document describe the check.
