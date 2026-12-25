@@ -19,6 +19,7 @@ _READS = (
 # Given by compose.yaml itself, or a switch of the scaffold with a default.
 GIVEN = frozenset({"DATABASE_URL", "FRONTEND_ORIGIN", "PORT", "DB_SYNC", "NODE_ENV", "TZ"})
 _LISTED = re.compile(rf"^#?\s*{_NAME}=", re.MULTILINE)
+_GIVEN_VALUE = re.compile(rf"^{_NAME}=[ \t]*([^\s#].*)$", re.MULTILINE)
 HEADING = "# この設計で使う設定です。先頭が # の行は省略できます（使うときは # を外します）。"
 
 
@@ -34,6 +35,18 @@ def settings_read(workspace: Path, files: Iterable[str]) -> dict[str, bool]:
             for name, default in pattern.findall(text):
                 found[name] = found.get(name, False) or not default
     return {name: found[name] for name in sorted(found) if name not in GIVEN}
+
+
+def example_values(workspace: Path, names: Iterable[str]) -> dict[str, str]:
+    """The values `.env.example` gives to these settings (spec 47 section 6.15)."""
+    path = workspace / EXAMPLE
+    if not path.is_file():
+        return {}
+    given = dict(_GIVEN_VALUE.findall(path.read_text(encoding="utf-8", errors="replace")))
+    values = {
+        name: given[name].split(" #")[0].strip().strip("\"'") for name in names if name in given
+    }
+    return {name: value for name, value in values.items() if value}
 
 
 def complete_example(workspace: Path, files: Iterable[str]) -> list[str]:

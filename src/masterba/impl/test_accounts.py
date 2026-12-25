@@ -47,6 +47,33 @@ def account_values(names: Collection[str]) -> dict[str, str]:
     }
 
 
+_PERSON = ("NAME", "FULL_NAME", "DISPLAY_NAME", "NAME_KANA", "EMAIL", "MAIL_ADDRESS")
+
+
+def person_names(accounts: Collection[str], needed: Collection[str]) -> list[str]:
+    """The settings in `needed` that complete an account: its person's name or mail address.
+
+    Only next to both a login id and a password of the same role (spec 47 section 6.15).
+    """
+    roles = {n.removesuffix("_LOGIN_ID") for n in accounts if n.endswith("_LOGIN_ID")}
+    keys = {f"{r}_{end}" for r in roles if f"{r}_PASSWORD" in accounts for end in _PERSON}
+    return sorted(keys & set(needed))
+
+
+def person_values(names: Collection[str]) -> dict[str, str]:
+    """A value per setting of `person_names`; two accounts never share one."""
+    out: dict[str, str] = {}
+    for n, name in enumerate(sorted(names)):
+        mark = chr(ord("A") + n % 26)
+        if name.endswith(("_EMAIL", "_MAIL_ADDRESS")):
+            out[name] = f"u{secrets.token_hex(6)}@example.com"
+        elif name.endswith("_KANA"):
+            out[name] = "シケン リヨウシャ" + "ー" * n
+        else:
+            out[name] = f"試験 利用者{mark}"
+    return out
+
+
 def provisioning_gap(table: Iterable[str], names: Collection[str]) -> str | None:
     """Why the design lacks a way to create the accounts of its roles, or None.
 

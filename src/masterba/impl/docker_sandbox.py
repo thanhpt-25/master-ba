@@ -28,6 +28,8 @@ from typing import Any, Protocol
 
 import httpx
 
+from masterba.impl.code_gates import is_production
+from masterba.impl.env_names import example_values, settings_read
 from masterba.impl.sandbox import (
     CaseOutcome,
     JUnitError,
@@ -41,7 +43,13 @@ from masterba.impl.sandbox import (
     selected_command,
 )
 from masterba.impl.stack import StackProfile
-from masterba.impl.test_accounts import account_names, account_password, account_values
+from masterba.impl.test_accounts import (
+    account_names,
+    account_password,
+    account_values,
+    person_names,
+    person_values,
+)
 from masterba.models.sandbox_clock import faketime_env
 
 SANDBOX_UID = 1000
@@ -286,6 +294,36 @@ def app_secret_names(workspace: Path) -> list[str]:
             continue
         names.update(_SECRET_NAME.findall(text))
     return sorted(names)[:_SECRET_NAME_LIMIT]
+
+
+def app_values(workspace: Path, profile: StackProfile) -> dict[str, str]:
+    """The values an IT or ST step gives to the settings of the application, by name.
+
+    The same for the application and for the tests: both read this environment. `system_env`
+    holds the fixed ones and wins.
+    """
+    files = [r.as_posix() for r, _ in _files(workspace, SKIPPED_PARTS)]
+    # A key the app reads and the sandbox does not set gets a random test value.
+    values = {name: secrets.token_hex(32) for name in app_secret_names(workspace)}
+    # Spec 44 10.44: accounts of the roles that the application seeds from env keys.
+    accounts = account_names(workspace, files)
+    settings = settings_read(workspace, [p for p in files if is_production(profile, p)])
+    people = person_names(accounts, [name for name, needed in settings.items() if needed])
+    for more in (
+        account_values(accounts),
+        person_values(people),
+        example_values(workspace, settings),  # spec 47 6.15: as the README starts it
+    ):
+        values = {**more, **values}
+    return values
+
+
+def unset_settings(workspace: Path, profile: StackProfile, text: str) -> list[str]:
+    """The settings `text` names that the code reads without a default and no step gives."""
+    files = [r.as_posix() for r, _ in _files(workspace, SKIPPED_PARTS)]
+    settings = settings_read(workspace, [p for p in files if is_production(profile, p)])
+    needed = {name for name, need in settings.items() if need} - set(app_values(workspace, profile))
+    return sorted(needed & set(re.findall(r"[A-Z][A-Z0-9_]*", text)))
 
 
 def workspace_archive(workspace: Path, uid: int = SANDBOX_UID) -> bytes:
@@ -628,16 +666,7 @@ class DockerSandbox:
                 )
                 self.engine.start(database)
                 env = self.system_env(password)
-                # A key the app reads and the sandbox does not set gets a random test value, the
-                # same for the app and for the tests (both read this environment).
-                for secret in app_secret_names(workspace):
-                    env.setdefault(secret, secrets.token_hex(32))
-                # Spec 44 10.44: accounts of the roles that the application seeds from env keys.
-                accounts = account_names(
-                    workspace, [r.as_posix() for r, _ in _files(workspace, SKIPPED_PARTS)]
-                )
-                for key, value in account_values(accounts).items():
-                    env.setdefault(key, value)
+                env = {**app_values(workspace, self.profile), **env}
                 # Spec 45 section 6: the system under test runs inside the working hours.
                 clock = limits.clock.resolve(self.now())
                 if clock is not None:

@@ -372,6 +372,34 @@ def test_a_sign_in_fault_stops_the_run_at_the_first_path(
     assert (workspace / "e2e/tests/smoke.e2e.ts").is_file()  # the tests stay for the resume
 
 
+def test_a_setting_without_a_value_ends_the_fixes_after_one(chain: ProjectStore) -> None:
+    """Spec 47 6.15: no turn of the e2e writer, one of the coder, and the stop names it."""
+    code = code_for(1)
+    needs = [
+        f.model_copy(
+            update={"content": f.content + "\nexport const mode = process.env.APP_MODE;\n"}
+        )
+        if "/infrastructure/" in f.path or n == 0
+        else f
+        for n, f in enumerate(code.files)
+    ]
+    models = Models(
+        strong=[with_screen(), *[OK] * 3],
+        std=[code.model_copy(update={"files": needs})] * 4,
+        light=[slice_tests(1), smoke()],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1) * 4)
+    sandbox.add(*[run(SandboxStep.TYPECHECK)] * 2)
+    sandbox.add_probe(*[causes(ST, {SMOKE_ID: "missing setting: APP_MODE"})] * 4)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    [stop] = result.escalations
+    assert stop.startswith("first path: ") and "without a value for APP_MODE" in stop
+    assert len([1 for step, _ in sandbox.probes if step is ST]) == 2
+    assert len(models.fakes["light"].calls) == 2 and len(models.fakes["std"].calls) == 2
+    assert ".env.example" in models.fakes["std"].calls[1].user
+
+
 def test_a_resume_runs_the_smoke_case_before_any_other_slice(chain: ProjectStore) -> None:
     broken = causes(ST, {SMOKE_ID: "Internal server error"})
     stopped = path_run(chain, [KEEP] * 6, *[broken] * 4)
