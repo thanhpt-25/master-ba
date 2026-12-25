@@ -238,6 +238,14 @@ Finding of RUN-0025 on a copy (2026-12-25): ST at 43 of 45, then no IT or ST run
 - **A resume of the system step tries the files a killed run left.** The workspace goes back to the last commit first, and IT and ST measure it. Then the files that differed are put in and judged by the same checks as a new answer, without a model; a case they break takes them back. A half-written slice is still thrown away (spec 44 section 10.2).
 - **A decision also wins over a test case that is older than it.** The brief said this only about the Basic Design. The e2e writer kept a system test that searches by two dates a decision had left out of the search conditions, and the coder then built that search.
 
+### 6.11 The review reads what every resume changed
+
+Finding of RUN-0025 on a copy (2026-12-25), before its last review was paid for: the reviewer of the system step reads the difference to the start of the step, and a resume starts the step again. The fixes that earlier stops had kept and committed were in no difference any more. With all cases passing, the last resume would have found nothing to review and the run would have ended as done, with 26 production files that only the access sweep had partly read.
+
+- The difference starts at the last commit of the workspace that is not a system step in progress: the last slice, or the end of the last finished run. So a resume reviews all fixes of the step, whoever made them.
+- Production files come first in the difference; test files take the room that is left.
+- The rest of the step (undo, the history shown to the coder) still starts from the state of this resume.
+
 ## 7. The harness is tested without paid runs (PR 47.5)
 
 ### 7.1 Recorded runs
