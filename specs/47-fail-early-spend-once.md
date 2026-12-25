@@ -220,6 +220,14 @@ Finding of RUN-0025 on a copy (2026-12-25): the coder's answer with 15 corrected
 - A stop that takes back a change no test has judged writes it down as the last `coder-files` transcript. A resume tries such a change before it asks a model: it goes through the same checks as a new answer, and a case it breaks undoes it. A change that was tested and did not help is not kept.
 - A transcript with a masked secret is not used.
 
+### 6.9 Missing unit tests are owed, they do not hide the result
+
+Finding of RUN-0025 on a copy (2026-12-25): the same 15 files passed the type check, lint and the unit tests, then the coverage gate refused them: two new files (a screen's missing service and its domain rule) had no unit test. IT and ST did not run. The coder may not write tests, and in the system step nobody else was asked, so a fix that needs a new domain or application file could never pass. A slice already asks the test writer (spec 44 10.10).
+
+- When coverage is the only gate that fails, IT and ST run all the same and decide whether the change is kept. The files under the limit are written down as owed, in the checkpoint too.
+- Before the system step may end, the test writer writes the unit tests of the owed files, one call per slice, at most twice. Type check, lint and coverage must then pass. If they do not, the step stops with that reason; it never ends as done with a file owed.
+- Every other gate refuses a change before IT and ST, as before. The limit itself does not change.
+
 ## 7. The harness is tested without paid runs (PR 47.5)
 
 ### 7.1 Recorded runs
