@@ -125,6 +125,10 @@ class ImplContext:
     readiness: Readiness | None = None
     # Spec 47 section 5.3: True once the smoke case of the first path passed.
     smoke: bool = False
+    # Spec 47 section 5.6: the ST cases that wait, with the slice each waits for; and, during the
+    # early step of a slice, the slices a case may wait for.
+    waiting: dict[str, str] = field(default_factory=dict)
+    unbuilt: tuple[Slice, ...] = ()
     # Spec 47 section 5.2: the slice a stop left green, before its early cases and review were
     # through: `slice`, its `test_files` and the text `before` it of each file it changed.
     green: dict[str, Any] = field(default_factory=dict)

@@ -76,6 +76,7 @@ from masterba.models.ids import SliceId
 from masterba.team.impl_briefs import (
     _IMPORT_SPEC,
     MAX_PICKS,
+    SMOKE_ID,
     Brief,
     _change_lines,
     _failing_files,
@@ -139,6 +140,8 @@ class _SliceState:
     tested: bool = False
     checked: dict[str, str] | None = None
     best: dict[str, str] | None = None
+    # spec 47 section 5.6: who answers a question of the coder about an ST case (early step)
+    ask_st: Callable[[Sequence[CoderQuestion]], str] | None = None
     # spec 47 section 5.2: the workspace when the slice was last green
     green: dict[str, str] | None = None
     # spec 47 section 6.6: the failing ST cases (case, message) the e2e writer judged last, and
@@ -575,6 +578,10 @@ def _empty_change(answer: FileChanges) -> bool:
     )
 
 
+def _is_st(ctx: ImplContext, test_id: str) -> bool:
+    return test_id == SMOKE_ID or (test_id in ctx.cases and ctx.cases[test_id].level is Level.ST)
+
+
 def _answer(
     ctx: ImplContext,
     item: Slice,
@@ -585,6 +592,11 @@ def _answer(
 ) -> str:
     """Send the coder's questions to the test writer; returns what the coder is told."""
     team = ctx.team
+    st = [q for q in questions if _is_st(ctx, q.test_id)] if state.ask_st else []
+    if st and state.ask_st:
+        told = state.ask_st(st)
+        rest = [q for q in questions if q not in st]
+        return f"{told} {_answer(ctx, item, stats, state, rest, counted)}" if rest else told
     if counted and stats.questions >= MAX_QUESTIONS:
         return (
             f"No more questions on {item.id} ({MAX_QUESTIONS} were asked); "
@@ -1037,6 +1049,8 @@ class ImplProgress(FrozenModel):
     smoke: bool = False
     # Spec 47 section 5.2: the slice a stop left green (`ImplContext.green`), or empty.
     green: dict[str, Any] = Field(default_factory=dict)
+    # Spec 47 section 5.6: the ST cases that wait for a slice.
+    waiting: dict[str, str] = Field(default_factory=dict)
 
 
 def progress_of(
@@ -1059,6 +1073,7 @@ def progress_of(
         readiness=ctx.readiness if ctx else None,
         smoke=ctx.smoke if ctx else False,
         green=dict(ctx.green) if ctx else {},
+        waiting=dict(ctx.waiting) if ctx else {},
     )
 
 

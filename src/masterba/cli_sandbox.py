@@ -2,8 +2,11 @@
 
 import argparse
 import json
+import signal
 import sys
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -141,6 +144,23 @@ def impl_check_cli(
     return 0 if report.passed else 3
 
 
+@contextmanager
+def _stop_is_interrupt() -> Iterator[None]:
+    """SIGTERM ends a run like Ctrl-C, so a green slice is kept (spec 47 section 5.6)."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def interrupt(_signum: int, _frame: object) -> None:
+        raise KeyboardInterrupt
+
+    before = signal.signal(signal.SIGTERM, interrupt)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
 def run_impl_cli(
     args: argparse.Namespace,
     store: ProjectStore,
@@ -171,18 +191,20 @@ def run_impl_cli(
             if templates_root is not None
             else (lambda _dr: False)
         )
-        result = run_impl_autonomously(
-            store,
-            picker,
-            DockerSandbox(profile, tag, docker),
-            propagate,
-            stack=choice,
-            stacks_dir=stacks_dir,
-            resume=(Resume(args.resume, reopen_system=args.reopen_system) if args.resume else None),
-            templates_root=templates_root,
-            from_dr=args.resume_from_dr,
-            before_open=lambda: check_models(picker),
-        )
+        resume = Resume(args.resume, reopen_system=args.reopen_system) if args.resume else None
+        with _stop_is_interrupt():
+            result = run_impl_autonomously(
+                store,
+                picker,
+                DockerSandbox(profile, tag, docker),
+                propagate,
+                stack=choice,
+                stacks_dir=stacks_dir,
+                resume=resume,
+                templates_root=templates_root,
+                from_dr=args.resume_from_dr,
+                before_open=lambda: check_models(picker),
+            )
     except NothingToRerunError as error:
         _emit({"stage": "CODE", "status": "nothing_to_rerun", "reason": str(error)})
         return 0

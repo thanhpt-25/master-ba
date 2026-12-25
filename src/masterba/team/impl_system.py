@@ -9,7 +9,7 @@ and pass the code gates before IT and ST run again.
 import hashlib
 import posixpath
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, fields
 from functools import partial
 from typing import Any
@@ -431,6 +431,28 @@ def _unnamed(ctx: ImplContext, wanted: Sequence[str]) -> list[str]:
     return [f"{tc} has no test named after it" for tc in wanted if tc not in named]
 
 
+def _put_off(ctx: ImplContext, answer: FileChanges, cases: Collection[str]) -> list[str]:
+    """Keep the cases an answer puts off (spec 47 section 5.6); the problems of the others."""
+    for tc in tc_ids_in(*(f.content for f in answer.files)):  # it has a test after all
+        if tc in cases:
+            ctx.waiting.pop(tc, None)
+    if not ctx.unbuilt or not answer.later:
+        return []
+    open_slices = [s.id for s in ctx.unbuilt]
+    problems = []
+    for tc, slice_id in answer.later.items():
+        if tc not in cases or tc == SMOKE_ID:
+            problems.append(f"{tc} is not a case you may put off")
+        elif slice_id not in open_slices:
+            problems.append(
+                f"{tc} waits for {slice_id}, which is no slice that is still to be built "
+                f"({', '.join(open_slices)}): write its test now"
+            )
+        else:
+            ctx.waiting[tc] = slice_id
+    return problems
+
+
 def _write_e2e(
     ctx: ImplContext,
     stats: SystemStats,
@@ -463,11 +485,11 @@ def _write_e2e(
             feedback = [unread(ctx, Role.E2E_WRITER)]
             continue
         team.log("e2e-writer-files", changes.model_dump_json(indent=2))
-        problems = _e2e_problems(ctx, changes)
+        problems = [*_put_off(ctx, changes, st_ids), *_e2e_problems(ctx, changes)]
         if not problems:
             touched, problems = _apply_e2e(ctx, changes)
             written = list(dict.fromkeys([*written, *touched]))
-            problems += _unnamed(ctx, st_ids)
+            problems += _unnamed(ctx, [tc for tc in st_ids if tc not in ctx.waiting])
         if not problems:
             team.post(
                 "e2e-writer", "coder", MessageType.DONE, None, f"{len(st_ids)} ST case(s) written"
@@ -569,6 +591,9 @@ def _answer(
             return " ".join([*notes, "The e2e writer could not answer; make the tests pass."])
         team.log("e2e-writer-answer", answer.model_dump_json(indent=2))
         note = answer.note.strip() or "(no explanation)"
+        if brief is not None:
+            _put_off(ctx, answer, [q.test_id for q in asked])
+            st_ids = [tc for tc in st_ids if tc not in ctx.waiting]
         problems = problems or _take_e2e(ctx, stats, answer, st_ids)
         if not problems:
             break

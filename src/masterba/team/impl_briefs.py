@@ -913,6 +913,14 @@ it there instead of writing a second one: a helper that calls a route with an ac
 the route does not name is refused by the application, whatever the test expects."""
 
 
+LATER_TEXT = """## Slices that are not built yet
+
+A case whose precondition or steps need data or a function that only one of these slices builds
+is not tested now. Return it in `later` (case id: id of the last slice it needs) and write no test
+for it, neither one that fails on purpose nor one that is skipped. It comes back to you when that
+slice is built. A fault of a slice that is built is no reason to put a case off."""
+
+
 def early_e2e_brief(ctx: ImplContext, cases: Sequence[str], items: Sequence[Slice]) -> str:
     """The end-to-end writer's brief for some cases and the slices they belong to (section 5)."""
     refs = {r for s in items for r in s.design_refs}
@@ -921,6 +929,8 @@ def early_e2e_brief(ctx: ImplContext, cases: Sequence[str], items: Sequence[Slic
     lines = _view(ctx, "## System test cases (ST) to write now", cases, design, items)
     if SMOKE_ID in cases:
         lines += [SMOKE_TEXT, ""]
+    elif ctx.unbuilt:
+        lines += [LATER_TEXT, "", *(f"- {s.id} {s.title}" for s in ctx.unbuilt), ""]
     lines += [STABLE_END, "", "## Workspace files", "", *file_list(ctx), "", *_route_lines(ctx)]
     e2e = _e2e_files(ctx)
     holding = [p for p in e2e if set(tc_ids_in(_source(ctx, p))) & {*cases, SMOKE_ID}]
