@@ -117,7 +117,7 @@ The dashboard shows a "Resume" button on an escalated or waiting run that has a 
 | Job | Runs on | Steps |
 |---|---|---|
 | `quick` | push to `main`, and pull requests | `uv sync --frozen`, `ruff check`, `ruff format --check`, `mypy src tests`, `pytest -m "not slow and not live and not rag_eval and not sandbox" --no-cov` (`-m` replaces the default filter of `pyproject.toml`; without `not sandbox` this job repeated the `sandbox` job) |
-| `full` | push to `main`, and pull requests that touch `src/` or `tests/` | `pytest -m "not live"` with coverage |
+| `full` | push to `main`, and pull requests that touch `src/` or `tests/` | all tests with coverage, `pytest -n auto` (one worker per CPU, 2026-12-25) |
 | `image` | push to `main`, and pull requests that touch the Dockerfile, `compose.yaml` or `pyproject.toml` | build the image, run `masterba doctor` and the quick test job inside it, check that the image holds no key (5.3) |
 
 A `slow` marker is registered in `pyproject.toml`. Tests are marked slow from measured durations (`pytest --durations=50`), not by guess; the target is a `quick` job under one minute on the CI runner. The `live` marker stays excluded everywhere.
