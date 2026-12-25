@@ -21,7 +21,7 @@ It was started with Docker Compose and used with one account per role. Sign-in, 
 
 | # | Finding | Where the cause is |
 |---|---|---|
-| 1 | A search of the operation log by day takes UTC days: 09:00 to 08:59 of the next day in Japan | no rule tells the coder or the reviewer that a calendar day is a day in the project's time zone |
+| 1 | A search of the operation log by day takes UTC days: 09:00 to 08:59 of the next day in Japan | the rule on local time in the stack conventions names opening hours and closing dates, not a day a user searches by |
 | 2 | The employee search still has birth date and hire date, which DR-0092 took out | the DR reached the Detail Design, but the Basic Design and an ST case still ask for them; the code follows the ST case, so every test passes |
 | 3 | `compose.yaml` and `.env.example` do not carry every variable the code reads (first HR account, a key of the reference API) | the scaffold is fixed; nothing compares it with what the code reads |
 | 4 | The README names only the administrator, who can open no business screen | same as 3 |
