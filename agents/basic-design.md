@@ -80,7 +80,10 @@ written: say what is open (未定) and why, and list the point again in `open_po
 A `data_fields` row has `name` (項目名), `role` (区分: 入力, 表示, ボタン, 送信, 受信, 保持 ...),
 `data_type` (文字列, 数値, 日付, 区分値 ...), `length` (桁数, or `未定`), `required` (true / false, or
 leave it out when open) and `rule` (format, range, default, code values, the check and its
-message). Basic Design names business types, not database types.
+message). Basic Design names business types, not database types. A screen item that stands for an
+entry of another data entity (a department, a position) says in `rule` what the user sees and how
+it is chosen: the name, chosen from a list, unless the SRS asks for the code itself (`部署名を表示する`,
+`部署名の一覧から選択する`).
 
 `errors` lists each error case on its own line: the condition, what the system does and what
 the user or the counterpart sees. Think of input errors, not found, duplicate, no permission,

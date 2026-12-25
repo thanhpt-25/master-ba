@@ -112,6 +112,7 @@ from masterba.team.impl_loop import (
     progress_of,
     stats_from,
 )
+from masterba.team.impl_migration import write_migration
 from masterba.team.impl_slices import run_slices
 from masterba.team.impl_system import run_system, system_stats_from
 from masterba.team.models import MessageType, TaskStatus
@@ -1046,6 +1047,7 @@ def run_impl(
         if system_done:  # spec 49 section 4: the system starts with what its README says
             sources = [p for p in workspace_files(workspace) if is_production(profile, p)]
             complete_example(workspace, sources)
+            write_migration(context, system)  # spec 50 section 3
         save(progress_of(done, stats, system.progress(), system_done, context))
         if system_done:
             commit([workspace], f"system tests {team.run_id}")

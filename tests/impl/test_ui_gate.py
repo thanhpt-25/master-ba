@@ -122,3 +122,28 @@ def test_the_ui_checklist_reaches_the_coder_and_the_reviewer() -> None:
     assert "UI-01" in rules
     assert "UI-02" in rules
     assert "UI-03" not in rules
+
+
+@pytest.mark.parametrize(
+    ("column", "named"),
+    [
+        ("{ key: 'departmentCode', header: '所属部署' }", True),
+        (
+            "{ key: 'departmentCode', header: '所属部署', render: (row) => row.departmentCode },",
+            True,
+        ),
+        ("{ key: 'positionId', header: '役職', render: (r) => r.positionId ?? '-' }", True),
+        ("{ key: 'positionId', header: '役職', render: (row) => row.positionName }", False),
+        ("{ key: 'departmentCode', header: '部署コード' }", False),
+        ("{ key: 'loginId', header: 'ログインID' }", False),
+        ("{ key: 'name', header: '氏名' }", False),
+    ],
+)
+def test_a_column_that_shows_a_bare_code_is_named_to_the_reviewer(
+    tmp_path: Path, column: str, named: bool
+) -> None:
+    """Spec 50 section 2: advisory only, the design may ask for the code."""
+    report = check_ui(tmp_path, NEST, with_page(tmp_path, GOOD + f"const C = [\n  {column}\n]\n"))
+    assert report.problems == []
+    found = [a for a in report.advisories if "UI-07" in a and "ListPage.tsx:4" in a]
+    assert len(found) == int(named)

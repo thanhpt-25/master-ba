@@ -46,8 +46,7 @@ The dependencies are fixed by the sandbox image; never change a `package.json` o
 - `frontend/src/App.tsx` shows the application shell after sign-in: add one `{ id, label }` entry per screen to its
   `NAV` array and show the screen when `page` is its id. A screen not every role may use gets `roles` too: the codes
   the design gives for its functions (`{ id, label, roles: ['HR'] }`), so the menu shows a user only what they may open.
-- A list or a detail shows the name of a department, a position or a state, not its code; the code stands next to the
-  name only when the design asks for it.
+- What a list, a detail or an input shows of a department, a position or a state: see "Names and codes".
 - Labels, headings and messages are the Japanese texts of the Basic Design screens; give every input a `<label>`.
 - Look and feel (spec 46): build every screen from the kit in `frontend/src/ui/` (it is protected: use it, do not edit it):
   `AppShell`, `PageTitle` (the one `h1`), `Field` (label, 必須 mark, error text) for every input, `Button`
@@ -94,6 +93,25 @@ The dependencies are fixed by the sandbox image; never change a `package.json` o
   created at start when missing), `FRONTEND_ORIGIN` (allowed origin), `PORT` and `VITE_API_URL` (API address of the frontend).
 - An account of another role that the design creates at start reads `<ROLE>_LOGIN_ID` and `<ROLE>_PASSWORD`.
 - A setting only the design needs has the name the design gives it.
+
+## Names and codes
+
+- A user sees and chooses names. Where the design names an entry of a master (所属部署, 役職) and does not say コード or ID, it
+  means the name. A response that a screen shows carries the name next to the code or id (`departmentCode`,
+  `departmentName`), looked up in the backend; the slice that builds the response adds it, not the one that builds the screen.
+- An input that names such an entry is a `<select>` in a `Field` (`control`), filled from the API: the name is the text,
+  the code or id is the value. The user never types a code by hand, unless the design asks for the code itself.
+- A stored state or type (`ACTIVE`) is shown with its label of the design.
+- An interface for another system returns exactly the fields its design lists.
+
+## Database tables
+
+- The tables come from the TypeORM entities; an entity states its lengths, nullability, unique constraints and indexes.
+  Write no migration and no `CREATE TABLE`: MasterBA writes the files in `backend/migrations/` after the last test.
+- `app.module.ts` connects with `databaseOptions()` of `backend/src/shared/infrastructure/database.ts`, which decides how
+  tables are created. Never set `synchronize`, `migrations` or `migrationsRun`; add another option next to
+  `...databaseOptions()`.
+- A new required column of an entity that may already have rows gets a `default`.
 
 ## Dates and times
 

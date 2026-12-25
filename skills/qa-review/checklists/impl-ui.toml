@@ -29,3 +29,8 @@ text = "Frontend files only: on-screen texts are natural Japanese in the wording
 id = "UI-06"
 severity = "blocking"
 text = "Frontend files only: the menu entry of a screen that not every role may use names its roles, and they are the roles the design gives for the functions of that screen. A backend-only change raises nothing here."
+
+[[checks]]
+id = "UI-07"
+severity = "blocking"
+text = "A screen shows and offers the name of a department, a position or another entry of a master, and the label of a state, never the bare code or id, unless the design asks for the code; the response the screen reads carries the name, and an input that names such an entry is a list to choose from. An interface for another system keeps the fields of its design."

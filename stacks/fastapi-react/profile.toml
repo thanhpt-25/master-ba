@@ -56,6 +56,7 @@ label = "データベース"
 values = ["postgresql"]
 
 [allowed_dependencies]
+"alembic" = "1.20.1"
 "@eslint/js" = "10.0.1"
 "@playwright/test" = "1.66.0"
 "@testing-library/dom" = "10.4.2"
@@ -95,12 +96,20 @@ context_case = "snake"
 package_marker = "__init__.py"
 unit_test_root = "backend/tests/unit/{context}"
 it_test_root = "backend/tests/it"
-protected = ["backend/requirements*.txt", "backend/constraints.txt", "backend/pyproject.toml", "*/package.json", "*/package-lock.json", "*/tsconfig*.json", "*/eslint.config.*", "*/vite.config.ts", "*/playwright.config.ts", "e2e/support/*", "compose.yaml", "frontend/src/ui/*"]
+protected = ["backend/requirements*.txt", "backend/constraints.txt", "backend/pyproject.toml", "*/package.json", "*/package-lock.json", "*/tsconfig*.json", "*/eslint.config.*", "*/vite.config.ts", "*/playwright.config.ts", "e2e/support/*", "compose.yaml", "frontend/src/ui/*", "backend/scripts/*", "backend/migrations/**", "backend/app/shared/infrastructure/schema.py"]
 red_syntax = ["SyntaxError", "IndentationError", "error TS1\\d{3}"]
 wiring = ["backend/app/main.py", "frontend/src/App.tsx", "frontend/src/api/client.ts"]
 refresh = ["e2e/playwright.config.ts", "e2e/support/base.ts", "frontend/src/ui/tokens.css", "frontend/src/ui/base.css", "frontend/src/ui/AppShell.tsx", "frontend/src/ui/Button.tsx", "frontend/src/ui/EmptyState.tsx", "frontend/src/ui/Field.tsx", "frontend/src/ui/Notice.tsx", "frontend/src/ui/PageTitle.tsx", "frontend/src/ui/Spinner.tsx", "frontend/src/ui/Table.tsx", "frontend/src/ui/index.ts"]
 import_roots = { app = "backend/app", tests = "backend/tests" }
 import_names = { pyjwt = ["jwt"], fastapi = ["fastapi", "starlette"], pydantic = ["pydantic", "pydantic_core"] }
+
+# Spec 50 section 3: after IT and ST the sandbox writes what the models have and the migrations
+# do not give. `needs` is the file through which the application applies them.
+[migrations]
+command = "cd backend && python -m scripts.generate_migration"
+folder = "backend/migrations/versions"
+files = "*.py"
+needs = "backend/app/shared/infrastructure/schema.py"
 
 [system]
 database_image = "postgres:17-alpine"

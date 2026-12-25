@@ -266,7 +266,8 @@ The loops collect what only the customer can settle and give back what the custo
    and Vite server. Failing IT or ST cases go to the coder with a system brief; each fix must keep
    the unit tests green and pass the code gates before IT and ST run again (same attempt cap and
    upgrade rule). The coder's questions on ST tests go to the end-to-end writer. A green system
-   step commits `code(P): system tests RUN-####`.
+   step first lets the sandbox write the database migration (step `migration`, no model call;
+   `team/impl_migration.py`, spec 50 section 3), then commits `code(P): system tests RUN-####`.
 6. After the system step code scans the workspace (trace headers, test case ids), assigns
    `CODE-####` ids into `code/index.json`, writes the run's report `code/reports/RUN-####.json`
    (results per case and level, coverage per layer and context, slice stats, tokens per role and

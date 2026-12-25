@@ -59,8 +59,8 @@ SKIPPED_PARTS = frozenset(
 # Folders of a stack that never go into its image build context.
 BUILD_SKIPPED_PARTS = SKIPPED_PARTS | {"test-results", ".pytest_cache", ".mypy_cache"}
 CA_FILE_ENV = "MASTERBA_SANDBOX_CA_FILE"
-# The steps that need the database (IT) and the started system (ST), on an internal network.
-SYSTEM_STEPS = frozenset({SandboxStep.TEST_IT, SandboxStep.TEST_ST})
+# The steps on an internal network: the database (IT, the migrations) and the started system (ST).
+SYSTEM_STEPS = frozenset({SandboxStep.TEST_IT, SandboxStep.TEST_ST, SandboxStep.MIGRATION})
 DATABASE_HOST = "db"
 DB_WAIT_SECONDS = 60
 APP_WAIT_SECONDS = 180
@@ -508,6 +508,10 @@ class DockerSandbox:
         }
 
     def _command(self, step: SandboxStep, cases: Sequence[str]) -> str:
+        if step is SandboxStep.MIGRATION:
+            if self.profile.migrations is None:
+                raise ValueError(f"{self.profile.id} has no migrations")
+            return self.profile.migrations.command
         if not cases:
             return self.profile.commands[step.value]
         return selected_command(self.profile.select[step.value], cases)
@@ -564,6 +568,19 @@ class DockerSandbox:
         missing = [p for p in patterns if p not in found]
         error = f"no result file for {', '.join(missing)}" if missing else None
         return _Collected(cases, coverage, error)
+
+    def _migrations(self, container: str) -> dict[str, str]:
+        """The files of the migration folder after the step (spec 50 section 3.2)."""
+        rules = self.profile.migrations
+        if rules is None:
+            return {}
+        archive = self.engine.get_archive(container, f"{WORKSPACE}/{rules.folder}")
+        found: dict[str, str] = {}
+        for name, data in _members(archive) if archive else ():
+            parts = PurePosixPath(name).parts
+            if len(parts) == 2 and fnmatch.fnmatchcase(parts[1], rules.files):
+                found[f"{rules.folder}/{parts[1]}"] = data.decode("utf-8")
+        return found
 
     def _pages(
         self, container: str, report: str, cases: Sequence[CaseOutcome]
@@ -637,6 +654,9 @@ class DockerSandbox:
                 self.engine.kill(container)
             stdout, stderr = self.engine.logs(container)
             collected = self._collect(container, step)
+            made = (
+                self._migrations(container) if step is SandboxStep.MIGRATION and code == 0 else {}
+            )
         finally:
             if container is not None:
                 self.engine.remove_container(container)
@@ -656,4 +676,5 @@ class DockerSandbox:
             stdout=cut(stdout),
             stderr=cut(stderr),
             clock=None if clock is None else clock.isoformat(timespec="seconds"),
+            files=made,
         )
