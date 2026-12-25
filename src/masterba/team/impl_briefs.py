@@ -798,7 +798,26 @@ def _route_lines(ctx: ImplContext) -> list[str]:
             f"{', '.join(keys)} (generated for each run; the application seeds them).",
             "",
         ]
+    if api_keys := api_key_names(ctx):
+        lines += [
+            "API keys the application reads, which a test may read from the environment too: "
+            f"{', '.join(api_keys)}.",
+            "",
+        ]
     return lines
+
+
+_API_KEY_READ = re.compile(
+    r"""(?:env\.|env\[['"]|environ\[['"]|getenv\(['"]|get(?:OrThrow)?(?:<\w+>)?\(['"])"""
+    r"([A-Z][A-Z0-9_]*_KEY)\b"
+)
+
+
+def api_key_names(ctx: ImplContext) -> list[str]:
+    """The API keys the application reads from its environment; the sandbox gives the tests the
+    same values (spec 47 section 6.6)."""
+    files = _production_of(ctx, workspace_files(ctx.workspace))
+    return sorted({n for p in files for n in _API_KEY_READ.findall(_source(ctx, p))})
 
 
 def _account_files(ctx: ImplContext) -> list[str]:
@@ -821,6 +840,32 @@ def e2e_brief(ctx: ImplContext, extra: Sequence[str] = ()) -> str:
     shown = [*_e2e_files(ctx), *_e2e_config(ctx), *extra, *_frontend_files(ctx)]
     lines += ["## File contents", "", files_view(ctx.workspace, shown)]
     return "\n".join(lines)
+
+
+# Characters of the files in full of a judging brief (section 6.6).
+JUDGE_BUDGET = 80_000
+
+
+def judge_brief(
+    ctx: ImplContext, cases: Sequence[str], digest: Sequence[str], needs: Sequence[str] = ()
+) -> Brief:
+    """What the end-to-end writer sees to judge failing ST cases: their tests, what each case
+    reported, the screens and the routes (spec 47 section 6.6)."""
+    focus = _ranked_owners(ctx, cases)
+    lines = _view(ctx, "## Failing system test cases (ST)", cases, _screens(ctx), focus)
+    lines += [STABLE_END, "", "## Workspace files", "", *file_list(ctx), "", *_route_lines(ctx)]
+    if digest:
+        lines += ["## What each of these cases reported", "", *digest, ""]
+    e2e = _e2e_files(ctx)
+    holding = [p for p in e2e if set(tc_ids_in(_source(ctx, p))) & set(cases)]
+    helpers = [p for p in e2e if not p.endswith(".e2e.ts")]
+    front = _frontend_files(ctx)
+    screens = [p for s in focus for p in [*_traced(ctx, s), *_wiring(ctx, s, True)] if p in front]
+    near = [n for s in focus[:SYSTEM_FOCUS] for n in _contexts_of(ctx.architecture.model, s)]
+    around = [*front, *_budgeted(ctx, list(dict.fromkeys(near)))]
+    must = [*needs, *holding, *helpers]
+    shown, full = shown_files(ctx, must, screens, around, JUDGE_BUDGET)
+    return Brief("\n".join([*lines, *shown]), full)
 
 
 # The smoke case of the first path (spec 47 section 5.3): an id no test specification uses.
@@ -1006,7 +1051,9 @@ def system_brief(
         "cases fail against the running system. Change the production code until they pass; "
         "the unit tests must stay green. If the test of a failing case itself breaks the design "
         "or an access rule (for example a token without a claim the design requires), do not "
-        "loosen the production code: ask the test writer through a question that names the test id."
+        "loosen the production code: ask the test writer through a question that names the test "
+        "id. Do the same for a test that relies on an id the database assigns, or that creates "
+        "data under a name the start data already uses."
     )
     if target.note():
         title += f"\n\n{target.note()}"
@@ -1022,7 +1069,9 @@ def system_brief(
     production = _budgeted(ctx, names)
     others = [n for s in plan for n in _contexts_of(model, s) if n not in names]
     rest = _budgeted(ctx, list(dict.fromkeys(others)), OTHER_BUDGET)
-    errors = error_files(ctx, [*feedback, *digest])
+    # a stack line names the end-to-end test; it is not the coder's to change
+    e2e = set(_e2e_files(ctx))
+    errors = [p for p in error_files(ctx, [*feedback, *digest]) if p not in e2e]
     frontend = _frontend_files(ctx)
     if not named or st:
         counterparts = api_counterparts(ctx, feedback) if st else []

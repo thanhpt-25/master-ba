@@ -7,12 +7,14 @@ dropped, a non-root user, CPU/memory/PID/wall-clock limits, and only the workspa
 Nothing of MasterBA (environment, keys, `.masterba/`, other projects) is ever visible inside.
 """
 
+import dataclasses
 import datetime as dt
 import fnmatch
 import hashlib
 import io
 import json
 import os
+import posixpath
 import re
 import secrets
 import shlex
@@ -34,6 +36,7 @@ from masterba.impl.sandbox import (
     SandboxResult,
     SandboxStep,
     cut,
+    page_snapshot,
     parse_junit,
     selected_command,
 )
@@ -46,6 +49,9 @@ WORKSPACE = "/workspace"
 LABEL = "masterba.sandbox"
 MAX_WORKSPACE_BYTES = 50_000_000
 MAX_RESULT_BYTES = 10_000_000
+# The file Playwright writes for a failed test, and how many of them one run reads.
+PAGE_FILE = "error-context.md"
+MAX_PAGES = 60
 # Never copied into the sandbox: dependencies come from the image, reports are produced inside.
 SKIPPED_PARTS = frozenset(
     {"node_modules", "reports", "dist", ".vite-cache", ".git", "__pycache__", ".venv"}
@@ -551,12 +557,33 @@ class DockerSandbox:
                     if relative.endswith(".json"):
                         coverage.update(coverage_lines(data.decode("utf-8"), relative))
                     else:
-                        cases.extend(parse_junit(data.decode("utf-8")))
+                        found_cases = parse_junit(data.decode("utf-8"))
+                        cases.extend(self._pages(container, relative, found_cases))
                 except (UnicodeDecodeError, ValueError, JUnitError) as bad:
                     return _Collected(cases, coverage, f"{relative}: {bad}")
         missing = [p for p in patterns if p not in found]
         error = f"no result file for {', '.join(missing)}" if missing else None
         return _Collected(cases, coverage, error)
+
+    def _pages(
+        self, container: str, report: str, cases: Sequence[CaseOutcome]
+    ) -> Iterator[CaseOutcome]:
+        """The cases with the page a failed browser test ended on (spec 47 section 6.6)."""
+        left = MAX_PAGES
+        for case in cases:
+            context = next((a for a in case.attachments if a.endswith(PAGE_FILE)), None)
+            if context is None or not left:
+                yield case
+                continue
+            left -= 1
+            path = posixpath.normpath(posixpath.join(posixpath.dirname(report), context))
+            archive = None if path.startswith("..") else self._file(container, path)
+            page = page_snapshot(archive.decode("utf-8", "replace")) if archive else ""
+            yield dataclasses.replace(case, page=page)
+
+    def _file(self, container: str, path: str) -> bytes | None:
+        archive = self.engine.get_archive(container, f"{WORKSPACE}/{path}")
+        return next((data for _, data in _members(archive)), None) if archive else None
 
     def run(
         self, workspace: Path, step: SandboxStep, limits: Limits, cases: Sequence[str] = ()

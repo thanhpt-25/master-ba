@@ -29,6 +29,9 @@ def as_data(result: SandboxResult, mask: Callable[[str], str] = str) -> dict[str
             **case,
             "result": TestResult(case["result"]).value,
             "message": mask(case["message"]),
+            "detail": mask(case["detail"]),
+            "page": mask(case["page"]),
+            "attachments": list(case["attachments"]),
             "tc_ids": list(case["tc_ids"]),
         }
         for case in data["cases"]
@@ -44,6 +47,7 @@ def from_data(data: Mapping[str, Any]) -> SandboxResult:
                 **case,
                 "result": TestResult(case["result"]),
                 "tc_ids": tuple(case.get("tc_ids", ())),
+                "attachments": tuple(case.get("attachments", ())),
             }
         )
         for case in data.get("cases", ())

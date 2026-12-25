@@ -52,21 +52,19 @@ from masterba.models import Layer, Slice
 from masterba.models.enums import Level, TestResult
 from masterba.team.impl_briefs import (
     SMOKE_ID,
-    SYSTEM_FOCUS,
-    _budgeted,
     _case_line,
-    _contexts_of,
     _e2e_files,
     _failing_files,
     _owners,
-    _ranked_owners,
     _Target,
     _test_layer,
     _under,
+    api_key_names,
     compile_brief,
     e2e_brief,
     early_e2e_brief,
     history_block,
+    judge_brief,
     level_ids,
     pick_brief,
     system_brief,
@@ -105,6 +103,8 @@ E2E_SUFFIX = ".e2e.ts"
 COMPILE_EXTRA = 2
 # The head of a failing case's message that the digest keeps (spec 44 10.37).
 CASE_DIGEST_CHARS = 700
+# What the digest shows of the pages the failing cases ended on, all cases together.
+DIGEST_PAGE_CHARS = 20_000
 # The names an end-to-end test may read from the environment: `process.env.NAME`.
 _ENV_READ = re.compile(
     r"process\.env\.([A-Za-z_][A-Za-z0-9_]*)|process\.env\[['\"]([^'\"]+)['\"]\]"
@@ -129,6 +129,8 @@ class SystemStats:
     advisories: list[str] = field(default_factory=list)
     # Case id -> the head of the runner's message in the last run (spec 44 10.37).
     failures: dict[str, str] = field(default_factory=dict)
+    # Case id -> the rest of the report and the page it ended on (spec 47 section 6.6).
+    details: dict[str, tuple[str, str]] = field(default_factory=dict)
     # The UTC time the last IT or ST step's clock started at, when it was moved (spec 45 s. 6).
     clock: str | None = None
 
@@ -149,8 +151,22 @@ class SystemStats:
         }
 
     def digest(self, ids: Sequence[str]) -> list[str]:
-        """One line per failed case of `ids`: its id and the head of the runner's message."""
-        return [f"{tc}: {self.failures[tc]}" for tc in ids if tc in self.failures]
+        """Per failed case of `ids`: its id, the head of the runner's message, where it failed
+        and, while there is room, the page it ended on."""
+        out: list[str] = []
+        room = DIGEST_PAGE_CHARS
+        for tc in ids:
+            if tc not in self.failures:
+                continue
+            text = f"{tc}: {self.failures[tc]}"
+            detail, page = self.details.get(tc, ("", ""))
+            if detail:
+                text += f"\n{detail}"
+            if page and len(page) <= room:
+                room -= len(page)
+                text += f"\nThe page at that moment:\n{page}"
+            out.append(text)
+        return out
 
     def advise(self, lines: Sequence[str]) -> None:
         for line in lines:
@@ -305,6 +321,7 @@ def _e2e_problems(ctx: ImplContext, changes: FileChanges) -> list[str]:
     allowed = set(ctx.profile.workspace.e2e_env) | set(
         account_names(ctx.workspace, workspace_files(ctx.workspace))  # spec 44 10.44
     )
+    allowed |= set(api_key_names(ctx))
     known = app_routes(ctx.workspace, ctx.profile, workspace_files(ctx.workspace))
     for f in changes.files:
         if f.path.endswith(".ts"):
@@ -464,42 +481,111 @@ def _answer(
     stats.questions += 1
     text = "; ".join(f"{q.test_id}: {q.question}" for q in asked)
     team.post("coder", "e2e-writer", MessageType.QUESTION, None, cut(text, 1000))
-    answer = _call(
-        ctx,
-        Role.E2E_WRITER,
-        False,
-        partial(
-            answer_questions,
-            brief=brief or e2e_brief(ctx, extra),
-            questions=tuple(asked),
-            prompt="impl-e2e-writer.md",
-            conventions=ctx.conventions,
-        ),
+    ask = partial(
+        answer_questions,
+        questions=tuple(asked),
+        prompt="impl-e2e-writer.md",
+        conventions=ctx.conventions,
     )
-    if answer is None:
-        return " ".join([*notes, "The e2e writer could not answer; make the tests pass."])
-    team.log("e2e-writer-answer", answer.model_dump_json(indent=2))
-    note = answer.note.strip() or "(no explanation)"
-    problems = _e2e_problems(ctx, answer)
-    if not problems:
-        saved = snapshot(ctx.workspace, _e2e_files(ctx))
-        touched, problems = _apply_e2e(ctx, answer)
-        problems += _unnamed(ctx, st_ids)
-        if problems:  # put the tests back: every ST case keeps its test
-            for rel in touched:
-                path = ctx.workspace / rel
-                if rel in saved:
-                    path.write_text(saved[rel], encoding="utf-8")
-                else:
-                    path.unlink(missing_ok=True)
-    if problems:
+    note = ""
+    for refused in (False, True):  # a refused change is sent back once (spec 47 section 6.6)
+        answer, problems = _ask_e2e(ctx, stats, [q.test_id for q in asked], ask, brief, note)
+        if answer is None:
+            return " ".join([*notes, "The e2e writer could not answer; make the tests pass."])
+        team.log("e2e-writer-answer", answer.model_dump_json(indent=2))
+        note = answer.note.strip() or "(no explanation)"
+        problems = problems or _take_e2e(ctx, answer, st_ids)
+        if not problems:
+            break
         team.post("sandbox", "e2e-writer", MessageType.FEEDBACK, None, "; ".join(problems))
-        return " ".join(
-            [*notes, f"Answer of the e2e writer: {note} (its change of the tests was refused)"]
-        )
+        ctx.ledger.refused(Role.E2E_WRITER.value)
+        if refused or brief is not None:
+            return " ".join(
+                [*notes, f"Answer of the e2e writer: {note} (its change of the tests was refused)"]
+            )
+        note = "; ".join(problems)
     state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
     team.post("e2e-writer", "coder", MessageType.ANSWER, None, cut(note, 1000))
     return " ".join([*notes, f"Answer of the e2e writer: {note}"])
+
+
+def _ask_e2e(
+    ctx: ImplContext,
+    stats: SystemStats,
+    cases: Sequence[str],
+    ask: Callable[..., LLMResult[FileChanges]],
+    brief: str | None,
+    refusal: str,
+) -> tuple[FileChanges | None, list[str]]:
+    """The e2e writer's answer; without a `brief` of the caller it may ask for files."""
+    if brief is not None:
+        return _call(ctx, Role.E2E_WRITER, False, partial(ask, brief=brief)), []
+    digest = stats.digest(cases)
+
+    def answer(llm: LLM, text: str) -> LLMResult[FileChanges]:
+        if refusal:
+            text += f"\n\n## Your last change of the tests was refused\n\n{refusal}"
+        return ask(llm, brief=text)
+
+    pick = partial(pick_brief, ctx, "judge failing system tests", cases, digest)
+    make = partial(judge_brief, ctx, cases, digest)
+    return _call_with_files(ctx, Role.E2E_WRITER, False, make, answer, pick=pick)
+
+
+def _take_e2e(ctx: ImplContext, answer: FileChanges, st_ids: Sequence[str]) -> list[str]:
+    """Write the changed end-to-end tests; the problems, with the old tests back, if refused."""
+    problems = _e2e_problems(ctx, answer)
+    if problems:
+        return problems
+    saved = snapshot(ctx.workspace, _e2e_files(ctx))
+    touched, problems = _apply_e2e(ctx, answer)
+    problems += _unnamed(ctx, st_ids)
+    if problems:  # every ST case keeps its test
+        _put_tests_back(ctx, saved, touched)
+    return problems
+
+
+def _put_tests_back(ctx: ImplContext, saved: dict[str, str], touched: Sequence[str]) -> None:
+    for rel in touched:
+        path = ctx.workspace / rel
+        if rel in saved:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(saved[rel], encoding="utf-8")
+        else:
+            path.unlink(missing_ok=True)
+
+
+# Failing cases, and characters of the files that hold them, judged in one call (section 6.6).
+JUDGE_CASES = 30
+JUDGE_FILE_CHARS = 50_000
+REPORT_CHARS = 6_000
+# Cases with a fault in the application that one fix of the coder is about.
+REPORTED_CASES = 12
+
+
+def _to_judge(
+    ctx: ImplContext, stats: SystemStats, target: _Target, st_ids: Sequence[str]
+) -> list[str]:
+    """The failing ST cases of the target's test files, then of others while there is room."""
+    if not any(tc in st_ids for tc in target.cases):
+        return []
+    failing = [tc for tc in st_ids if tc in stats.failures or tc in target.cases]
+    held: list[tuple[int, list[str]]] = []
+    for rel in _e2e_files(ctx):
+        text = _text(ctx, rel)
+        ids = [tc for tc in failing if tc in tc_ids_in(text)]
+        if ids:
+            held.append((len(text), ids))
+    held.sort(key=lambda h: (-len(set(h[1]) & set(target.cases)), -len(h[1])))
+    out: list[str] = []
+    used = 0
+    for size, ids in held:
+        if out and used + size > JUDGE_FILE_CHARS:
+            continue
+        used += size
+        out += [tc for tc in ids if tc not in out]
+    first = [tc for tc in out if tc in target.cases]
+    return [*first, *(tc for tc in out if tc not in first)][:JUDGE_CASES]
 
 
 def _review_e2e(
@@ -510,29 +596,69 @@ def _review_e2e(
     st_ids: Sequence[str],
     feedback: Sequence[str],
 ) -> str:
-    """Spec 44 10.19: the e2e writer sees the app's code for a failing ST group, first.
-    Returns its answer, which the coder reads (spec 44 10.38)."""
-    cases = [tc for tc in target.shown if tc in st_ids]
+    """The e2e writer judges the failing ST cases before the coder is asked: it corrects the tests
+    that are wrong and names the faults of the app (spec 44 10.19 and 10.38, spec 47 6.6)."""
+    cases = _to_judge(ctx, stats, target, st_ids)
     if not cases:
         return ""
-    focus = _ranked_owners(ctx, cases)[:SYSTEM_FOCUS]
-    names = list(dict.fromkeys(n for s in focus for n in _contexts_of(ctx.architecture.model, s)))
-    seen = "\n".join(stats.digest(cases[:5])) or cut("\n".join(feedback), 1500)
-    if unknown := _existing_route_problems(ctx):  # spec 44 10.42
-        seen += "\n" + "\n".join(unknown[:MAX_ROUTE_LINES])
+    seen = frozenset((tc, stats.failures.get(tc, "")) for tc in cases)
+    if state.report and seen <= state.judged:  # nothing moved since: the report stands, once
+        report, state.report = state.report, ""
+        return report
     text = (
-        "This system test fails against the running app. When the test and the app disagree "
-        "on a title, a format or a value the design does not fix, the app is right: correct "
-        "the test to match the app (its code is in the file contents). Keep what the case "
-        f"checks.\n{seen}"
+        f"{'These system tests fail' if len(cases) > 1 else 'This system test fails'} against "
+        "the running app; what each reported is in the brief. Judge every one of them. When the "
+        "test and the app disagree on a title, a format or a value the design does not fix, the "
+        "app is right: correct the test to match the app. Keep what the case checks. For each "
+        "case whose fault is in the app, write one line in `note`: the case id, the file, and "
+        "what must change there. Do not name a case there whose test you corrected."
     )
-    asked = [CoderQuestion(test_id=tc, question=text) for tc in cases[:5]]
+    if not any(tc in stats.failures for tc in cases):
+        text += "\n" + cut("\n".join(feedback), 1500)
+    if unknown := _existing_route_problems(ctx):  # spec 44 10.42
+        text += "\n" + "\n".join(unknown[:MAX_ROUTE_LINES])
+    asked = [CoderQuestion(test_id=cases[0], question=text)]
+    asked += [CoderQuestion(test_id=tc, question="Judge it in the same way.") for tc in cases[1:]]
     saved = stats.questions
     stats.questions = 0  # not counted in the quota of the coder's questions
     try:
-        return cut(_answer(ctx, stats, state, asked, st_ids, extra=_budgeted(ctx, names)), 1200)
+        report = cut(_answer(ctx, stats, state, asked, st_ids), REPORT_CHARS)
     finally:
         stats.questions = saved
+    state.judged, state.report = seen, report
+    return report
+
+
+def _passed(stats: SystemStats) -> int:
+    return sum(1 for result in stats.results.values() if result == "passed")
+
+
+def _try_tests(
+    ctx: ImplContext,
+    stats: SystemStats,
+    state: _SliceState,
+    old: dict[str, str],
+    ut_ids: Sequence[str],
+    it_ids: Sequence[str],
+    st_ids: Sequence[str],
+) -> tuple[list[str], list[str]] | None:
+    """Run IT and ST on corrected tests (section 6.6): the failing cases and the output, or None
+    when fewer cases pass, with the old tests back."""
+    results, failures, details = dict(stats.results), stats.failures, stats.details
+    had = _passed(stats)
+    still, texts = _run(ctx, stats, it_ids, st_ids)
+    if _passed(stats) < had:
+        now = _e2e_files(ctx)
+        _put_tests_back(ctx, old, list(dict.fromkeys([*old, *now])))
+        state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
+        stats.results, stats.failures, stats.details = results, failures, details
+        return None
+    _checked(ctx, state)
+    if _passed(stats) > had:
+        state.tested = True  # the gain counts whatever becomes of the coder's change
+    if state.compiles and _passing(ctx, stats, ut_ids) >= stats.best:
+        state.best = state.checked
+    return still, texts
 
 
 MAX_ROUTE_LINES = 8
@@ -555,10 +681,20 @@ def _case_messages(result: SandboxResult, wanted: Sequence[str]) -> dict[str, st
     for case in result.cases:
         if case.result not in (TestResult.FAILED, TestResult.ERROR):
             continue
-        head = " ".join(case.message.split())[:CASE_DIGEST_CHARS] or "(no message in the report)"
+        head = " ".join(case.reason.split())[:CASE_DIGEST_CHARS] or "(no message in the report)"
         for tc in case.tc_ids:
             if tc in wanted and tc not in out:
                 out[tc] = head
+    return out
+
+
+def _case_details(result: SandboxResult) -> dict[str, tuple[str, str]]:
+    """What the report says beside the message, and the page, of each failing case."""
+    out: dict[str, tuple[str, str]] = {}
+    for case in result.cases:
+        if case.result in (TestResult.FAILED, TestResult.ERROR) and (case.detail or case.page):
+            for tc in case.tc_ids:
+                out.setdefault(tc, (case.detail, case.page))
     return out
 
 
@@ -597,6 +733,10 @@ def _run(
         stats.failures = {
             **{tc: m for tc, m in stats.failures.items() if tc not in wanted},
             **_case_messages(result, wanted),
+        }
+        stats.details = {
+            **{tc: d for tc, d in stats.details.items() if tc not in wanted},
+            **_case_details(result),
         }
         # Spec 45 section 6: a skipped case is reported, it is not a failure for the coder.
         missing = [
@@ -1085,7 +1225,6 @@ def _fix(
     if upgraded and "coder" not in stats.upgraded:
         stats.upgraded.append("coder")
         team.emit(f"{team.run_id} system: coder moved to the strong tier")
-    prior, prior_failures = dict(stats.results), dict(stats.failures)
     state.proven = state.tested = False
     feedback = _remember(state, feedback)
     red_before = set(_unit_red(ctx, ut_ids))
@@ -1097,7 +1236,30 @@ def _fix(
     if not state.compiles:  # spec 44 10.27: the build first, with the files the errors name
         make = partial(compile_brief, ctx, feedback)
     else:
-        reported = _review_e2e(ctx, stats, state, target, st_ids, feedback) if ctx.frontend else ""
+        reported = ""
+        stats.tried[target.key] = stats.tried.get(target.key, 0) + 1
+        if ctx.frontend:
+            old = snapshot(ctx.workspace, _e2e_files(ctx))
+            reported = _review_e2e(ctx, stats, state, target, st_ids, feedback)
+            if snapshot(ctx.workspace, _e2e_files(ctx)) != old:
+                had = _passed(stats)
+                tried = _try_tests(ctx, stats, state, old, ut_ids, it_ids, st_ids)
+                if tried is None:
+                    reported += " (with its change of the tests fewer cases passed: undone)"
+                else:
+                    still, texts = tried
+                    named = [tc for tc in still if tc in tc_ids_in(reported)]
+                    failing = [*_unit_red(ctx, ut_ids), *still]
+                    if not still or (_passed(stats) > had and not named):
+                        state.proven = state.tested = True
+                        return failing, texts
+                    state.proven = False  # what the coder changes now has not run yet
+                    feedback = texts
+                    target = (
+                        _Target(f"app: {', '.join(named[:3])}", tuple(named[:REPORTED_CASES]))
+                        if named
+                        else _target(ctx, stats, failing)
+                    )
         if reported:  # spec 44 10.38: the writer's diagnosis of the app is read by the coder
             feedback = [f"The e2e writer reports about the app: {reported}", *feedback]
         digest = stats.digest(target.shown)
@@ -1106,7 +1268,7 @@ def _fix(
         if target.cause:  # the digest has the messages; the end of the output is enough
             feedback = [cut(f, FEEDBACK_CHARS) for f in feedback]
         make = partial(system_brief, ctx, target, unit_output, feedback, digest)
-        stats.tried[target.key] = stats.tried.get(target.key, 0) + 1
+    prior, prior_failures = dict(stats.results), dict(stats.failures)
     history = history_block(ctx, state.before)
 
     def ask(llm: LLM, brief: str) -> LLMResult[CodeChanges]:
@@ -1115,7 +1277,7 @@ def _fix(
 
     pick = None
     if state.compiles:  # a build error names its files itself
-        errors = [*digest, *feedback]
+        errors = [*feedback[1:], *digest, *feedback[:1]]  # the end is kept: the report
         pick = partial(pick_brief, ctx, "a fix of the system step", target.shown, errors)
     changes, problems = _call_with_files(ctx, Role.CODER, upgraded, make, ask, pick=pick)
     if changes is None:
