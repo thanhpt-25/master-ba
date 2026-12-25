@@ -114,11 +114,11 @@ def test_only_the_owner_may_write_an_artifact(store: ProjectStore) -> None:
     with pytest.raises(SingleWriterError, match="owner: 'writer'"):
         team.write("qa", "draft", draft)
     with pytest.raises(SingleWriterError, match="owner: 'qa'"):
-        team.write("writer", "qa-report", QaReport())
+        team.write("writer", "qa-report", QaReport(issues=[]))
     with pytest.raises(SingleWriterError, match="None"):
         team.write("writer", "unknown", draft)
     team.write("writer", "draft", draft)
-    team.write("qa", "qa-report", QaReport())
+    team.write("qa", "qa-report", QaReport(issues=[]))
 
 
 def test_budget_is_exhausted_at_or_above_the_limit_and_unlimited_by_default(

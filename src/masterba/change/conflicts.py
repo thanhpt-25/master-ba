@@ -15,7 +15,7 @@ from pydantic import Field
 from masterba.agents.requirements_analyst import REPO_ROOT, load_system_prompt
 from masterba.change.impact import Impact, ImpactEntry, order_documents
 from masterba.change.reviser import dr_text
-from masterba.llm import LLM
+from masterba.llm import LLM, LLMResult
 from masterba.models import DecisionRecord, Payload, payload_items
 from masterba.models.base import FrozenModel
 from masterba.models.entities import QuestionDraft
@@ -42,7 +42,7 @@ class Conflict(FrozenModel):
 
 
 class ConflictReport(FrozenModel):
-    conflicts: list[Conflict] = Field(default_factory=list)
+    conflicts: list[Conflict]  # required: no list is no verdict (spec 51 section 2)
 
 
 def _type_of(doc_id: str) -> DocType:
@@ -135,24 +135,32 @@ def _flat(text: str) -> str:
     return "".join(text.split())
 
 
-def find_conflicts(llm: LLM, dr: DecisionRecord, items: dict[str, str]) -> list[Conflict]:
+def find_conflicts(
+    llm: LLM, dr: DecisionRecord, items: dict[str, str]
+) -> LLMResult[ConflictReport]:
     """One call; an item that was not shown or a quote it does not hold is dropped."""
     user = (
         f"<decision_record>\n{dr_text(dr)}\n</decision_record>\n\n"
         f"<items>\n{chr(10).join(items.values())}\n</items>"
     )
-    report = llm.generate(
+    result = llm.generate(
         system=load_system_prompt(PROMPT_PATH),
         user=user,
         output=ConflictReport,
         tool_name=TOOL_NAME,
-    ).value
-    return [
+    )
+    found = [
         c
-        for c in report.conflicts
+        for c in result.value.conflicts
         if c.item_id in items
         and any(_flat(c.quote) in _flat(s) for s in _strings(json.loads(items[c.item_id])))
     ]
+    return LLMResult(
+        ConflictReport(conflicts=found),
+        result.input_tokens,
+        result.output_tokens,
+        result.cached_tokens,
+    )
 
 
 def conflict_lines(found: Sequence[Conflict]) -> list[str]:

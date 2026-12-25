@@ -92,7 +92,7 @@ def test_the_same_reviewer_serves_both_stages_with_only_the_checklist_changing()
 
 
 def test_a_clean_review_passes_and_sends_upstream_and_draft() -> None:
-    llm = FakeLLM([QaReport()])
+    llm = FakeLLM([QaReport(issues=[])])
     outcome = run_review(llm)
     assert outcome.report.passed
     assert outcome.attempts == 1
@@ -131,8 +131,10 @@ def test_an_unusable_report_is_retried_once_and_the_errors_are_sent_back() -> No
 
 
 def test_a_model_output_error_counts_as_an_unusable_report() -> None:
-    llm = FakeLLM([LLMOutputError("no tool call"), QaReport()])
-    assert run_review(llm).attempts == 2
+    llm = FakeLLM([LLMOutputError("no tool call", 7, 3), QaReport(issues=[])])
+    outcome = run_review(llm)
+    assert outcome.attempts == 2
+    assert (outcome.input_tokens, outcome.output_tokens) == (107, 53)  # paid for (spec 51)
 
 
 def test_two_unusable_reports_raise_with_the_tokens_spent() -> None:

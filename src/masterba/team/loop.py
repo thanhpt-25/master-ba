@@ -16,7 +16,9 @@ D = TypeVar("D", bound=BaseModel)
 
 
 def format_issue(issue: QaIssue) -> str:
-    return f"[{issue.checklist_id}] {issue.ref or 'document'}: {issue.message}"
+    fix = issue.action_required
+    action = f" Fix: {fix}" if fix and fix != issue.message else ""
+    return f"[{issue.checklist_id}] {issue.ref or 'document'}: {issue.message}{action}"
 
 
 def request_failed(role: str, error: LLMError) -> str:

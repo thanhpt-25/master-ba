@@ -66,7 +66,8 @@ class QaIssue(FrozenModel):
 
 
 class QaReport(FrozenModel):
-    issues: list[QaIssue] = Field(default_factory=list)
+    # Required (spec 51 section 2): an answer without it is unusable, not a pass.
+    issues: list[QaIssue]
 
     @property
     def passed(self) -> bool:
@@ -268,6 +269,9 @@ def review(
                 tool_name=TOOL_NAME,
             )
         except (LLMOutputError, ValidationError) as exc:
+            if isinstance(exc, LLMOutputError):  # it was paid for all the same
+                tokens_in += exc.input_tokens
+                tokens_out += exc.output_tokens
             errors = [str(exc)]
             continue
         tokens_in += result.input_tokens

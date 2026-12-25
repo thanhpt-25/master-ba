@@ -216,6 +216,7 @@ class _Loop(Generic[D, T]):
                 "the design was revised; re-check every case against it",
                 *[f"answer to {a.ref}: {a.text}" for a in answers],
             ]
+        self._checkpoint()  # spec 51 section 3: a tester that fails does not cost the design
         return None
 
     def _tester(self) -> _Next | None:

@@ -96,6 +96,7 @@ from masterba.team.impl_briefs import (
     within_budget,
 )
 from masterba.team.impl_context import DEFAULT_MAX_ATTEMPTS, ImplContext, SliceStats
+from masterba.team.loop import unusable_answer
 from masterba.team.models import MessageType
 from masterba.team.workspace import RecordingLLM
 
@@ -177,6 +178,11 @@ def _spend(ctx: ImplContext, role: Role, model: str, spent: int) -> None:
     ctx.last_cost[role.value] = spent
 
 
+def unread(ctx: ImplContext, role: Role) -> str:
+    """What a role is told when its last answer could not be used (spec 51 section 4)."""
+    return f"{ctx.unread[role.value]}; call the tool with files and paths"
+
+
 def _call(
     ctx: ImplContext,
     role: Role,
@@ -198,6 +204,7 @@ def _call(
     except LLMOutputError as error:
         _spend(ctx, role, model, error.input_tokens + error.output_tokens)
         team.log(f"{role.value}-unusable", str(error))
+        ctx.unread[role.value] = unusable_answer(error)
         return None
     _spend(ctx, role, model, result.input_tokens + result.output_tokens)
     return _restore_written_secrets(ctx, result.value)
@@ -494,7 +501,7 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
             partial(_slice_pick, ctx, item, feedback) if redo and attempt == 1 else None,
         )
         if changes is None:
-            feedback = ["your answer could not be read; call the tool with files and paths"]
+            feedback = [unread(ctx, Role.TEST_WRITER)]
             continue
         team.log("test-writer-files", changes.model_dump_json(indent=2))
         touched: list[str] = []
@@ -818,7 +825,7 @@ def _green(
             partial(_slice_pick, ctx, item, feedback) if scout and attempt == 1 else None,
         )
         if changes is None:
-            feedback = ["your answer could not be read; call the tool with files and paths"]
+            feedback = [unread(ctx, Role.CODER)]
             continue
         team.log("coder-files", changes.model_dump_json(indent=2))
         if not problems:
@@ -935,7 +942,7 @@ def _green(
 def _review(
     ctx: ImplContext, item: Slice, system: str, diff: str, advisories: Sequence[str]
 ) -> CodeReview:
-    for _ in range(2):
+    for attempt in range(2):
         review = _call(
             ctx,
             Role.REVIEWER,
@@ -947,6 +954,7 @@ def _review(
                 diff=diff,
                 gates=tuple(advisories),
                 disputes=tuple(ctx.disputes),
+                feedback=(ctx.unread[Role.REVIEWER.value],) if attempt else (),
             ),
         )
         if review is not None:

@@ -1,19 +1,36 @@
 """Claude through a signed-in Claude Code CLI (spec 42)."""
 
 import json
+import logging
 import os
+import re
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable
 from typing import Any
 
 from pydantic import ValidationError
 
-from masterba.llm.anthropic_client import REQUEST_TIMEOUT_SECONDS, TIMEOUT_ENV, _positive
+from masterba.llm.anthropic_client import (
+    BACKOFF_SECONDS,
+    REQUEST_TIMEOUT_SECONDS,
+    TIMEOUT_ENV,
+    _positive,
+    _retries,
+)
 from masterba.llm.base import LLMConfigError, LLMError, LLMOutputError, LLMResult, T
 
 PREFIX = "claude-code:"
 BIN_ENV = "MASTERBA_CLAUDE_BIN"
+# Spec 51 section 3: the endpoint failed for a while. A used-up quota is not in here.
+_OUTAGE = re.compile(
+    r"API Error:?\s*(Repeated\s+)?\(?(500|502|503|504|529)\b"
+    r"|API Error[^\n]*(overloaded|connection|ECONNRESET)",
+    re.IGNORECASE,
+)
+
+log = logging.getLogger(__name__)
 
 Runner = Callable[[list[str], str, str, float], subprocess.CompletedProcess[str]]
 
@@ -35,9 +52,17 @@ def _tokens(usage: Any) -> tuple[int, int]:
 
 
 class ClaudeCodeLLM:
-    def __init__(self, model: str, runner: Runner = _run, timeout: float | None = None) -> None:
+    def __init__(
+        self,
+        model: str,
+        runner: Runner = _run,
+        timeout: float | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         self._model = model
         self._runner = runner
+        self._sleep = sleep
+        self._retries = _retries()
         self._timeout = (
             timeout if timeout is not None else _positive(TIMEOUT_ENV, REQUEST_TIMEOUT_SECONDS)
         )
@@ -64,8 +89,23 @@ class ClaudeCodeLLM:
             "--safe-mode",
         ]
 
-    def generate(self, *, system: str, user: str, output: type[T], tool_name: str) -> LLMResult[T]:
-        args = self.command(system, output.model_json_schema())
+    def _ask(self, args: list[str], user: str) -> dict[str, Any]:
+        """The CLI's answer; an outage of the endpoint is waited for (spec 51 section 3)."""
+        attempt = 0
+        while True:
+            try:
+                return self._ask_once(args, user)
+            except LLMConfigError:
+                raise
+            except LLMError as exc:
+                if attempt >= self._retries or not _OUTAGE.search(str(exc)):
+                    raise
+                wait = BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)]
+                attempt += 1
+                log.warning("%s; retry %d in %.0fs", exc, attempt, wait)
+                self._sleep(wait)
+
+    def _ask_once(self, args: list[str], user: str) -> dict[str, Any]:
         try:
             with tempfile.TemporaryDirectory(prefix="masterba-claude-") as folder:
                 done = self._runner(args, user, folder, self._timeout)
@@ -87,6 +127,10 @@ class ClaudeCodeLLM:
         if answer.get("is_error") or done.returncode != 0:
             message = str(answer.get("result") or done.stderr.strip() or "unknown error")[:500]
             raise LLMError(f"model request failed: claude: {message}")
+        return answer
+
+    def generate(self, *, system: str, user: str, output: type[T], tool_name: str) -> LLMResult[T]:
+        answer = self._ask(self.command(system, output.model_json_schema()), user)
         used = _tokens(answer.get("usage"))
         value: Any = answer.get("structured_output")
         if value is None:

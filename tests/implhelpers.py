@@ -179,7 +179,7 @@ def green(*slices: int) -> list[SandboxResult]:
     ]
 
 
-OK = CodeReview()
+OK = CodeReview(issues=[])
 
 
 def blocker(
@@ -225,4 +225,14 @@ class Reader(FakeLLM):
     """The design reader: scripted reviews, then "no gap" for every other call."""
 
     def __init__(self, *reviews: ReadinessReview | Exception) -> None:
-        super().__init__([*reviews, *(ReadinessReview() for _ in range(20))])
+        super().__init__(
+            [
+                *reviews,
+                *(
+                    ReadinessReview(
+                        gaps=[],
+                    )
+                    for _ in range(20)
+                ),
+            ]
+        )

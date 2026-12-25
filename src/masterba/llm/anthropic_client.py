@@ -28,7 +28,15 @@ RETRIES_ENV = "MASTERBA_RATE_LIMIT_RETRIES"
 RATE_LIMIT_RETRIES = 3  # spec 40 section 3
 BACKOFF_SECONDS = (15.0, 30.0, 60.0)  # spec 40 section 2, without a hint
 MAX_WAIT_SECONDS = 300.0  # a longer hint escalates at once
-RETRYABLE = (anthropic.RateLimitError, anthropic.OverloadedError, anthropic.ServiceUnavailableError)
+RETRYABLE = (
+    anthropic.RateLimitError,
+    anthropic.OverloadedError,
+    anthropic.ServiceUnavailableError,
+    # Spec 51 section 3: an endpoint that fails for a while costs a wait, not the run.
+    anthropic.InternalServerError,
+    anthropic.DeadlineExceededError,
+    anthropic.APIConnectionError,
+)
 
 log = logging.getLogger(__name__)
 
@@ -110,7 +118,7 @@ def _number(value: Any) -> float | None:
     return None
 
 
-def _hint(exc: anthropic.APIStatusError, now: datetime) -> float | None:
+def _hint(exc: anthropic.APIError, now: datetime) -> float | None:
     """The wait the endpoint asks for, in seconds (spec 40 section 2), or None."""
     body = exc.body if isinstance(exc.body, dict) else {}
     for scope in (body, body.get("error")):
@@ -193,11 +201,13 @@ class AnthropicLLM:
         )
 
     def _create(self, **kwargs: Any) -> Any:
-        """Send one request, waiting and retrying on a rate limit (spec 40)."""
+        """Send one request, waiting and retrying on a rate limit or an outage (specs 40, 51)."""
         attempt = 0
         while True:
             try:
                 return self._send(**kwargs)
+            except anthropic.APITimeoutError as exc:  # bounded by the deadline, not repeated
+                raise LLMError(f"model request failed: {type(exc).__name__}: {exc}") from exc
             except RETRYABLE as exc:
                 if attempt >= self._retries:
                     suffix = f" (after {attempt} retries)" if attempt else ""
@@ -248,22 +258,22 @@ class AnthropicLLM:
             spent_in += response.usage.input_tokens + read + written
             cached += read
             spent_out += response.usage.output_tokens
-            cut = block is None and getattr(response, "stop_reason", None) == "max_tokens"
+            # Spec 51 section 2: a tool call that was begun and cut is no answer either
+            cut = getattr(response, "stop_reason", None) == "max_tokens"
             if cut and limit < MAX_TOKENS_CEILING:
-                # Spec 45 section 6: the model used all its output on thinking; ask once more
-                # with more room instead of counting a lost attempt.
+                # Spec 45 section 6: ask once more with more room instead of counting a lost
+                # attempt.
                 limit = min(limit * 2, MAX_TOKENS_CEILING)
-                log.warning(
-                    "model output cut at max_tokens before %s; retry with %d", tool_name, limit
-                )
+                log.warning("model output cut at max_tokens in %s; retry with %d", tool_name, limit)
                 continue
             break
         used = (spent_in, spent_out)
+        if cut:
+            when = "before it called" if block is None else "inside its call of"
+            raise LLMOutputError(
+                f"model ran out of output tokens ({limit}) {when} {tool_name}", *used
+            )
         if block is None:
-            if cut:
-                raise LLMOutputError(
-                    f"model ran out of output tokens ({limit}) before it called {tool_name}", *used
-                )
             raise LLMOutputError(f"model did not call {tool_name}", *used)
         try:
             value = output.model_validate(block.input)

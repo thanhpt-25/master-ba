@@ -33,7 +33,7 @@ from masterba.change.patch import (
 )
 from masterba.change.reviser import CHECKLIST_STEM, dr_text, patch_view, write_patch
 from masterba.diff import ChangeType
-from masterba.llm import LLM
+from masterba.llm import LLM, LLMOutputError
 from masterba.models import DecisionRecord, Payload, RequirementItem, payload_items
 from masterba.models.enums import (
     DocStatus,
@@ -203,7 +203,7 @@ def _uncovered(doc_type: DocType, content: Payload, added: Collection[str]) -> l
 
 
 def _empty_review() -> QaReview:
-    return QaReview(QaReport(), 0, 0, 1)
+    return QaReview(QaReport(issues=[]), 0, 0, 1)
 
 
 def _revise(
@@ -385,10 +385,14 @@ def _reach_conflicts(
     stage = get_document(store, impact.documents[0])[0].type
     team = Team.open(store, stage, 1, config.team_token_budget, trigger=dr.id)
     try:
-        found = find_conflicts(RecordingLLM(llm, team), dr, items)
-    except Exception:
+        result = find_conflicts(RecordingLLM(llm, team), dr, items)
+    except Exception as exc:
+        if isinstance(exc, LLMOutputError):
+            team.charge(exc.input_tokens + exc.output_tokens)
         team.finish(TeamRunStatus.ESCALATED)
         raise
+    team.charge(result.input_tokens + result.output_tokens)
+    found = result.value.conflicts
     team.finish(TeamRunStatus.DONE)
     ours, left = split_conflicts(dr, found)
     impact = with_conflicts(impact, ours)

@@ -101,6 +101,8 @@ class ImplContext:
     checklists: Sequence[Checklist] = field(default_factory=load_checklists)
     # The tokens each role spent on its last call: the estimate of its next one (spec 37 s. 3).
     last_cost: dict[str, int] = field(default_factory=dict)
+    # Why the last unusable answer of each role could not be used (spec 51 section 4).
+    unread: dict[str, str] = field(default_factory=dict)
     # False when the stack option `frontend` is `none`: no screens in the briefs, no ST step.
     frontend: bool = True
     # The latest result of every test case and the latest coverage per file (the report).

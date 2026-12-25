@@ -131,3 +131,24 @@ def test_a_naive_retry_after_time_is_read_as_utc_and_never_waits_below_a_second(
     llm, _, waits = make(status_error(body={"retry_after": "2026-12-05T14:00:00"}), ok_response())
     call(llm)
     assert waits == [1.0]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        status_error(kind=anthropic.InternalServerError, status=502),
+        anthropic.APIConnectionError(request=cast(Any, None)),
+    ],
+)
+def test_an_outage_is_waited_for(failure: Exception) -> None:
+    """Spec 51 section 3."""
+    llm, messages, waits = make(failure, failure, ok_response())
+    assert call(llm).value == DRAFT
+    assert (waits, messages.calls) == ([15.0, 30.0], 3)
+
+
+def test_a_timeout_is_not_repeated() -> None:
+    llm, messages, waits = make(anthropic.APITimeoutError(request=cast(Any, None)))
+    with pytest.raises(LLMError, match="APITimeoutError"):
+        call(llm)
+    assert (waits, messages.calls) == ([], 1)

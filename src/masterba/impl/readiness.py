@@ -69,7 +69,7 @@ class ManualCase(FrozenModel):
 class ReadinessReview(FrozenModel):
     """The answer of the design reader."""
 
-    gaps: list[ReadinessGap] = Field(default_factory=list)
+    gaps: list[ReadinessGap]  # required: no list is no verdict (spec 51 section 2)
     manual: list[ManualCase] = Field(default_factory=list)
 
 

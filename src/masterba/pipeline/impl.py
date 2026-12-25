@@ -115,6 +115,7 @@ from masterba.team.impl_loop import (
 from masterba.team.impl_migration import write_migration
 from masterba.team.impl_slices import run_slices
 from masterba.team.impl_system import run_system, system_stats_from
+from masterba.team.loop import unusable_answer
 from masterba.team.models import MessageType, TaskStatus
 from masterba.trace_store import (
     InvalidDocumentError,
@@ -490,7 +491,7 @@ def _architect(
             team.charge(spent)
             tokens_by_model[model] = tokens_by_model.get(model, 0) + spent
             tokens_by_role["architect"] = tokens_by_role.get("architect", 0) + spent
-            feedback = ["your answer could not be read; call the tool with the full structure"]
+            feedback = [f"{unusable_answer(error)}; call the tool with the full structure"]
             continue
         spent = result.input_tokens + result.output_tokens
         team.charge(spent)
@@ -600,7 +601,7 @@ def _split(
             team.charge(spent)
             tokens_by_model[model] = tokens_by_model.get(model, 0) + spent
             tokens_by_role["architect"] = tokens_by_role.get("architect", 0) + spent
-            feedback = ["your answer could not be read; call the tool with the full structure"]
+            feedback = [f"{unusable_answer(error)}; call the tool with the full structure"]
             continue
         spent = result.input_tokens + result.output_tokens
         team.charge(spent)
@@ -837,7 +838,7 @@ def run_impl(
         readiness = readiness.model_copy(update={"settled": True})
     elif readiness is None and from_dr is not None and resume is None:
         # a DR on finished code: the design was read by the run that built it
-        readiness = Readiness(settled=True, manual=manual_cases(store))
+        readiness = Readiness(gaps=[], settled=True, manual=manual_cases(store))
     elif readiness is None and from_dr is None and split is None:
         readiness, reasons = read_design(
             team,

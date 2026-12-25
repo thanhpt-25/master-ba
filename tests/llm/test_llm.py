@@ -193,3 +193,38 @@ def test_an_answer_cut_again_says_it_ran_out_of_output_tokens() -> None:
         llm.generate(system="s", user="u", output=BrdDraft, tool_name="submit_brd")
     assert messages.limits == [40000, 64000]
     assert error.value.output_tokens == 200
+
+
+def test_a_tool_call_that_was_cut_is_never_an_answer() -> None:
+    """Spec 51 section 2: an empty report cut at the limit would read as "no issue"."""
+    from masterba.agents import QaReport
+
+    def cut(answer: dict[str, Any]) -> Any:
+        response = tool_response(answer, "submit_qa_report")
+        response.stop_reason = "max_tokens"
+        return response
+
+    whole = tool_response({"issues": []}, "submit_qa_report")
+    messages = SequenceMessages(cut({}), whole)
+    llm = AnthropicLLM("m", max_tokens=1000, client=cast(Any, SimpleNamespace(messages=messages)))
+    asked = {"system": "s", "user": "u", "tool_name": "submit_qa_report"}
+    assert llm.generate(**asked, output=QaReport).value.passed
+    assert messages.limits == [1000, 2000]
+
+    messages = SequenceMessages(cut({"issues": []}))
+    llm = AnthropicLLM("m", max_tokens=64000, client=cast(Any, SimpleNamespace(messages=messages)))
+    with pytest.raises(LLMOutputError, match="inside its call of submit_qa_report"):
+        llm.generate(**asked, output=QaReport)
+
+
+def test_an_answer_without_its_verdict_is_unusable() -> None:
+    from masterba.agents import QaReport
+    from masterba.change.conflicts import ConflictReport
+    from masterba.impl.agents import CodeReview
+    from masterba.impl.readiness import ReadinessReview
+
+    kinds: list[type[Any]] = [QaReport, CodeReview, ConflictReport, ReadinessReview]
+    for output in kinds:
+        llm = AnthropicLLM(client=stub_client(StubMessages(tool_response({}, "submit"))))
+        with pytest.raises(LLMOutputError, match="Field required"):
+            llm.generate(system="s", user="u", output=output, tool_name="submit")

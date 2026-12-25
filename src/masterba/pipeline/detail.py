@@ -281,7 +281,11 @@ def run_detail_design(
             reviewer,
             checklist=design_checklist,
             item_counts={DETAIL_DOC_ID: len(d.items)},
-            upstream="\n\n".join(filter(None, (basic_text, basic_sections))),
+            upstream="\n\n".join(
+                filter(
+                    None, (basic_text, basic_sections, srs_text and f"<srs>\n{srs_text}\n</srs>")
+                )
+            ),
             draft_view=team.review_view("design", detail_view(d, DETAIL_DOC_ID), "designer"),
             language=language,
             references=kb_text(session, "designer", basic_text),
