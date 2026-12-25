@@ -212,6 +212,14 @@ Neo's rule for every fix (2026-12-25): find the root cause first, then cut like 
 - **A regression takes back the test change too.** When a fix of the coder breaks a passing case, the production files go back, and so does every test file that holds a broken case and was changed in the same attempt.
 - The prompts of the coder and the e2e writer ask for the root cause in one sentence of `note`, and for a change of only what it needs.
 
+### 6.8 What was paid for is tested
+
+Finding of RUN-0025 on a copy (2026-12-25): the coder's answer with 15 corrected files (about 150,000 tokens with the call that asked for files) also held two questions about tests. The questions went to the e2e writer first, the token budget was used up, and the step stopped before any test ran on the 15 files. They were taken back as "not proven", although type check, tests and gates cost no token.
+
+- A question of the coder that cannot be asked, for the budget or because the model is not available, does not stop the attempt. The change is type checked and tested first; the stop comes with the next call that needs a model.
+- A stop that takes back a change no test has judged writes it down as the last `coder-files` transcript. A resume tries such a change before it asks a model: it goes through the same checks as a new answer, and a case it breaks undoes it. A change that was tested and did not help is not kept.
+- A transcript with a masked secret is not used.
+
 ## 7. The harness is tested without paid runs (PR 47.5)
 
 ### 7.1 Recorded runs
