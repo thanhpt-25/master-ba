@@ -36,10 +36,12 @@ from masterba.impl.changes import (
     write_baseline,
     write_slice_plan,
 )
+from masterba.impl.code_gates import snapshot
 from masterba.impl.decision import DECISION_AGENT, GapDecision, decide_gap, refusal, settleable
 from masterba.impl.design_scope import design_scope
 from masterba.impl.index import assign_code_units
 from masterba.impl.ledger import RunLedger
+from masterba.impl.paths import protected
 from masterba.impl.readiness import Readiness, ReadinessGap, gap_escalations, with_manual
 from masterba.impl.report import build_report, record_results, write_report
 from masterba.impl.sandbox import Limits, Sandbox
@@ -54,6 +56,7 @@ from masterba.impl.workspace import (
     refresh_scaffold_files,
     scan_workspace,
     workspace_dir,
+    workspace_files,
 )
 from masterba.llm import LLMError, LLMOutputError
 from masterba.models import (
@@ -747,9 +750,18 @@ def run_impl(
     def commit(paths: Sequence[Path], message: str) -> None:
         commit_paths(store.root, list(paths), f"code({store.project_id}): {message}")
 
+    leftover: dict[str, str | None] = {}
     if resume is not None and workspace.exists():
         # spec 44 section 10.2: the half-written slice of the stopped run is not kept
+        left = snapshot(workspace, workspace_files(workspace)) if _all_built(saved) else {}
         restore_paths(store.root, [workspace])
+        if left:  # spec 47 section 6.10: the system step tries what a killed run left
+            kept = snapshot(workspace, workspace_files(workspace))
+            leftover = {
+                p: left.get(p)
+                for p in sorted({*left, *kept})
+                if left.get(p) != kept.get(p) and not protected(profile, p)
+            }
         refreshed = refresh_lint_configs(stacks_dir / profile.id, workspace)
         refreshed += refresh_scaffold_files(
             stacks_dir / profile.id, workspace, profile.workspace.refresh
@@ -956,6 +968,7 @@ def run_impl(
         readiness=readiness,
         smoke=saved_progress.smoke,
         green=green,
+        leftover=leftover,
         calls=ledger,
     )
     save(progress_of(done, stats, system.as_dict(), system_done, context))

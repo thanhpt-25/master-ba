@@ -9,6 +9,12 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
+    // Text in a template string or in JSX is data (a full-width space, a byte order mark).
+    rules: {
+      'no-irregular-whitespace': ['error', { skipTemplates: true, skipJSXText: true }],
+    },
+  },
+  {
     files: ['src/**/*.{ts,tsx}'],
     languageOptions: { globals: globals.browser },
     plugins: { 'react-hooks': reactHooks },

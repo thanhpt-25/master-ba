@@ -966,8 +966,11 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
             feedback = [failure_text(start), *feedback]
         failing = [*_unit_red(ctx, ut_ids), *failing]
         feedback = [*_contract_problems(ctx), *feedback]  # spec 44 10.38
+        if ctx.leftover:  # section 6.10: a killed run left more than its last answer
+            untested = _leftover_change(ctx)
         if untested is not None and failing and state.compiles:  # section 6.8
             team.emit(f"{team.run_id} system: the change of the last stop is tested first")
+            _leftover_tests(ctx, state)
             state.proven = state.tested = False
             failing, feedback = _prove(
                 ctx,
@@ -1141,6 +1144,23 @@ def _untested(ctx: ImplContext) -> CodeChanges | None:
         except ValueError:
             return None
     return None
+
+
+def _leftover_change(ctx: ImplContext) -> CodeChanges:
+    """The production files a killed run left, as one change (section 6.10)."""
+    code = {p: t for p, t in ctx.leftover.items() if layer_of(ctx.profile, p) is not Layer.TEST}
+    return CodeChanges(
+        files=[FileWrite(path=p, content=t) for p, t in code.items() if t is not None],
+        delete=[p for p, t in code.items() if t is None],
+        note="Left by a run that was killed.",
+    )
+
+
+def _leftover_tests(ctx: ImplContext, state: _SliceState) -> None:
+    """Put in the test files a killed run left; `_prove` takes back those that lose a case."""
+    left = {p: t for p, t in ctx.leftover.items() if layer_of(ctx.profile, p) is Layer.TEST}
+    _put_tests_back(ctx, {p: t for p, t in left.items() if t is not None}, list(left))
+    state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
 
 
 def _write_down(ctx: ImplContext, best: dict[str, str]) -> None:
@@ -1332,6 +1352,18 @@ def _security(issue: Any) -> bool:
     return issue.severity == "blocking" and _ABOUT_ACCESS.search(text) is not None
 
 
+def _refuse_same_failure(ctx: ImplContext, state: _SliceState, result: SandboxResult) -> None:
+    """Stop when the test writer already answered this very failure (spec 47 section 6.10)."""
+    text = re.sub(r"\d+", "#", f"{result.stdout}\n{result.stderr}")
+    if text in state.asked_fixes:
+        named = ", ".join(sorted(_failing_files(ctx, f"{result.stdout}\n{result.stderr}")))
+        raise _Stop(
+            f"system: the test writer did not reach a passing {result.step.value} of {named}; "
+            "its correction left the same failure"
+        )
+    state.asked_fixes.add(text)
+
+
 def _fix_test_types(
     ctx: ImplContext, stats: SystemStats, state: _SliceState, result: SandboxResult
 ) -> bool:
@@ -1484,6 +1516,7 @@ def _prove(
             and state.test_fixes < MAX_TEST_FIXES
             and _only_in_tests(ctx, result)
         ):
+            _refuse_same_failure(ctx, state, result)
             state.test_fixes += 1  # spec 44 10.15: the test writer corrects its own files
             try:
                 corrected = _fix_test_types(ctx, stats, state, result)

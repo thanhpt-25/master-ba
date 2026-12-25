@@ -118,6 +118,8 @@ class _SliceState:
     test_hashes: dict[str, str] = field(default_factory=dict)
     gate_counts: list[int] = field(default_factory=list)
     test_fixes: int = 0
+    # spec 47 section 6.10: the failures of test files the test writer was already asked about
+    asked_fixes: set[str] = field(default_factory=set)
     # spec 44 10.46: the failing cases of the last green run (case, head of message), and those
     # already put to the test writer for a repeated failure
     last_failures: frozenset[tuple[str, str]] = frozenset()

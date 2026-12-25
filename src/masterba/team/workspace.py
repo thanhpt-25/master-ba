@@ -43,10 +43,19 @@ ARTIFACT_OWNERS = {
 _RUN_DIR = re.compile(r"^RUN-(\d{4})$")
 _OPEN = {TaskStatus.TODO, TaskStatus.IN_PROGRESS}
 CHECKPOINT = "checkpoint.json"
+SPENT = "spent.txt"  # the tokens of the run so far, written at every call (spec 47 section 6.10)
 OBJECTION_CAP = 10  # objections recorded as questions per escalated run (spec 13 section 3)
-_RUN_GITIGNORE = f"transcripts/\n{CHECKPOINT}\ncalls.jsonl\nstops.jsonl\nsandbox/\n"
+_RUN_GITIGNORE = f"transcripts/\n{CHECKPOINT}\ncalls.jsonl\nstops.jsonl\nsandbox/\n{SPENT}\n"
 # The text `_objections` writes; `objection_key` reads it back (spec 13 section 6.1).
 _OBJECTION = re.compile(r"^QA \(([^)]+)\), (RUN-\d{4}), (?:(\S+) of the draft|the draft): ")
+
+
+def _spent(run_dir: Path) -> int:
+    """The tokens a run counted at its last call; 0 when nothing readable is there."""
+    try:
+        return int((run_dir / SPENT).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
 
 
 def _key_of(draft: QuestionDraft) -> tuple[str, str | None]:
@@ -243,6 +252,7 @@ class Team:
         checkpoint = RunCheckpoint.model_validate(_load(run_dir / CHECKPOINT))
         tasks = [TeamTask.model_validate(t) for t in _load(run_dir / "team-tasks.json")]
         messages = [TeamMessage.model_validate(m) for m in _load(run_dir / "mailbox.json")]
+        used = max(checkpoint.tokens_used, summary.tokens_used or 0, _spent(run_dir))
         team = cls(
             store,
             run_id,
@@ -250,8 +260,8 @@ class Team:
             summary.rounds + more_rounds,
             token_budget,
             rounds=summary.rounds,
-            # tokens spent after the last checkpoint (a stopped slice) still count
-            tokens_used=max(checkpoint.tokens_used, summary.tokens_used or 0),
+            # tokens spent after the last checkpoint (a stopped slice, a killed run) still count
+            tokens_used=used,
             issues_raised=checkpoint.issues_raised,
             issues_resolved=checkpoint.issues_resolved,
             customer_questions=list(checkpoint.customer_questions),
@@ -261,10 +271,7 @@ class Team:
             upstream=dict(checkpoint.upstream),
             resumed=summary.resumed + 1,
             carried_tasks=len(tasks),
-            budget_warning_emitted=(
-                token_budget is not None
-                and max(checkpoint.tokens_used, summary.tokens_used or 0) >= token_budget * 0.8
-            ),
+            budget_warning_emitted=token_budget is not None and used >= token_budget * 0.8,
             blocking_seen={a: set(pairs) for a, pairs in checkpoint.blocking_seen.items()},
             kb_seen_refs={r: set(refs) for r, refs in checkpoint.kb_seen_refs.items()},
             qa_asked={(c, r) for c, r in checkpoint.qa_asked},
@@ -335,6 +342,8 @@ class Team:
 
     def charge(self, tokens: int) -> None:
         self.tokens_used += tokens
+        if self.run_dir.is_dir():
+            (self.run_dir / SPENT).write_text(f"{self.tokens_used}\n", encoding="utf-8")
         if (
             not self.budget_warning_emitted
             and self.token_budget is not None
