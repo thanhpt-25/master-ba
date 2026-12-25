@@ -31,6 +31,22 @@ describe('SCAFFOLD ui kit', () => {
     expect(screen.getByRole('main')).toHaveTextContent('本文');
   });
 
+  it('shows a user only the menu entries of their roles', () => {
+    const nav = [
+      { id: 'menu', label: 'メニュー' },
+      { id: 'a', label: '承認', roles: ['HR'] },
+      { id: 'b', label: '本人情報', roles: ['HR', 'EMPLOYEE'] },
+    ];
+    render(
+      <AppShell user="u" onSignOut={vi.fn()} nav={nav} roles={['EMPLOYEE']} current="menu" onNavigate={vi.fn()}>
+        <p>本文</p>
+      </AppShell>,
+    );
+    expect(screen.getByRole('button', { name: 'メニュー' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '本人情報' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '承認' })).toBeNull();
+  });
+
   it('disables a busy button and defaults to type button', () => {
     render(<Button busy>送信</Button>);
     const button = screen.getByRole('button', { name: '送信' });

@@ -132,3 +132,12 @@ def test_the_first_sweep_keeps_every_blocker_a_later_one_what_is_security(
     runs = chain.path / "runs" / result.run_id
     logs = [p.read_text(encoding="utf-8") for p in sorted(runs.rglob("*system-passed*"))]
     assert logs and "passed (" in logs[-1]
+
+
+def test_a_finished_run_names_the_settings_of_the_code(chain: ProjectStore) -> None:
+    """Spec 49 section 4: the system can be started from its own `.env.example`."""
+    code = fix("export const password = process.env.HR_PASSWORD;\n")
+    _, result = reviewed(chain, [FINDING, OK, OK], code)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    example = (chain.path / "code" / "workspace" / ".env.example").read_text(encoding="utf-8")
+    assert "\nHR_PASSWORD=\n" in example and "JWT_SECRET=\n" in example

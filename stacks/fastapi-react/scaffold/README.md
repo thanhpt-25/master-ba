@@ -15,11 +15,14 @@ MasterBA の製造フェーズで生成したシステムです。設計書（�
 ## 起動
 
 ```bash
-cp .env.example .env   # DB_PASSWORD、JWT_SECRET（32文字以上）、ADMIN_PASSWORD を設定
+cp .env.example .env   # 値が空の行をすべて設定（JWT_SECRET は32文字以上）
 docker compose up
 ```
 
 ブラウザで http://localhost:5173 を開き、`ADMIN_LOGIN_ID` と `ADMIN_PASSWORD` でログインします。
+
+- 画面は役割（ロール）ごとに使える範囲が決まっています。管理者で開けない画面は、その業務を担当する役割のアカウントで開きます。
+- 起動時に作られる役割別のアカウントがある場合、そのパスワードの設定も `.env.example` に並んでいます。ログイン ID と役割は設計書に書かれています。
 
 ## テスト
 

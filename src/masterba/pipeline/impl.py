@@ -36,9 +36,10 @@ from masterba.impl.changes import (
     write_baseline,
     write_slice_plan,
 )
-from masterba.impl.code_gates import snapshot
+from masterba.impl.code_gates import is_production, snapshot
 from masterba.impl.decision import DECISION_AGENT, GapDecision, decide_gap, refusal, settleable
 from masterba.impl.design_scope import design_scope
+from masterba.impl.env_names import complete_example
 from masterba.impl.index import assign_code_units
 from masterba.impl.ledger import RunLedger
 from masterba.impl.paths import protected
@@ -759,8 +760,10 @@ def run_impl(
     profile, choice = _stack(store, stacks_dir, stack)
     inputs = load_inputs(store)
     lines = design_lines(inputs)
-    stack_conventions = conventions(stacks_dir, profile.id)
     config = get_config(store)
+    stack_conventions = conventions(stacks_dir, profile.id) + (
+        f"\n- The time zone of this project is {config.time_zone}.\n"  # spec 49 section 3
+    )
     change: ChangePlan | None = None
     if from_dr is not None and resume is None:
         change = _checked_change(store, from_dr)
@@ -1021,6 +1024,9 @@ def run_impl(
         raise
     if system_ran:
         system_done = not escalations
+        if system_done:  # spec 49 section 4: the system starts with what its README says
+            sources = [p for p in workspace_files(workspace) if is_production(profile, p)]
+            complete_example(workspace, sources)
         save(progress_of(done, stats, system.progress(), system_done, context))
         if system_done:
             commit([workspace], f"system tests {team.run_id}")

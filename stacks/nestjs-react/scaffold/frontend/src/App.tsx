@@ -4,7 +4,8 @@ import { ApiClient } from './api/client';
 import { LoginPage } from './auth/LoginPage';
 import { AppShell, PageTitle, type NavItem } from './ui';
 
-// One entry per screen: add { id, label } here and show the screen below when `page` is its id.
+// One entry per screen: add { id, label } here, with `roles` when not every role may use it, and
+// show the screen below when `page` is its id.
 const NAV: NavItem[] = [{ id: 'menu', label: 'メニュー' }];
 
 export function App({ api }: { api: ApiClient }) {
@@ -17,6 +18,7 @@ export function App({ api }: { api: ApiClient }) {
     <AppShell
       user={user}
       nav={NAV}
+      roles={api.roles}
       current={page}
       onNavigate={setPage}
       onSignOut={() => {
@@ -24,7 +26,12 @@ export function App({ api }: { api: ApiClient }) {
         setUser(null);
       }}
     >
-      {page === 'menu' && <PageTitle>メニュー</PageTitle>}
+      {page === 'menu' && (
+        <>
+          <PageTitle>メニュー</PageTitle>
+          <p>左のメニューから画面を選んでください。</p>
+        </>
+      )}
     </AppShell>
   );
 }
