@@ -61,12 +61,24 @@ jobs:
           python-version: "3.11"
       - run: uv sync --frozen
       - run: git config --global user.name CI && git config --global user.email ci@localhost
-      - run: uv run pytest
+      # One worker per CPU of the runner; pytest-cov joins their coverage before the 80% gate.
+      - run: uv run pytest -n auto
 
   sandbox:
     # Spec 44 section 6: both stack scaffolds are green in their real sandbox (unit tests, IT
     # against PostgreSQL, ST with Playwright), and a hostile step cannot reach the network, host
     # paths or MasterBA's environment. The stack images are large (Playwright base image).
+    # One job per stack, so each builds one stack image. The second selection is the negation of
+    # the first: a new test always runs in exactly one of them.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - stack: nestjs-react
+            select: nestjs or clock
+          - stack: fastapi-react
+            select: not (nestjs or clock)
+    name: sandbox (${{ matrix.stack }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -76,7 +88,14 @@ jobs:
           version: "0.9.28"
           python-version: "3.11"
       - run: uv sync --frozen
-      - run: uv run pytest -m sandbox --no-cov tests/impl
+      # The same official image from Amazon's mirror: Docker Hub limits anonymous pulls per address.
+      # If the mirror fails, the first database test pulls from Docker Hub as before.
+      - name: Fetch the PostgreSQL image
+        continue-on-error: true
+        run: |
+          docker pull public.ecr.aws/docker/library/postgres:17-alpine
+          docker tag public.ecr.aws/docker/library/postgres:17-alpine postgres:17-alpine
+      - run: uv run pytest -m sandbox --no-cov --durations=0 -k "${{ matrix.select }}" tests/impl
 
   image:
     runs-on: ubuntu-latest
