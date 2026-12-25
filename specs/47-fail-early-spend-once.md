@@ -235,7 +235,7 @@ Finding of RUN-0025 on a copy (2026-12-25): ST at 43 of 45, then no IT or ST run
 - **Text is not white space of the code.** The lint configuration of the stacks allows irregular white space in template strings and in JSX text, as ESLint does in plain strings by default. Such a character is data there (a byte order mark, a full-width space in a Japanese name). Between tokens it is still an error.
 - **The same failure of the test files is sent to the test writer once.** When a type check or lint failure inside the test files comes back unchanged at the next attempt, the step stops with the files named, instead of paying for it again.
 - **Tokens are counted at every call.** The number is on disk after each call, so a killed process does not lower it and the budget holds over a resume.
-- **A resume of the system step tries the files a killed run left.** The workspace goes back to the last commit first, and IT and ST measure it. Then the files that differed are put in and judged by the same checks as a new answer, without a model; a case they break takes them back. A half-written slice is still thrown away (spec 44 section 10.2).
+- **A resume of the system step tries the files a killed run left.** The workspace goes back to the last commit first, and IT and ST measure it. Then the files that differed are put in and judged by the same checks as a new answer, without a model; a case they break takes them back. This holds when every case of the committed state passes too: what is left then is a fix of a review finding, and it was dropped without a test until the same day. A half-written slice is still thrown away (spec 44 section 10.2).
 - **A decision also wins over a test case that is older than it.** The brief said this only about the Basic Design. The e2e writer kept a system test that searches by two dates a decision had left out of the search conditions, and the coder then built that search.
 
 ### 6.11 The review reads what every resume changed
@@ -245,6 +245,23 @@ Finding of RUN-0025 on a copy (2026-12-25), before its last review was paid for:
 - The difference starts at the last commit of the workspace that is not a system step in progress: the last slice, or the end of the last finished run. So a resume reviews all fixes of the step, whoever made them.
 - Production files come first in the difference; test files take the room that is left.
 - The rest of the step (undo, the history shown to the coder) still starts from the state of this resume.
+
+### 6.12 A review ends: every finding gets an answer
+
+Finding of RUN-0025 on a copy (2026-12-25): with IT and ST green, six reviews and three fixes (898,000 tokens) did not end the step. The last review repeated three blockers word for word. Each had its own cause:
+
+- "The controller is registered nowhere" was wrong: the module that registers it was cut from the difference (60,000 characters), which only named it.
+- "The service hours are judged in UTC" was held by a unit test that gives its times in UTC. The coder asked for the test to be corrected, but in this step a question on a unit case was answered with "fixed since their slice" and reached nobody.
+- "The time shown is nine hours off" was right. The coder fixed two of six findings and said nothing about it, and nobody noticed before the next paid review.
+
+Rules of the system step:
+
+- **The reviewer sees more, and does not guess about the rest.** The difference of this step may hold 120,000 characters. A file named as not shown exists and is no evidence of a fault: no finding rests on what it might lack.
+- **Every finding gets an answer.** The coder fixes it, asks for the test that stands in the way, or lists it in `disputes` with the file and line that show it is wrong. A finding whose file did not change and that was not disputed goes back to the coder once, before the next review is paid for. The next review reads the disputes and drops a finding that the evidence settles; one it raises again still blocks.
+- **A question on a unit case about a finding reaches the test writer**, who judges it against the design. When the test changes, the case may be red until the code follows; the other fixes of the same answer are kept.
+- **A later review reads what changed.** From the second review of a kind on, the difference holds the files changed since the last one and those with an open finding. A second access sweep reads only the files whose finding is still open: a changed file is in the difference of the step's own review, which has the same security checks.
+- The test writer is asked for tests of a right (spec 44 10.36) when the text of a finding is about rights, not when only the path of its file has such a word.
+- A passing run of IT and ST is written to the progress of the run too, not only a failing one.
 
 ## 7. The harness is tested without paid runs (PR 47.5)
 
