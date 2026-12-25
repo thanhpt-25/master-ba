@@ -228,6 +228,15 @@ Finding of RUN-0025 on a copy (2026-12-25): the same 15 files passed the type ch
 - Before the system step may end, the test writer writes the unit tests of the owed files, one call per slice, at most twice. Type check, lint and coverage must then pass. If they do not, the step stops with that reason; it never ends as done with a file owed.
 - Every other gate refuses a change before IT and ST, as before. The limit itself does not change.
 
+### 6.10 A killed run loses nothing, and one failure is not paid for twice
+
+Finding of RUN-0025 on a copy (2026-12-25): ST at 43 of 45, then no IT or ST run for 13 calls. Lint refused a byte order mark in a template string of an integration test (`no-irregular-whitespace`). The test writer wrote the escape `\uFEFF` in its answer, but the answer is JSON, so the escape became the character again: no answer could pass. The same failure was sent four times. The run was then killed by hand, and two more things showed: the 1.02 million tokens of the killed process were in no counter, and a resume would have put the workspace back to its last commit, without two fixes that IT and ST had already proved.
+
+- **Text is not white space of the code.** The lint configuration of the stacks allows irregular white space in template strings and in JSX text, as ESLint does in plain strings by default. Such a character is data there (a byte order mark, a full-width space in a Japanese name). Between tokens it is still an error.
+- **The same failure of the test files is sent to the test writer once.** When a type check or lint failure inside the test files comes back unchanged at the next attempt, the step stops with the files named, instead of paying for it again.
+- **Tokens are counted at every call.** The number is on disk after each call, so a killed process does not lower it and the budget holds over a resume.
+- **A resume of the system step tries the files a killed run left.** The workspace goes back to the last commit first, and IT and ST measure it. Then the files that differed are put in and judged by the same checks as a new answer, without a model; a case they break takes them back. A half-written slice is still thrown away (spec 44 section 10.2).
+
 ## 7. The harness is tested without paid runs (PR 47.5)
 
 ### 7.1 Recorded runs
