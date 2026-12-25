@@ -112,11 +112,11 @@ The dashboard shows a "Resume" button on an escalated or waiting run that has a 
 
 ## 4. Continuous integration
 
-`.github/workflows/ci.yml`:
+`.github/workflows/ci.yml` (revised 2026-12-25: one run per change). It runs on pull requests and on pushes to `main`, not on other branch pushes; a change to `docs/` or `specs/` alone starts nothing; a new push to a pull request cancels the run it replaces, and a run on `main` is never cancelled.
 
 | Job | Runs on | Steps |
 |---|---|---|
-| `quick` | every push and pull request | `uv sync --frozen`, `ruff check`, `ruff format --check`, `mypy src tests`, `pytest -m "not slow and not live" --no-cov` |
+| `quick` | push to `main`, and pull requests | `uv sync --frozen`, `ruff check`, `ruff format --check`, `mypy src tests`, `pytest -m "not slow and not live and not rag_eval and not sandbox" --no-cov` (`-m` replaces the default filter of `pyproject.toml`; without `not sandbox` this job repeated the `sandbox` job) |
 | `full` | push to `main`, and pull requests that touch `src/` or `tests/` | `pytest -m "not live"` with coverage |
 | `image` | push to `main`, and pull requests that touch the Dockerfile, `compose.yaml` or `pyproject.toml` | build the image, run `masterba doctor` and the quick test job inside it, check that the image holds no key (5.3) |
 
