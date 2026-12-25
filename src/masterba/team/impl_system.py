@@ -24,6 +24,7 @@ from masterba.impl.agents import (
 from masterba.impl.causes import cause_lines, group_causes, signature
 from masterba.impl.code_gates import check_auth_contract, hashes, snapshot
 from masterba.impl.docker_sandbox import SandboxUnavailableError
+from masterba.impl.e2e_blocks import keep_tests, weakened
 from masterba.impl.e2e_routes import app_routes, route_problems, route_table
 from masterba.impl.paths import is_junk, layer_of
 from masterba.impl.review import (
@@ -494,7 +495,7 @@ def _answer(
             return " ".join([*notes, "The e2e writer could not answer; make the tests pass."])
         team.log("e2e-writer-answer", answer.model_dump_json(indent=2))
         note = answer.note.strip() or "(no explanation)"
-        problems = problems or _take_e2e(ctx, answer, st_ids)
+        problems = problems or _take_e2e(ctx, stats, answer, st_ids)
         if not problems:
             break
         team.post("sandbox", "e2e-writer", MessageType.FEEDBACK, None, "; ".join(problems))
@@ -532,9 +533,30 @@ def _ask_e2e(
     return _call_with_files(ctx, Role.E2E_WRITER, False, make, answer, pick=pick)
 
 
-def _take_e2e(ctx: ImplContext, answer: FileChanges, st_ids: Sequence[str]) -> list[str]:
+def _only_failing(ctx: ImplContext, stats: SystemStats, answer: FileChanges) -> FileChanges:
+    """The answer with the old test of every case that passes (spec 47 section 6.7)."""
+    passing = {tc for tc, result in stats.results.items() if result == "passed"}
+    files = []
+    for item in answer.files:
+        if (ctx.workspace / item.path).is_file():
+            text, kept = keep_tests(_text(ctx, item.path), item.content, passing)
+            if kept:
+                ctx.team.log("e2e-tests-kept", f"{item.path}: {', '.join(kept)} pass; unchanged")
+                item = item.model_copy(update={"content": text})
+        files.append(item)
+    return answer.model_copy(update={"files": files})
+
+
+def _take_e2e(
+    ctx: ImplContext, stats: SystemStats, answer: FileChanges, st_ids: Sequence[str]
+) -> list[str]:
     """Write the changed end-to-end tests; the problems, with the old tests back, if refused."""
     problems = _e2e_problems(ctx, answer)
+    for item in answer.files:
+        if not problems and (ctx.workspace / item.path).is_file():
+            problems += weakened(item.path, _text(ctx, item.path), item.content)
+    if not problems:
+        answer = _only_failing(ctx, stats, answer)
     if problems:
         return problems
     saved = snapshot(ctx.workspace, _e2e_files(ctx))
@@ -595,6 +617,7 @@ def _review_e2e(
     target: _Target,
     st_ids: Sequence[str],
     feedback: Sequence[str],
+    broke: str = "",
 ) -> str:
     """The e2e writer judges the failing ST cases before the coder is asked: it corrects the tests
     that are wrong and names the faults of the app (spec 44 10.19 and 10.38, spec 47 6.6)."""
@@ -602,7 +625,9 @@ def _review_e2e(
     if not cases:
         return ""
     seen = frozenset((tc, stats.failures.get(tc, "")) for tc in cases)
-    if state.report and seen <= state.judged:  # nothing moved since: the report stands, once
+    if (
+        not broke and state.report and seen <= state.judged
+    ):  # nothing moved since: the report stands, once
         report, state.report = state.report, ""
         return report
     text = (
@@ -613,6 +638,11 @@ def _review_e2e(
         "case whose fault is in the app, write one line in `note`: the case id, the file, and "
         "what must change there. Do not name a case there whose test you corrected."
     )
+    if broke:
+        text += (
+            "\nYour last correction was undone, because these cases passed before it and failed "
+            f"with it. Correct the failing cases again without breaking them:\n{broke}"
+        )
     if not any(tc in stats.failures for tc in cases):
         text += "\n" + cut("\n".join(feedback), 1500)
     if unknown := _existing_route_problems(ctx):  # spec 44 10.42
@@ -641,24 +671,27 @@ def _try_tests(
     ut_ids: Sequence[str],
     it_ids: Sequence[str],
     st_ids: Sequence[str],
-) -> tuple[list[str], list[str]] | None:
-    """Run IT and ST on corrected tests (section 6.6): the failing cases and the output, or None
-    when fewer cases pass, with the old tests back."""
+) -> tuple[list[str], list[str], str]:
+    """Run ST on corrected tests (sections 6.6 and 6.7): the failing cases, the output, and what
+    the cases that passed before report now; with any of these the old tests are back."""
     results, failures, details = dict(stats.results), stats.failures, stats.details
     had = _passed(stats)
-    still, texts = _run(ctx, stats, it_ids, st_ids)
-    if _passed(stats) < had:
-        now = _e2e_files(ctx)
-        _put_tests_back(ctx, old, list(dict.fromkeys([*old, *now])))
+    still, texts = _run(ctx, stats, (), st_ids)
+    lost = [tc for tc in st_ids if results.get(tc) == "passed" and stats.results[tc] != "passed"]
+    if lost:
+        ctx.team.log("e2e-regression", ", ".join(lost))
+        broke = "\n".join(stats.digest(lost)) or ", ".join(lost)
+        _put_tests_back(ctx, old, list(dict.fromkeys([*old, *_e2e_files(ctx)])))
         state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
         stats.results, stats.failures, stats.details = results, failures, details
-        return None
+        return [], [], broke
     _checked(ctx, state)
     if _passed(stats) > had:
         state.tested = True  # the gain counts whatever becomes of the coder's change
     if state.compiles and _passing(ctx, stats, ut_ids) >= stats.best:
         state.best = state.checked
-    return still, texts
+    red_it = [tc for tc in it_ids if stats.results.get(tc) not in ("passed", "skipped")]
+    return [*red_it, *still], texts, ""
 
 
 MAX_ROUTE_LINES = 8
@@ -1240,26 +1273,32 @@ def _fix(
         stats.tried[target.key] = stats.tried.get(target.key, 0) + 1
         if ctx.frontend:
             old = snapshot(ctx.workspace, _e2e_files(ctx))
-            reported = _review_e2e(ctx, stats, state, target, st_ids, feedback)
-            if snapshot(ctx.workspace, _e2e_files(ctx)) != old:
+            broke = ""
+            for last in (False, True):  # a correction that broke a passing case comes back once
                 had = _passed(stats)
-                tried = _try_tests(ctx, stats, state, old, ut_ids, it_ids, st_ids)
-                if tried is None:
-                    reported += " (with its change of the tests fewer cases passed: undone)"
-                else:
-                    still, texts = tried
-                    named = [tc for tc in still if tc in tc_ids_in(reported)]
-                    failing = [*_unit_red(ctx, ut_ids), *still]
-                    if not still or (_passed(stats) > had and not named):
-                        state.proven = state.tested = True
-                        return failing, texts
-                    state.proven = False  # what the coder changes now has not run yet
-                    feedback = texts
-                    target = (
-                        _Target(f"app: {', '.join(named[:3])}", tuple(named[:REPORTED_CASES]))
-                        if named
-                        else _target(ctx, stats, failing)
-                    )
+                args = (ctx, stats, state, target, st_ids, feedback, broke)
+                reported = _review_e2e(*args)
+                if snapshot(ctx.workspace, _e2e_files(ctx)) == old:
+                    break
+                still, texts, broke = _try_tests(ctx, stats, state, old, ut_ids, it_ids, st_ids)
+                if broke:
+                    ctx.ledger.refused(Role.E2E_WRITER.value)
+                    if last:
+                        reported += " (its change broke a passing case and was undone)"
+                    continue
+                named = [tc for tc in still if tc in tc_ids_in(reported)]
+                failing = [*_unit_red(ctx, ut_ids), *still]
+                if not still or (_passed(stats) > had and not named):
+                    state.proven = state.tested = True
+                    return failing, texts
+                state.proven = False  # what the coder changes now has not run yet
+                feedback = texts or feedback
+                target = (
+                    _Target(f"app: {', '.join(named[:3])}", tuple(named[:REPORTED_CASES]))
+                    if named
+                    else _target(ctx, stats, failing)
+                )
+                break
         if reported:  # spec 44 10.38: the writer's diagnosis of the app is read by the coder
             feedback = [f"The e2e writer reports about the app: {reported}", *feedback]
         digest = stats.digest(target.shown)
@@ -1358,11 +1397,17 @@ def _fix(
         return failing, [unhelped, *extra]
     still, texts = _run(ctx, stats, it_ids, st_ids)
     state.proven = True
-    regressed = [tc for tc in still if tc in (*it_ids, *st_ids) and prior.get(tc) == "passed"]
+    regressed = [
+        tc
+        for tc in (*it_ids, *st_ids)
+        if prior.get(tc) == "passed" and stats.results.get(tc) != "passed"
+    ]
     if regressed:  # spec 44 10.29: a fix may not break an IT or ST case that passed
         team.log("system-regression", ", ".join(regressed))
         # what the first cases did not show may come from an earlier fix: back to the last full run
-        if _undo_noting(ctx, state, state.checked or before):
+        base = state.checked or before
+        held = _undo_tests(ctx, state, base, regressed)
+        if _undo_noting(ctx, state, base) or held:
             stats.results.update({tc: prior[tc] for tc in (*it_ids, *st_ids) if tc in prior})
             stats.failures = prior_failures
             return failing, [
@@ -1379,6 +1424,20 @@ def _fix(
     if still:
         team.post("sandbox", "coder", MessageType.FEEDBACK, None, f"system: {cut(texts[0], 500)}")
     return still, [*texts, *extra]
+
+
+def _undo_tests(
+    ctx: ImplContext, state: _SliceState, base: dict[str, str], lost: Sequence[str]
+) -> bool:
+    """Put back the changed test files that hold a case which passed before (section 6.7)."""
+    paths = [
+        p
+        for p in _test_layer(ctx)
+        if p in base and _text(ctx, p) != base[p] and set(tc_ids_in(_text(ctx, p))) & set(lost)
+    ]
+    _put_tests_back(ctx, base, paths)
+    state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
+    return bool(paths)
 
 
 def _undo_noting(ctx: ImplContext, state: _SliceState, before: dict[str, str]) -> bool:

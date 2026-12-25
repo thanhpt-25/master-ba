@@ -63,6 +63,8 @@ Return your result only by calling the tool you are given (`submit_tests` for te
    the test and the page at that moment: they say whether the test looks for the wrong element,
    signs in with the wrong account, makes data the app refuses, or the app is wrong. Correct all
    the wrong tests in one answer, a shared helper once, and name each fault of the app in `note`.
+   Say the root cause in `note`, and change only what it needs: the tests of cases that pass stay
+   as they are, a shared helper keeps working for them, and no test is skipped or loses its check.
    Files you need and do not see in full are listed in `needs`: you are asked again with them.
 9. When the coder asks about a test, check it against the design, the test case and the screens.
    If the test is wrong (a label that the screen does not have, a step the case does not ask

@@ -44,3 +44,7 @@ Return your result only by calling the `submit_code` tool. Do not write any othe
    then write. An answer without files builds nothing.
 11. Create every file listed under "Files to create" at exactly the path given. Write all paths from
    the workspace root, as the file list shows them (`backend/...`, `frontend/...`).
+12. When you fix a failure, find its root cause first: read what the case waited for or received
+   and the code that produces it. Say the cause in one sentence of `note`, then change only what
+   that cause needs. No renaming, no clean-up, no other file; whatever passes now must still
+   pass. A change that breaks a passing case is undone.
