@@ -194,6 +194,8 @@ def test_a_blocking_issue_on_a_test_goes_to_the_tester_only(with_srs: ProjectSto
     ]
     assert "TS-01" in qa.calls[1].system
     assert "BD-01" in qa.calls[0].system
+    assert "BD-10" in qa.calls[0].system  # a whole draft (spec 52)
+    assert "The system starts empty" in designer.calls[0].system
 
 
 def test_a_blocking_issue_on_the_design_sends_both_agents_back_to_work(

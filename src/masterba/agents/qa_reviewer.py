@@ -41,6 +41,8 @@ class Check(FrozenModel):
     may_ask_customer: bool = True
     # Spec 39: a late blocking issue of this check stays blocking (coverage, contradiction).
     keeps_blocking: bool = False
+    # Spec 52: asks for what a whole document holds, so a review of changed items leaves it out.
+    whole_draft: bool = False
 
 
 class Checklist(FrozenModel):
@@ -189,6 +191,13 @@ def active_checks(checklist: Checklist, with_reference: bool) -> Checklist:
         return checklist
     return checklist.model_copy(
         update={"checks": [c for c in checklist.checks if not c.requires_reference]}
+    )
+
+
+def revision_checks(checklist: Checklist) -> Checklist:
+    """The checks that apply to the changed items of a stored document (spec 52)."""
+    return checklist.model_copy(
+        update={"checks": [c for c in checklist.checks if not c.whole_draft]}
     )
 
 

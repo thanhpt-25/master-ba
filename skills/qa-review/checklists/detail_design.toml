@@ -48,6 +48,12 @@ severity = "advisory"
 text = "Error handling covers the exception cases the item can meet (input error, not found, duplicate, concurrent update, external system not answering, time-out, rollback) or says which ones do not apply; error codes are used consistently between processing steps, modules and APIs."
 
 [[checks]]
+id = "DD-10"
+severity = "blocking"
+whole_draft = true
+text = "The roles, first accounts, start data and states the Basic Design states are worked out with the same identifiers: code values in the column that holds them, and a processing step that creates what must exist at the first start and says what happens when it exists already. A value that differs per installation has a setting name, and no password or key is written as a value. A detail marked as a design decision (設計判断) that the item cannot work without is no invention under DD-01 or DD-03. Not for what the Basic Design does not state."
+
+[[checks]]
 id = "DD-KB"
 severity = "blocking"
 keeps_blocking = true

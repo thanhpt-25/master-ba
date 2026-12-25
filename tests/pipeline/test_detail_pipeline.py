@@ -190,6 +190,7 @@ def test_issues_are_routed_by_document(with_basic: ProjectStore) -> None:
     assert len(tester.calls) == 2
     assert "UT-01" in qa.calls[1].system
     assert "DD-01" in qa.calls[0].system
+    assert "DD-10" in qa.calls[0].system  # a whole draft (spec 52)
     mailbox = json.loads(
         (with_basic.path / "runs" / "RUN-0004" / "mailbox.json").read_text("utf-8")
     )

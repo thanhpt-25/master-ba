@@ -102,6 +102,13 @@ The dependencies are fixed by the sandbox image; never change `requirements*.txt
 - A stored state or type (`ACTIVE`) is shown with its label of the design.
 - An interface for another system returns exactly the fields its design lists.
 
+## Errors
+
+- Where the design names a status or a body, use it. Where it says nothing: 400 input that breaks a rule, 401 not signed in
+  or a wrong login, 403 no right, 404 not found, 409 a duplicate, a state that does not allow the action or a
+  concurrent change.
+- The body is the body of `HTTPException`, `{"detail": message}`; FastAPI itself answers 422 when a body has the wrong shape. The message is the text of the design.
+
 ## Database tables
 
 - The tables come from the SQLAlchemy models on `Base`; a model states its lengths, nullability, unique constraints and

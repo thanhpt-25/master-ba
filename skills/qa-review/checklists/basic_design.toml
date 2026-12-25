@@ -48,6 +48,12 @@ severity = "advisory"
 text = "The errors facet covers the exception cases the item can meet (input error, not found, duplicate, no permission, concurrent update, external system not answering, time limit) or the facet says which ones do not apply; a screen's validation facet and data_fields agree on required items and formats."
 
 [[checks]]
+id = "BD-10"
+severity = "blocking"
+whole_draft = true
+text = "The design works from an empty system. When the SRS gives users different rights: each role has one identifier and its rights, and the way the first account of each role comes to exist is stated and needs nothing that only a later step creates. Data that functions choose from or check against has an operation and a role that create it, or is start data; each state named has an operation that leads to it. An identifier or arrangement marked as a design decision (設計判断) is no invention under BD-01 or BD-02 unless it gives a role a right the SRS does not. A system without sign-in needs no roles. Report all that is missing for one cause as one issue."
+
+[[checks]]
 id = "BD-KB"
 severity = "blocking"
 keeps_blocking = true

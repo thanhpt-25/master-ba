@@ -9,7 +9,7 @@ The documents and runs of PRJ-001 (the archive of RUN-0025) were read again, wit
 | Finding | Evidence |
 |---|---|
 | The design names three roles and what they may do, and nowhere how they are written in data or how anybody gets an account | Basic Design v1 (27 items) and Detail Design v1 (32 items) hold no way to create an account. The decision agent added it piece by piece while code was written: DR-0129 (identifiers of the roles), DR-0131 (creating accounts), DR-0137 (identifier of the administrator), DR-0138 (the first account that may enter master data) |
-| Data the functions need has no origin | The readiness review of the finished design listed 13 gaps: 2 on first accounts, 5 on data nobody can create or a state no operation reaches (a key of another system, a calendar, the state "sent back"), 1 on a decision a test case contradicts, 2 on errors without a status or a body, 3 on settings without a name |
+| Data the functions need has no origin | The readiness review of the finished design listed 13 gaps: 2 on first accounts, 5 on data nobody can create or a state no operation reaches (a key of another system, a calendar, the layout of an import file, the state "sent back", deleted rows), 1 on a decision a test case contradicts, 2 on errors without a status or a body, 3 on settings without a name |
 
 **Cause.** No prompt asks for it and no check looks for it. The writers are told to cover the SRS and to invent nothing, the SRS speaks of a system in use, and a reviewer compares the design with that SRS. The first reader who starts from an empty system is the readiness review (spec 47 section 4), after both designs and all test cases are paid for. A DR at that point goes through four documents.
 

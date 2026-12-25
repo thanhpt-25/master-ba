@@ -155,6 +155,14 @@ def test_every_stack_has_conventions() -> None:
     assert conventions(STACKS_DIR, "nope") == ""
 
 
+def test_every_stack_gives_the_default_error_statuses() -> None:
+    """A design that names no status leaves no gap for the readiness review (spec 52)."""
+    for profile in ("nestjs-react", "fastapi-react"):
+        errors = conventions(STACKS_DIR, profile).split("## Errors\n")[1].split("\n## ")[0]
+        assert all(status in errors for status in ("400", "401", "403", "404", "409"))
+        assert "Where the design names a status or a body, use it" in errors.replace("\n  ", " ")
+
+
 def test_a_lint_config_of_any_extension_is_protected() -> None:
     for name in (
         "backend/eslint.config.js",
