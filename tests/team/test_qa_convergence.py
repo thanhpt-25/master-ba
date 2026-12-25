@@ -23,7 +23,7 @@ def blocking_review(count: int, *, start: int = 1) -> QaReview:
         )
         keys.append(("BD-02", ref))
     return QaReview(
-        QaReport(),
+        QaReport(issues=[]),
         8,
         2,
         1,

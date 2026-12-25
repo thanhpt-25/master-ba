@@ -156,7 +156,7 @@ class CodeIssue(FrozenModel):
 
 
 class CodeReview(FrozenModel):
-    issues: list[CodeIssue] = Field(default_factory=list)
+    issues: list[CodeIssue]  # required: no list is no verdict (spec 51 section 2)
 
 
 def _feedback(lines: Sequence[str], title: str) -> str:
@@ -261,10 +261,12 @@ def review_code(
     diff: str,
     gates: Sequence[str],
     disputes: Sequence[Dispute] = (),
+    feedback: Sequence[str] = (),
 ) -> LLMResult[CodeReview]:
     checks = "\n".join(f"- {line}" for line in gates) or "- (no advisory)"
     user = (
         f"{brief}\n\n## Gate advisories\n\n{checks}\n\n{_disputed(disputes)}"
         f"## Diff of this slice\n\n<diff>\n{diff}\n</diff>"
+        f"{_feedback(feedback, 'Your previous review was unusable')}"
     )
     return llm.generate(system=system, user=user, output=CodeReview, tool_name=REVIEW_TOOL)

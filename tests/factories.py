@@ -299,7 +299,7 @@ def bad_draft() -> BrdDraft:
 
 
 def qa_pass() -> QaReport:
-    return QaReport()
+    return QaReport(issues=[])
 
 
 def qa_block(

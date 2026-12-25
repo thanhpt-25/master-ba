@@ -59,7 +59,7 @@ def create_reference_project(root: Path, project_id: str, name: str = DEFAULT) -
     )
 
     def qa() -> FakeLLM:
-        return FakeLLM([QaReport(), QaReport()])
+        return FakeLLM([QaReport(issues=[]), QaReport(issues=[])])
 
     config = ProjectConfig(
         project_id=project_id,

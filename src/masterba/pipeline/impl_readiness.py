@@ -20,6 +20,7 @@ from masterba.impl.tiers import ModelPicker, Role
 from masterba.llm import LLMOutputError
 from masterba.models import TestCaseItem
 from masterba.team import RecordingLLM, Team
+from masterba.team.loop import unusable_answer
 from masterba.team.models import MessageType, TaskStatus
 from masterba.trace_store import ProjectStore
 
@@ -51,7 +52,7 @@ def read_design(
             return None, [f"token budget exhausted ({team.tokens_used}/{team.token_budget})"]
         team.begin_round()
         model, llm = picker.llm(Role.DESIGN_READER)
-        review = None
+        review, unread = None, ""
         try:
             result = review_design(
                 RecordingLLM(ledger.wrap(llm, READER, model), team),
@@ -63,12 +64,12 @@ def read_design(
             )
             spent, review = result.input_tokens + result.output_tokens, result.value
         except LLMOutputError as error:
-            spent = error.input_tokens + error.output_tokens
+            spent, unread = error.input_tokens + error.output_tokens, unusable_answer(error)
         team.charge(spent)
         tokens_by_model[model] = tokens_by_model.get(model, 0) + spent
         tokens_by_role[READER] = tokens_by_role.get(READER, 0) + spent
         if review is None:
-            feedback = ["your answer could not be read; call the tool with the full structure"]
+            feedback = [f"{unread}; call the tool with the full structure"]
             continue
         in_force = {d.partition(":")[0] for d in decisions}
         best, feedback = checked(review, known, cases, in_force)

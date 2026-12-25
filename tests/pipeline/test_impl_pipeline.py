@@ -302,7 +302,8 @@ def test_refused_changes_and_unreadable_answers_go_back_as_feedback(chain: Proje
     assert result.status is TeamRunStatus.DONE, result.escalations
     std = models.fakes["std"]
     assert "the coder may not change tests" in std.calls[1].user
-    assert "could not be read" in models.fakes["strong"].calls[1].user
+    # Spec 51 section 4: the reason itself, not only that there was one.
+    assert "could not be used: no tool call" in models.fakes["strong"].calls[1].user
     assert result.stats["SL-01"]["green_attempts"] == 3
     assert result.tokens_by_model["std"] == 3 * 150 + 15
 

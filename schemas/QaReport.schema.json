@@ -79,6 +79,9 @@
       "type": "array"
     }
   },
+  "required": [
+    "issues"
+  ],
   "title": "QaReport",
   "type": "object"
 }

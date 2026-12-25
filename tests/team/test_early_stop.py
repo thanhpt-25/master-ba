@@ -94,5 +94,5 @@ def test_an_improving_run_is_not_stopped(store: ProjectStore) -> None:
     team = Team.open(store, DocType.BRD, max_rounds=9, token_budget=None)
     # Gate errors 3, 3, 2 go down within three drafts; draft 4 passes, QA accepts draft 5.
     gates = [["a", "b", "c"], ["a", "b", "c"], ["a", "b"]]
-    script = Script([_blocking(REF), QaReport()], gates=gates)
+    script = Script([_blocking(REF), QaReport(issues=[])], gates=gates)
     assert run(team, script) == Draft(text="draft 5")

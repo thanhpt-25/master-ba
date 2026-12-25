@@ -410,6 +410,8 @@ def test_the_designer_sees_the_brd_and_the_stored_design_keeps_its_depth(
         with_srs, [login_design_draft()], [login_test_draft()], [qa_pass(), qa_pass()]
     )
     assert "\n\n<brd>\nREQ-0001 " in designer.calls[0].user
+    assert "\n\n<brd>\nREQ-0001 " in qa.calls[0].user  # BD-08 judges against it (spec 51)
+    assert "<brd>" not in qa.calls[1].user
     assert "    events: The events of this item." in qa.calls[0].user
     assert "    field field 1: input | string | 10 | required" in tester.calls[0].user
     _, design = get_document(with_srs, DESIGN_DOC_ID)

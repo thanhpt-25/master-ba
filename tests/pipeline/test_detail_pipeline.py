@@ -271,10 +271,13 @@ def test_assign_detail_ids_numbers_everything_and_dedupes_links() -> None:
 
 def test_the_designer_sees_the_srs_and_the_basic_design_depth(with_basic: ProjectStore) -> None:
     """Spec 33 section 4: SRS items and Basic Design facets reach the detail designer."""
-    _, designer, _, _ = detail(
+    _, designer, _, qa = detail(
         with_basic, [login_detail_draft()], [login_unit_draft()], [qa_pass(), qa_pass()]
     )
     user = designer.calls[0].user
+    # Spec 51 section 4: DD-08 judges against the SRS, so its reviewer sees it as well.
+    assert f"\n\n<srs>\n{srs_ref(1)} [functional]" in qa.calls[0].user
+    assert "<srs>" not in qa.calls[1].user
     assert f"\n\n<srs>\n{srs_ref(1)} [functional]" in user
     assert "    events: The events of this item." in user
     _, content = get_document(with_basic, DETAIL_DOC_ID)

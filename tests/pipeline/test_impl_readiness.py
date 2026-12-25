@@ -206,7 +206,9 @@ def availability(chain: ProjectStore) -> None:
     new_version(chain, "DOC-TEST_ST-0001", edit)
 
 
-MANUAL = ReadinessReview(manual=[ManualCase(test_id=MANUAL_ST, kind="long_period", reason=REASON)])
+MANUAL = ReadinessReview(
+    gaps=[], manual=[ManualCase(test_id=MANUAL_ST, kind="long_period", reason=REASON)]
+)
 
 
 def manual_run(chain: ProjectStore) -> tuple[Models, ImplResult]:

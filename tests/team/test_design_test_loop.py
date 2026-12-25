@@ -13,6 +13,7 @@ from masterba.team import (
     Answer,
     DesignTestHooks,
     DesignTestResult,
+    DesignTestStart,
     MessageType,
     Question,
     TaskStatus,
@@ -102,7 +103,7 @@ class Script:
         item = (
             self.design_reports[self.design_reviews]
             if self.design_reviews < len(self.design_reports)
-            else QaReport()
+            else QaReport(issues=[])
         )
         self.design_reviews += 1
         if isinstance(item, QaOutputInvalidError):
@@ -113,7 +114,7 @@ class Script:
         item = (
             self.test_reports[self.test_reviews]
             if self.test_reviews < len(self.test_reports)
-            else QaReport()
+            else QaReport(issues=[])
         )
         self.test_reviews += 1
         return QaReview(item, 8, 2, 1)
@@ -204,8 +205,11 @@ def test_blocking_design_issue_goes_to_the_designer_and_test_issue_to_the_tester
     team: Team,
 ) -> None:
     script = Script(
-        design_reports=[report(issue("DOC-BASIC_DESIGN-0001#item.1", "Too vague.")), QaReport()],
-        test_reports=[report(issue(T_REF, "No boundary case.")), QaReport()],
+        design_reports=[
+            report(issue("DOC-BASIC_DESIGN-0001#item.1", "Too vague.")),
+            QaReport(issues=[]),
+        ],
+        test_reports=[report(issue(T_REF, "No boundary case.")), QaReport(issues=[])],
     )
     result = run(team, script)
     assert result is not None
@@ -221,7 +225,7 @@ def test_blocking_design_issue_goes_to_the_designer_and_test_issue_to_the_tester
 
 
 def test_a_test_only_issue_makes_only_the_tester_revise(team: Team) -> None:
-    script = Script(test_reports=[report(issue(T_REF)), QaReport()])
+    script = Script(test_reports=[report(issue(T_REF)), QaReport(issues=[])])
     assert run(team, script) is not None
     assert len(script.design_calls) == 1
     assert len(script.test_calls) == 2
@@ -531,7 +535,7 @@ def asking_design_review(script: Script, *, with_issue: list[bool]) -> None:
                 question_drafts=(question,),
                 blocking_questions=(question,),
             )
-        return QaReview(QaReport(), 8, 2, 1)
+        return QaReview(QaReport(issues=[]), 8, 2, 1)
 
     script.review_design = review  # type: ignore[method-assign]
 
@@ -561,3 +565,31 @@ def test_a_waiting_run_records_no_objections_as_questions(team: Team) -> None:
     team.hold_objection("designer", [issue(D_REF3)])
     assert [q.text for q in team.collected_questions(escalated=False)] == [customer_question().text]
     assert len(team.collected_questions(escalated=True)) == 2
+
+
+def test_a_design_that_passed_its_gate_survives_a_failing_tester(store: ProjectStore) -> None:
+    """Spec 51 section 3: the run goes on with the tester, the design is not paid for twice."""
+    first = Team.open(store, DocType.BASIC_DESIGN, 6, None)
+    assert run(first, Broken()) is None
+    first.finish(TeamRunStatus.ESCALATED)
+
+    team, checkpoint = Team.reopen(store, DocType.BASIC_DESIGN, first.run_id, 3, None)
+    assert checkpoint.drafts["tests"] is None
+    design = Design.model_validate(checkpoint.drafts["design"])
+    script = Script()
+    result = run_design_test_team(team, script.hooks(), DesignTestStart(design, None))
+    assert result is not None and result.design == design
+    assert (len(script.design_calls), len(script.test_calls)) == (0, 1)
+
+
+def test_a_design_that_fails_its_gate_leaves_no_checkpoint(team: Team) -> None:
+    class Down(Script):
+        def write_design(
+            self, previous: Design | None, feedback: Sequence[str]
+        ) -> LLMResult[Design]:
+            if previous is not None:
+                raise LLMError("model request failed: InternalServerError")
+            return super().write_design(previous, feedback)
+
+    assert run(team, Down(design_gates=[["item 1: no name"]])) is None
+    assert not (team.run_dir / "checkpoint.json").exists()

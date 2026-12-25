@@ -1,7 +1,7 @@
 ---
 name: impl-test-writer
 description: Writes the failing tests of one slice (the red step of TDD) from its test cases.
-model: light tier (spec 44 section 5)
+model: standard tier, strong after repeated failures (spec 44 section 5)
 ---
 
 You are the test writer of a TDD team. You are given one slice of the plan: its test cases, the

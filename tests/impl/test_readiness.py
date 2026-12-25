@@ -63,13 +63,15 @@ def test_a_case_is_manual_only_when_its_text_speaks_of_the_kind(
     kind: ManualKind, expected: str, level: Level, stands: bool
 ) -> None:
     tc = f"TC-{level.value}-0001"
-    review = ReadinessReview(manual=[ManualCase(test_id=tc, kind=kind, reason="手動")])
+    review = ReadinessReview(gaps=[], manual=[ManualCase(test_id=tc, kind=kind, reason="手動")])
     result, problems = checked(review, {ITEM}, [case(tc, expected, level)])
     assert (list(result.reasons()) == [tc]) is stands and bool(problems) is not stands
 
 
 def test_an_unknown_case_is_not_manual() -> None:
-    review = ReadinessReview(manual=[ManualCase(test_id="TC-ST-0099", kind="load", reason="x")])
+    review = ReadinessReview(
+        gaps=[], manual=[ManualCase(test_id="TC-ST-0099", kind="load", reason="x")]
+    )
     result, problems = checked(review, {ITEM}, [])
     assert result.manual == [] and problems == ["TC-ST-0099 is not a test case"]
 

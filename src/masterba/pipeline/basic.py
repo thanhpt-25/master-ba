@@ -297,7 +297,9 @@ def run_basic_design(
             reviewer,
             checklist=design_checklist,
             item_counts={DESIGN_DOC_ID: len(d.items)},
-            upstream="\n\n".join(filter(None, (srs_text, srs_sections))),
+            upstream="\n\n".join(
+                filter(None, (srs_text, srs_sections, brd_text and f"<brd>\n{brd_text}\n</brd>"))
+            ),
             draft_view=team.review_view("design", design_view(d, DESIGN_DOC_ID), "designer"),
             language=language,
             references=kb_text(session, "designer", srs_text),

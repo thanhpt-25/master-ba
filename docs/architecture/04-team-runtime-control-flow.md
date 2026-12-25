@@ -182,7 +182,7 @@ A run escalates when it cannot produce an accepted result. The reasons it record
 | `waiting for customer input: ...` | a QA blocker needs an answer or withdrawal; the run is `waiting_for_input` |
 | `no progress: ...` | the same non-empty QA blocker set remained after a targeted repair |
 | `qa output invalid: ...` | QA's report was unusable twice |
-| `model request failed in <role>: ...` | a writer, designer, tester or QA request timed out or failed (`MASTERBA_REQUEST_TIMEOUT`, `MASTERBA_MAX_TOKENS` set the limits); a rate limit (429, 503, 529) is first retried up to `MASTERBA_RATE_LIMIT_RETRIES` times with the wait the endpoint asks for, at most 300 s (spec 40) |
+| `model request failed in <role>: ...` | a writer, designer, tester or QA request timed out or failed (`MASTERBA_REQUEST_TIMEOUT`, `MASTERBA_MAX_TOKENS` set the limits); a rate limit or an outage (429, 5xx, a lost connection; spec 51) is first retried up to `MASTERBA_RATE_LIMIT_RETRIES` times with the wait the endpoint asks for, at most 300 s (spec 40) |
 | the last feedback | appended to every reason list, so the open problems are visible |
 
 On escalation or while waiting, the pipeline stores no requirement, document, link or workbook.
@@ -192,7 +192,7 @@ or change the inputs.
 
 ## 4.7 Resume
 
-A checkpoint is written after the gate passes and again after a QA review that blocks, so a resumed
+A checkpoint is written after the gate passes (in the design loops as soon as the design passes its gate, before the tests are written, spec 51) and again after a QA review that blocks, so a resumed
 run starts from the last good draft **and** the feedback that was pending, not from nothing.
 
 ```mermaid

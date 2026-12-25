@@ -96,6 +96,7 @@ from masterba.team.impl_loop import (
     failure_text,
     run_step,
     shrunk_rewrites,
+    unread,
     write_code_with,
 )
 from masterba.team.impl_loop import (
@@ -458,7 +459,7 @@ def _write_e2e(
             ),
         )
         if changes is None:
-            feedback = ["your answer could not be read; call the tool with files and paths"]
+            feedback = [unread(ctx, Role.E2E_WRITER)]
             continue
         team.log("e2e-writer-files", changes.model_dump_json(indent=2))
         problems = _e2e_problems(ctx, changes)
@@ -1635,7 +1636,7 @@ def _fix(
         pick = partial(pick_brief, ctx, "a fix of the system step", target.shown, errors)
     changes, problems = _call_with_files(ctx, Role.CODER, upgraded, make, ask, pick=pick)
     if changes is None:
-        return failing, ["your answer could not be read; call the tool with files and paths"]
+        return failing, [unread(ctx, Role.CODER)]
     team.log("coder-files", changes.model_dump_json(indent=2))
     return _prove(
         ctx, stats, state, changes, problems, target, failing, unit_output, ut_ids, it_ids, st_ids

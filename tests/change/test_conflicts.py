@@ -99,7 +99,7 @@ def test_a_corrected_statement_is_not_asked_about_again(chain: ProjectStore) -> 
         drops=[old],
     )
     patch = RevisionPatch(operations=[fix], summary="s")
-    llm = FakeLLM([report(quote(found, basic)), patch, QaReport(), EMPTY, EMPTY])
+    llm = FakeLLM([report(quote(found, basic)), patch, QaReport(issues=[]), EMPTY, EMPTY])
     result = propagate_dr(chain, TEMPLATES, dr.id, llm)
     assert [d.outcome for d in result.documents] == ["revised", "unchanged", "unchanged"]
     assert "still says" in llm.calls[2].user  # the reviewer knows what had to change
@@ -161,3 +161,12 @@ def test_the_check_is_paid_for_once(chain: ProjectStore) -> None:
 def test_a_requirement_or_a_test_case_needs_no_check(chain: ProjectStore, item: str) -> None:
     """Nothing stands above a requirement, and a test case follows its design."""
     assert shown(chain, approved(chain, item=item)) == {}
+
+
+def test_the_check_is_counted_in_its_run(chain: ProjectStore) -> None:
+    """Spec 51 section 5."""
+    dr = approved(chain)
+    propagate_dr(chain, TEMPLATES, dr.id, FakeLLM([report(), EMPTY, EMPTY]))
+    runs = sorted((chain.path / "runs").glob("RUN-????/team-summary.json"))
+    used = [json.loads(p.read_text(encoding="utf-8")) for p in runs]
+    assert [r["tokens_used"] for r in used if r["trigger"] == dr.id] == [150, 150, 150]

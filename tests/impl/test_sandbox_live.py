@@ -200,7 +200,13 @@ def test_the_team_loop_goes_red_then_green_in_the_real_sandbox(
         code.append(implemented)
     fakes = {
         "strong": FakeLLM(
-            [demo_architecture(), CodeReview(), CodeReview(), CodeReview(), CodeReview()]
+            [
+                demo_architecture(),
+                CodeReview(issues=[]),
+                CodeReview(issues=[]),
+                CodeReview(issues=[]),
+                CodeReview(issues=[]),
+            ]
         ),
         "std": FakeLLM(code),
         "light": FakeLLM([*tests, _e2e_answer()]),

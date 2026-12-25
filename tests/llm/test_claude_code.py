@@ -128,3 +128,33 @@ def test_the_default_runner_runs_a_program(tmp_path: Path) -> None:
 
     done = _run(["cat"], "hello", str(tmp_path), 5)
     assert done.stdout == "hello"
+
+
+@pytest.mark.parametrize(
+    ("message", "waits"),
+    [
+        ("API Error: 529 overloaded_error", [15.0, 30.0, 60.0]),
+        ("API Error (502 Bad Gateway)", [15.0, 30.0, 60.0]),
+        ("API Error: Connection error.", [15.0, 30.0, 60.0]),
+        ("Claude usage limit reached", []),
+        ("API Error: 429 rate_limit_error: 500 requests", []),
+        ("API Error: 400 invalid_request_error", []),
+    ],
+)
+def test_only_an_outage_is_waited_for(message: str, waits: list[float]) -> None:
+    """Spec 51 section 3: a used-up quota lasts hours."""
+    slept: list[float] = []
+    runner = Runner(json.dumps({"is_error": True, "result": message}), 1)
+    with pytest.raises(LLMError, match="claude: "):
+        call(ClaudeCodeLLM("sonnet", runner=runner, timeout=1, sleep=slept.append))
+    assert slept == waits
+    assert len(runner.calls) == len(waits) + 1
+
+
+def test_the_answer_after_an_outage_counts() -> None:
+    runner = Runner(json.dumps({"is_error": True, "result": "API Error: 503"}), 1)
+
+    def recover(_: float) -> None:
+        runner.stdout, runner.code = answer(structured_output=DRAFT.model_dump(mode="json")), 0
+
+    assert call(ClaudeCodeLLM("s", runner=runner, timeout=1, sleep=recover)).value == DRAFT

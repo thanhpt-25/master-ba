@@ -7,7 +7,7 @@ from masterba.agents import QaIssue, QaOutputInvalidError, QaReport, QaReview
 from masterba.llm import LLMError, LLMOutputError, LLMResult
 from masterba.models import QuestionDraft
 from masterba.models.enums import DocType, TeamRunStatus
-from masterba.team import MessageType, TaskStatus, Team, run_writer_review
+from masterba.team import MessageType, TaskStatus, Team, format_issue, run_writer_review
 from masterba.trace_store import ProjectStore
 
 REF = "DOC-BRD-0001#item.1"
@@ -73,7 +73,7 @@ def team(store: ProjectStore) -> Team:
 
 
 def test_accepted_in_the_first_round(team: Team) -> None:
-    script = Script([QaReport()])
+    script = Script([QaReport(issues=[])])
     draft = run(team, script)
     assert draft == Draft(text="draft 1")
     assert (team.rounds, team.issues_raised, team.issues_resolved) == (1, 0, 0)
@@ -87,7 +87,7 @@ def test_accepted_in_the_first_round(team: Team) -> None:
 
 
 def test_blocking_feedback_reaches_the_writer_and_the_next_draft_passes(team: Team) -> None:
-    script = Script([block("Split this item."), QaReport()])
+    script = Script([block("Split this item."), QaReport(issues=[])])
     assert run(team, script) == Draft(text="draft 2")
     previous, feedback = script.writes[1]
     assert previous == Draft(text="draft 1")
@@ -120,7 +120,7 @@ def test_a_model_with_unchanged_qa_blockers_stops_after_one_targeted_repair(team
 
 
 def test_gate_errors_go_back_to_the_writer_without_a_review(team: Team) -> None:
-    script = Script([QaReport()], gates=[["quote not found"], []])
+    script = Script([QaReport(issues=[])], gates=[["quote not found"], []])
     assert run(team, script) == Draft(text="draft 2")
     assert script.reviews == 1
     assert script.writes[1][1] == ["quote not found"]
@@ -141,7 +141,7 @@ def test_gate_errors_in_every_round_escalate_without_ever_calling_qa(team: Team)
 
 def test_budget_stops_before_the_qa_call_once_the_writer_used_it_up(store: ProjectStore) -> None:
     team = Team.open(store, DocType.BRD, max_rounds=3, token_budget=25)
-    script = Script([QaReport()])
+    script = Script([QaReport(issues=[])])
     assert run(team, script) is None
     assert script.reviews == 0
     assert team.escalations == ["token budget exhausted (30/25)"]
@@ -188,7 +188,7 @@ def test_review_notes_and_customer_questions_reach_the_team(team: Team) -> None:
     class Asking(Script):
         def review(self, draft: Draft) -> QaReview:
             self.reviews += 1
-            return QaReview(QaReport(), 8, 2, 1, (note,), (question,))
+            return QaReview(QaReport(issues=[]), 8, 2, 1, (note,), (question,))
 
     assert run(team, Asking([])) == Draft(text="draft 1")
     assert team.customer_questions == [question]
@@ -216,7 +216,7 @@ UNUSABLE = "the last answer could not be used: items.0.realizes Field required"
 
 
 def test_a_schema_error_from_the_writer_goes_back_as_feedback(team: Team) -> None:
-    script = Failing([QaReport()], failures=1)
+    script = Failing([QaReport(issues=[])], failures=1)
     assert run(team, script) == Draft(text="draft 1")
     assert script.writes == [(None, [UNUSABLE])]
     assert team.rounds == 2
@@ -233,7 +233,7 @@ def test_a_schema_error_keeps_the_feedback_that_was_already_pending(team: Team) 
                 raise LLMOutputError("items.0.realizes Field required")
             return Script.write(self, previous, feedback)
 
-    script = AfterReview([block("Split it."), QaReport()], failures=0)
+    script = AfterReview([block("Split it."), QaReport(issues=[])], failures=0)
     assert run(team, script) == Draft(text="draft 2")
     assert script.writes[1] == (Draft(text="draft 1"), [f"[BRD-01] {REF}: Split it.", UNUSABLE])
 
@@ -261,7 +261,7 @@ def test_a_blocking_issue_that_is_new_after_the_first_review_is_downgraded(team:
 
 def test_the_first_review_may_raise_any_number_of_blocking_issues(team: Team) -> None:
     many = QaReport(issues=block("A", REF).issues + block("B", "DOC-BRD-0001#item.2").issues)
-    assert run(team, Script([many, QaReport()])) == Draft(text="draft 2")
+    assert run(team, Script([many, QaReport(issues=[])])) == Draft(text="draft 2")
     assert team.issues_raised == 2
     assert team.advisory == []
 
@@ -272,7 +272,7 @@ def test_question_drafts_from_qa_and_the_writer_reach_the_team(team: Team) -> No
     class Asking(Script):
         def review(self, draft: Draft) -> QaReview:
             self.reviews += 1
-            return QaReview(QaReport(), 8, 2, 1, (), ("q",), (asked,))
+            return QaReview(QaReport(issues=[]), 8, 2, 1, (), ("q",), (asked,))
 
     draft = run_writer_review(
         team,
@@ -294,7 +294,12 @@ def test_customer_blocker_pauses_with_a_checkpoint_without_another_writer_round(
     class Asking(Script):
         def review(self, draft: Draft) -> QaReview:
             return QaReview(
-                QaReport(), 8, 2, 1, question_drafts=(question,), blocking_questions=(question,)
+                QaReport(issues=[]),
+                8,
+                2,
+                1,
+                question_drafts=(question,),
+                blocking_questions=(question,),
             )
 
     script = Asking([])
@@ -307,7 +312,7 @@ def test_customer_blocker_pauses_with_a_checkpoint_without_another_writer_round(
 
 
 def test_a_draft_that_fails_the_gate_offers_no_questions(team: Team) -> None:
-    script = Script([QaReport()], gates=[["bad quote"], []])
+    script = Script([QaReport(issues=[])], gates=[["bad quote"], []])
     run_writer_review(
         team,
         write=script.write,
@@ -358,7 +363,12 @@ def test_a_writer_fixes_its_own_issues_before_the_run_waits(team: Team) -> None:
                     blocking_questions=(question,),
                 )
             return QaReview(
-                QaReport(), 8, 2, 1, question_drafts=(question,), blocking_questions=(question,)
+                QaReport(issues=[]),
+                8,
+                2,
+                1,
+                question_drafts=(question,),
+                blocking_questions=(question,),
             )
 
     script = Asking([])
@@ -366,3 +376,14 @@ def test_a_writer_fixes_its_own_issues_before_the_run_waits(team: Team) -> None:
     assert team.waiting_for_input and team.rounds == 2
     assert script.reviews == 2
     assert any("Name the actor." in line for line in script.writes[1][1])
+
+
+def test_a_finding_says_what_to_change() -> None:
+    """Spec 51 section 4."""
+    found = QaIssue(
+        checklist_id="BD-02",
+        severity="blocking",
+        message="No limit.",
+        action_required="Mark the length as open.",
+    )
+    assert format_issue(found) == "[BD-02] document: No limit. Fix: Mark the length as open."
