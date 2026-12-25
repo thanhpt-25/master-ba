@@ -497,7 +497,8 @@ def test_a_stalled_slice_with_no_gap_is_split_once_and_the_run_goes_on(
     chain: ProjectStore,
 ) -> None:
     """Spec 45 section 4.1: no gap, so the architect splits SL-02; the parts go green."""
-    from masterba.pipeline.impl import impl_summary, run_impl_autonomously
+    from masterba.pipeline.impl import impl_summary, load_inputs, run_impl_autonomously
+    from masterba.team.impl_briefs import case_line
 
     no_gap = _gap(gap=False, rationale="The code is wrong, not the design.")
     models, sandbox = _stuck_on_slice_two(
@@ -527,6 +528,9 @@ def test_a_stalled_slice_with_no_gap_is_split_once_and_the_run_goes_on(
     assert [s.depends_on for s in plan.slices if s.id == "SL-05"] == [["SL-01", "SL-04"]]
     asked = [c for c in models.fakes["strong"].calls if c.tool_name == "submit_slice_split"]
     assert len(asked) == 1 and "still not green" in asked[0].user
+    for case in load_inputs(chain).cases:  # spec 47 section 6.14: the cases in full, not only ids
+        if case.test_id in ("TC-UT-0003", "TC-IT-0003"):
+            assert case_line(case) in asked[0].user
     assert "stop_reason" not in impl_summary(result)
     from masterba.impl.report import get_report
 

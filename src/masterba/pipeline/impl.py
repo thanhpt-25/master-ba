@@ -106,6 +106,7 @@ from masterba.pipeline.stage import Resume, document_exists
 from masterba.rendering.project import render_to_project
 from masterba.review.gates import ReviewError, phase_state
 from masterba.team import RecordingLLM, ResumeError, Team
+from masterba.team.impl_briefs import case_line
 from masterba.team.impl_context import ChangeBrief, ImplContext, SliceStats
 from masterba.team.impl_loop import (
     ImplProgress,
@@ -539,13 +540,18 @@ class Split:
     reason: str
 
 
-def split_brief(architecture: Architecture, split: Split, lines: dict[str, str]) -> str:
+def split_brief(
+    architecture: Architecture,
+    split: Split,
+    lines: Mapping[str, str],
+    cases: Sequence[TestCaseItem] = (),
+) -> str:
     """What the architect sees to split one slice: the stop, the slice, its lines, the plan."""
     item = next(s for s in architecture.plan.slices if s.id == split.slice_id)
     elements = {e.ref: e for e in architecture.model.elements()}
-    held = [
-        f"- {ref}: {lines.get(ref, '')}".rstrip(": ") for ref in [*item.design_refs, *item.test_ids]
-    ]
+    held = [f"- {ref}: {lines.get(ref, '')}".rstrip(": ") for ref in item.design_refs]
+    texts = {c.test_id: case_line(c) for c in cases}
+    held += [f"- {texts.get(tc, tc)}" for tc in item.test_ids]
     shown = [
         f"- {ref} ({elements[ref].kind.value} {elements[ref].name})"
         for ref in item.domain_refs
@@ -573,6 +579,7 @@ def _split(
     architecture: Architecture,
     split: Split,
     lines: dict[str, str],
+    cases: Sequence[TestCaseItem],
     stack_conventions: str,
     tokens_by_model: dict[str, int],
     tokens_by_role: dict[str, int],
@@ -580,7 +587,7 @@ def _split(
     """Ask the architect to split a stalled slice, checked by code (spec 45 section 4.1)."""
     if split.slice_id not in {s.id for s in architecture.plan.slices}:
         return None, [f"the re-plan names {split.slice_id}, which is not in the slice plan"]
-    brief = split_brief(architecture, split, lines)
+    brief = split_brief(architecture, split, lines, cases)
     task = team.add_task(f"re-plan {split.slice_id}", "architect")
     team.set_status(task, TaskStatus.IN_PROGRESS)
     feedback: list[str] = []
@@ -969,6 +976,7 @@ def run_impl(
             architecture,
             split,
             lines,
+            inputs.cases,
             stack_conventions,
             tokens_by_model,
             tokens_by_role,

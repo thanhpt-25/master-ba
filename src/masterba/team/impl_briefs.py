@@ -135,7 +135,7 @@ def _is_kit_source(ctx: ImplContext, path: str) -> bool:
     )
 
 
-def _case_line(case: TestCaseItem) -> str:
+def case_line(case: TestCaseItem) -> str:
     steps = " ".join(f"{n}. {s}" for n, s in enumerate(case.steps, start=1))
     return (
         f"{case.test_id} [{case.level.value}] verifies {', '.join(case.verifies)} | "
@@ -457,7 +457,7 @@ def slice_view(ctx: ImplContext, item: Slice) -> list[str]:
     lines += ["</design>", ""]
     lines += _screen_lines(ctx, item)
     lines += ["<test_cases>"]
-    lines += [_case_line(ctx.cases[tc]) for tc in item.test_ids if tc in ctx.cases]
+    lines += [case_line(ctx.cases[tc]) for tc in item.test_ids if tc in ctx.cases]
     lines += ["</test_cases>", ""]
     lines += _change_lines(ctx, item)
     return [*lines, *decision_lines(ctx, [item])]
@@ -487,7 +487,7 @@ def pick_brief(
 ) -> str:
     """What the file scout reads (spec 47 section 6.5): the work, the error, the file names."""
     lines = [f"## The work: {title}", "", "<test_cases>"]
-    lines += [_case_line(ctx.cases[tc]) for tc in cases if tc in ctx.cases]
+    lines += [case_line(ctx.cases[tc]) for tc in cases if tc in ctx.cases]
     lines += ["</test_cases>", "", *changed]
     if feedback:
         lines += ["## The error", "", cut("\n".join(feedback), PICK_ERROR_CHARS), ""]
@@ -791,7 +791,7 @@ def _view(
 ) -> list[str]:
     """The cases, the design and the decisions of a system brief."""
     lines = [title, "", "<test_cases>"]
-    lines += [_case_line(ctx.cases[tc]) for tc in cases if tc in ctx.cases]
+    lines += [case_line(ctx.cases[tc]) for tc in cases if tc in ctx.cases]
     lines += ["</test_cases>", "", "<design>", *design, "</design>", ""]
     return [*lines, *decision_lines(ctx, items, cases)]
 
