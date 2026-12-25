@@ -149,17 +149,25 @@ class _Ts:
         """The text up to the first function body, and where that code ends."""
         i = start
         called = False
+        assigned = False  # an arrow before `=` belongs to a type, not to a body
+        angle = 0  # inside `<T = X>` a `=` assigns nothing
         while i < end:
             c = self.mask[i]
-            if self.mask.startswith("=>", i) and called:
+            if self.mask.startswith("=>", i):
+                if not (called and assigned):
+                    i += 2
+                    continue
                 j = i + 2
                 while j < end and self.mask[j].isspace():
                     j += 1
                 return self.text[start:i].rstrip() + " => …;", self._after(j, end)
-            if c == "{" and called and self.mask[start:i].rstrip()[-1] not in ":<|&=,(?":
+            head = self.mask[start:i].rstrip()
+            if c == "{" and called and head[-1] not in ":<|&=,(?" and not head.endswith("=>"):
                 return self.text[start:i].rstrip() + ";", self.pairs[i] + 1
             if c == ";":
                 return self._value(self.text[start : i + 1]), i + 1
+            angle = max(0, angle + {"<": 1, ">": -1}.get(c, 0))
+            assigned = assigned or (c == "=" and not angle)
             if c in _PAIRS:
                 called = called or c == "("
                 i = self.pairs[i]

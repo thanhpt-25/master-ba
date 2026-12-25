@@ -146,3 +146,34 @@ def test_a_class_head_wrapped_over_lines_is_read() -> None:
     assert shown is not None
     assert "OnModuleInit" in shown and "onModuleInit(): void;" in shown
     assert "this.secret" not in shown
+
+
+def test_the_arrow_of_a_return_type_does_not_end_a_class() -> None:
+    source = """export class ApiClient {
+  onSessionEnd(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+  options(): () => { id: string } {
+    return () => ({ id: 'x' });
+  }
+  pick<T = string>(a: T): () => T { return () => a; }
+  listDepartments(): Promise<Department[]> {
+    return this.request('GET', '/departments');
+  }
+}
+export function later(run: () => void): () => void { return run; }
+export const total = (rows: number[]): number => rows.length;
+"""
+    text = surface("client.ts", source)
+    assert text is not None
+    for line in (
+        "onSessionEnd(listener: () => void): () => void;",
+        "options(): () => { id: string };",
+        "pick<T = string>(a: T): () => T;",
+        "listDepartments(): Promise<Department[]>;",
+        "export function later(run: () => void): () => void;",
+        "export const total = (rows: number[]): number => …;",
+    ):
+        assert line in text
+    assert "this." not in text

@@ -28,6 +28,7 @@ from masterba.pipeline.impl import run_impl
 from masterba.team.impl_briefs import (
     answer_now,
     decision_lines,
+    error_files,
     file_list,
     files_to_create,
     shown_files,
@@ -317,3 +318,81 @@ def test_the_coder_sees_the_scaffold_context_its_tests_reach_into(chain: Project
     asked = models.fakes["std"].calls[0].user
     assert '<surface path="backend/src/identity/application/seed-admin.service.ts">' in asked
     assert '<surface path="backend/src/identity/interface/auth.controller.ts">' in asked
+
+
+def test_a_file_without_room_is_never_said_to_be_shown(tmp_path: Path) -> None:
+    names = [f"backend/src/a/f{n}.ts" for n in range(3)]
+    for name in names:
+        write(tmp_path, name, f"export type A = '{'x' * 50_000}';\n")
+    ctx = fake_ctx(tmp_path)
+    lines, full = shown_files(ctx, names, [], [])
+    text = "\n".join(lines)
+    assert full == {p for p in names if f'<file path="{p}">' in text} == set(names[:2])
+    assert f"ask for them in `needs`: {names[2]}" in text
+    # so a question for it is a real one, and it comes first in the next brief
+    assert wanted_files(ctx, CodeChanges(needs=[names[2]]), full) == [names[2]]
+    _, full = shown_files(ctx, [names[2], *names], [], [])
+    assert names[2] in full
+
+
+def test_a_test_file_that_passed_is_not_named_by_the_failure(tmp_path: Path) -> None:
+    for name in ("backend/test/unit/a/ok.spec.ts", "backend/test/unit/a/bad.spec.ts"):
+        write(tmp_path, name, "it('x', () => {});\n")
+    for name in ("Ok", "Bad"):
+        write(tmp_path, f"frontend/src/a/{name}.test.tsx", "it('x', () => {});\n")
+    output = (
+        "PASS unit test/unit/a/ok.spec.ts\n"
+        "FAIL unit test/unit/a/bad.spec.ts\n"
+        " ✓ src/a/Ok.test.tsx (3 tests) 120ms\n"
+        " ❯ src/a/Bad.test.tsx (6 tests | 6 failed) 90ms\n"
+        "   ✓ shows a list 3ms\n"
+    )
+    assert error_files(fake_ctx(tmp_path), [output]) == [
+        "backend/test/unit/a/bad.spec.ts",
+        "frontend/src/a/Bad.test.tsx",
+    ]
+
+
+def test_the_coder_sees_the_tests_of_its_slice_whatever_it_asked_for(chain: ProjectStore) -> None:
+    big = code_for(1).files[0]
+    filler = big.model_copy(update={"content": big.content + "// filler\n" * 4_500})
+    ask = CodeChanges(needs=[FIRST])
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, OK],
+        std=[
+            code_for(1).model_copy(update={"files": [filler, *code_for(1).files[1:]]}),
+            ask,
+            code_for(2),
+            code_for(3, "order-history"),
+        ],
+        light=[slice_tests(1), slice_tests(2), slice_tests(3, "order-history"), e2e_tests()],
+    )
+    result = run_impl(chain, models.picker(), sandbox_for_three(), stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    brief = models.fakes["std"].calls[2].user
+    assert f'<file path="{FIRST}">' in brief
+    for f in slice_tests(2).files:
+        assert f'<file path="{f.path}">' in brief
+
+
+def test_a_refused_first_answer_of_the_test_writer_does_not_shrink_its_brief(
+    chain: ProjectStore,
+) -> None:
+    refused = slice_tests(2)
+    secret = refused.files[0].model_copy(update={"content": "// ⟦SECRET-1⟧\n"})
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, OK],
+        std=[code_for(1), code_for(2), code_for(3, "order-history")],
+        light=[
+            slice_tests(1),
+            refused.model_copy(update={"files": [secret]}),
+            slice_tests(2),
+            slice_tests(3, "order-history"),
+            e2e_tests(),
+        ],
+    )
+    result = run_impl(chain, models.picker(), sandbox_for_three(), stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    first, second = (c.user for c in models.fakes["light"].calls[1:3])
+    assert f'<surface path="{FIRST}">' in first
+    assert second.startswith(first.rstrip())

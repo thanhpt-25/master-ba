@@ -44,7 +44,10 @@ Return your result only by calling the tool you are given (`submit_tests` for te
    tests before it. Never assert an id the database assigns (read it from the answer of the
    request that created the row), and create data under a name of its own that neither the start
    data nor another test uses.
-10. Production files are shown as their public surface: names, signatures and types without bodies.
+10. A value such as `⟦SECRET-1⟧` in a test case or a file is masked: you cannot see what it stands
+   for, and a file that holds it is refused. Write a value of your own that fits what the case
+   checks (its length, its characters), and use the same one wherever the case means the same.
+11. Production files are shown as their public surface: names, signatures and types without bodies.
    Use exactly these names and signatures. When you need a file in full, or want to change a test
    file that is not shown in full, return no files and list the paths in `needs`: you are asked
    again with these files. Ask once, for every file you need.

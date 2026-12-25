@@ -256,9 +256,9 @@ def workspace_files(workspace: Path) -> list[str]:
 
 
 def files_view(
-    workspace: Path, paths: Iterable[str], limit: int = 120_000, skip: Collection[str] = ()
+    workspace: Path, paths: Iterable[str], limit: int | None = 120_000, skip: Collection[str] = ()
 ) -> str:
-    """The files' contents in tagged blocks, until `limit` characters are used."""
+    """The files' contents in tagged blocks, until `limit` characters are used (None: all)."""
     blocks: list[str] = []
     used = 0
     left: list[str] = []
@@ -270,7 +270,7 @@ def files_view(
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         block = f'<file path="{rel}">\n{text}\n</file>'
-        if used + len(block) > limit:
+        if limit is not None and used + len(block) > limit:
             left.append(rel)
             continue
         used += len(block)

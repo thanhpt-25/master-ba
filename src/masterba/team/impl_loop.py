@@ -462,7 +462,7 @@ def _coder_brief(
     return slice_brief(
         ctx,
         item,
-        must=[*needs, *error_files(ctx, feedback)],
+        must=[*needs, *state.test_files, *error_files(ctx, feedback)],
         tests=state.test_files,
         changed=[p for p in changed if layer_of(ctx.profile, p) is not Layer.TEST],
         # the first call of a slice sees what it may call; a later one what it has to change
@@ -495,7 +495,7 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
             ctx,
             Role.TEST_WRITER,
             upgraded,
-            partial(_test_brief, ctx, item, seen, attempt > 1),
+            partial(_test_brief, ctx, item, seen, bool(written)),  # spec 47 section 6.14
             partial(_write_tests, ctx, tuple(feedback)),
             item.id,
             partial(_slice_pick, ctx, item, feedback) if redo and attempt == 1 else None,

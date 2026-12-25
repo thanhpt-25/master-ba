@@ -148,6 +148,8 @@ def _case_line(case: TestCaseItem) -> str:
 # section 6.4); a retry has half of each.
 FULL_BUDGET = 40_000
 SURFACE_BUDGET = 20_000
+# Characters of the files that go before the budget (spec 47 section 6.14).
+MUST_LIMIT = 120_000
 # Characters of the files one question may ask for.
 NEEDS_BUDGET = 60_000
 
@@ -184,14 +186,24 @@ def shown_files(
 ) -> tuple[list[str], frozenset[str]]:
     """The file part of a brief: `must` and what fits of `full` in full, `around` as surface.
 
-    `must` is always shown, but it takes from the same budget as `full`.
+    `must` goes before the budget up to `MUST_LIMIT`, but it takes from the same budget as
+    `full`. The files returned are exactly those whose text is in the brief.
     """
     files = set(workspace_files(ctx.workspace))
-    chosen = [p for p in dict.fromkeys(must) if p in files]
+    chosen: list[str] = []
     named: list[str] = []  # known to matter, but over the budget
-    used = sum(len(_source(ctx, p)) for p in chosen)
+    used = 0
+    for path in dict.fromkeys(must):
+        if path not in files:
+            continue
+        size = len(_source(ctx, path))
+        if used + size > MUST_LIMIT:
+            named.append(path)
+            continue
+        used += size
+        chosen.append(path)
     for path in dict.fromkeys(full):
-        if path not in files or path in chosen:
+        if path not in files or path in chosen or path in named:
             continue
         size = len(_source(ctx, path))
         if used + size > budget:
@@ -219,7 +231,7 @@ def shown_files(
         "",
         "These files are shown in full. You may change them.",
         "",
-        files_view(ctx.workspace, chosen),
+        files_view(ctx.workspace, chosen, limit=None),
         "",
     ]
     if blocks:
@@ -592,10 +604,14 @@ def _test_layer(ctx: ImplContext) -> list[str]:
 
 
 _PATH_TOKEN = re.compile(r"[\w@./\-]+\.(?:tsx?|py)")
+# A test file that jest (`PASS unit test/a.spec.ts`) or vitest (`✓ src/a.test.tsx (3 tests)`)
+# lists as passed: no part of the failure (spec 47 section 6.14).
+_PASSED_FILE = re.compile(r"^\s*(?:PASS|✓)\s.*$", re.MULTILINE)
 
 
 def _failing_files(ctx: ImplContext, output: str) -> set[str]:
-    """The workspace files a type check or lint output names."""
+    """The workspace files the output of a failed step names, without those that passed."""
+    output = _PASSED_FILE.sub("", output)
     files = workspace_files(ctx.workspace)
     found: set[str] = set()
     for token in set(_PATH_TOKEN.findall(output)):
