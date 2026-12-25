@@ -353,11 +353,11 @@ The port is published on 127.0.0.1 only; the dashboard has local accounts and no
 uv run ruff check . && uv run ruff format --check .
 uv run mypy src tests                      # strict
 uv run python -m masterba.schema_export    # after changing a model; a test fails on drift
-uv run pytest -m "not slow" --no-cov       # quick loop, under a minute
+uv run pytest -m "not slow and not live and not rag_eval and not sandbox" --no-cov   # quick loop
 uv run pytest -m live                      # optional: live model test, needs a key
 ```
 
-CI (`.github/workflows/ci.yml`) runs the quick job on every push, the full suite with coverage on `main`, and builds the image.
+CI (`.github/workflows/ci.yml`) runs the quick job, the full suite with coverage, the sandbox tests and the image build on every pull request and on `main`; a change to `docs/` or `specs/` alone starts no run.
 
 To understand how the system works, read [docs/architecture](docs/architecture/README.md): the layers, the data model and storage, the data flow of each stage, the control flow of the writer, QA and resume loops, change management, the interfaces and deployment, customer questions, the knowledge base and the phase review gates.
 
