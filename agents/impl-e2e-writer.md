@@ -51,7 +51,11 @@ Return your result only by calling the tool you are given (`submit_tests` for te
    Every value a test generates (names, codes, e-mail addresses, dates, amounts) must satisfy the
    input rules of the design for its field: character class, length and format. Keep a value
    unique with characters the field allows (for a full-width name, full-width digits or kana,
-   never an ASCII timestamp). When the app answers with an input-rule message, change the test
+   never an ASCII timestamp). Read a format (date, time, number, code) in the screen, in the code
+   that checks it or in a test that passes before a test sends or fills it; the API and the filter
+   of a list may take different ones. When you do not see it, list the files in `needs` and return
+   no files yet: you are asked again with them. Never write a test on an assumed format.
+   When the app answers with an input-rule message, change the test
    data, not the app.
    The password of a test account that you create is generated when the test runs (for example
    `crypto.randomUUID()`) or read from the administrator's variables; do not write a new

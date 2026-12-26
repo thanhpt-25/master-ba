@@ -130,6 +130,8 @@ class _SliceState:
     asked_before: int = 0
     # spec 47 section 6.10: the failures of test files the test writer was already asked about
     asked_fixes: set[str] = field(default_factory=set)
+    # spec 47 section 6.18: the coverage of a file when the test writer was asked to raise it
+    covered: dict[str, float] = field(default_factory=dict)
     # spec 44 10.46: the failing cases of the last green run (case, head of message), and those
     # already put to the test writer for a repeated failure
     last_failures: frozenset[tuple[str, str]] = frozenset()
@@ -899,6 +901,13 @@ def _missing(last: SandboxResult, required: Sequence[str]) -> list[str]:
     ]
 
 
+COVERAGE_STAYS = (
+    "The test writer added tests for this before and the coverage did not rise: what the tests "
+    "call does not reach the uncovered code. Remove it when no case needs it, or let the code "
+    "that is called do its work."
+)
+
+
 def _gates_with_tests(
     ctx: ImplContext, item: Slice, stats: SliceStats, state: _SliceState
 ) -> tuple[GateReport, str, bool]:
@@ -914,6 +923,10 @@ def _gates_with_tests(
     ctx.team.log("code-gates", "\n".join(gates.problems))
     if not _only_coverage(gates.problems) or state.test_fixes >= MAX_TEST_FIXES:
         return gates, "", False
+    low = {p: ctx.coverage.get(p, 0.0) for p in (x.split(": ", 1)[0] for x in gates.problems)}
+    if all(p in state.covered and pct <= state.covered[p] for p, pct in low.items()):
+        return gates, COVERAGE_STAYS, False  # spec 47 section 6.18
+    state.covered.update(low)
     # spec 44 section 10.10: a test is missing, and only the test writer adds one
     state.test_fixes += 1
     asked = CoderQuestion(

@@ -24,7 +24,9 @@ Return your result only by calling the `submit_file_picks` tool. Do not write an
 4. For a wrong status or an exception, include the places that could have raised it, also when they
    belong to another context (audit log, authorisation, transactions).
 5. For a test that has to be corrected or written, name the test files that already prepare the
-   same kind of data, the start-up seed and the controllers it calls.
+   same kind of data, the start-up seed and the controllers it calls. For an end-to-end test, also
+   the screens its steps go through, those that create its data included, and the code that checks
+   the format of what is typed or sent (dates, times, numbers).
 6. For new code on top of what exists, name what it extends or has to fit: the module, the
    repository and the entity of the same context, the application service nearest to it, the
    application's entry of the screens and the API client, the shared errors and access rules, and

@@ -164,6 +164,28 @@ def test_coverage_the_test_writer_leaves_goes_to_the_coder(chain: ProjectStore) 
     assert "KEEP: the branch cannot be reached from a test." in told
 
 
+def test_coverage_that_tests_did_not_raise_goes_to_the_coder(chain: ProjectStore) -> None:
+    """RUN-0005 SL-15: a wrapper no test reaches; the test writer was asked three times."""
+    code, tests = rest()
+    first = slice_tests(1)
+    more = [f.model_copy(update={"content": f.content + "// more\n"}) for f in first.files]
+    added = first.model_copy(update={"note": "Added.", "files": more})
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, OK],
+        std=[code_for(1), code_for(1), *code],
+        light=[slice_tests(1), added, *tests],
+    )
+    low = SandboxResult(step=SandboxStep.COVERAGE, exit_code=0, coverage={SERVICE: 77.8})
+    lower = SandboxResult(step=SandboxStep.COVERAGE, exit_code=0, coverage={SERVICE: 66.7})
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *passing(1), low, *passing(1), lower, *green(1))
+    later_slices(sandbox)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    told = models.fakes["std"].calls[1].user
+    assert "line coverage 66.7% is under 80%" in told and "the coverage did not rise" in told
+
+
 def waits(check: str, later: str) -> CodeReview:
     issue = blocker(None, check, "nothing calls the recorder").issues[0]
     return CodeReview(issues=[issue.model_copy(update={"later": later})])

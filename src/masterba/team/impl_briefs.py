@@ -950,8 +950,12 @@ for it, neither one that fails on purpose nor one that is skipped. It comes back
 slice is built. A fault of a slice that is built is no reason to put a case off."""
 
 
-def early_e2e_brief(ctx: ImplContext, cases: Sequence[str], items: Sequence[Slice]) -> str:
-    """The end-to-end writer's brief for some cases and the slices they belong to (section 5)."""
+def early_e2e_brief(
+    ctx: ImplContext, cases: Sequence[str], items: Sequence[Slice], needs: Sequence[str] = ()
+) -> Brief:
+    """The end-to-end writer's brief for some cases and the slices they belong to (section 5).
+
+    `needs`: files it asked for or the scout picked (section 6.18)."""
     refs = {r for s in items for r in s.design_refs}
     refs |= {up for r in refs for up in ctx.links.get(r, ())}
     design = [line for ref, line in ctx.design_lines.items() if ref in refs]
@@ -968,9 +972,9 @@ def early_e2e_brief(ctx: ImplContext, cases: Sequence[str], items: Sequence[Slic
     front = set(_frontend_files(ctx))
     near = [p for s in items for p in [*_traced(ctx, s), *_wiring(ctx, s, True)] if p in front]
     seeds = _account_files(ctx) if SMOKE_ID in cases else []
-    shown = [*helpers, *holding, *base, *_e2e_config(ctx), *seeds, *near]
-    lines += ["## File contents", "", files_view(ctx.workspace, list(dict.fromkeys(shown)))]
-    return "\n".join(lines)
+    must = [*needs, *helpers, *holding, *base, *_e2e_config(ctx), *seeds, *near]
+    shown, full = shown_files(ctx, must, (), ())
+    return Brief("\n".join([*lines, *shown]), full)
 
 
 def _reached(ctx: ImplContext, verified: set[str]) -> set[str]:
