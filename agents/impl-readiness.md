@@ -59,6 +59,9 @@ environment, and only these kinds:
 - `backup_restore`: needs a backup, a restore or a recovery from a disaster.
 - `load`: needs a load, a number of users at once or a response time that the test environment
   cannot show.
+- `earlier_data`: a system test (ST) about data that was stored before the introduction, a
+  migration or a release, which the application itself cannot create any more. An integration test
+  can insert such data, so an IT case is never of this kind.
 
 Give the `test_id`, the `kind` and a short `reason` in the language of the documents. A case that is
 only hard, slow or blocked by a gap is **not** manual.

@@ -32,4 +32,7 @@ Return your result only by calling the `submit_file_picks` tool. Do not write an
    application's entry of the screens and the API client, the shared errors and access rules, and
    the shared screen components. For its tests: the tests, fakes and data helpers of the slice
    it builds on.
-7. When nothing is missing, return an empty list. Do not fill the list up.
+7. For a field that is new or changed, follow its value all the way: the screen and the API client,
+   the controller, the application service, the domain class, the record of the table and the
+   repository that reads and writes it.
+8. When nothing is missing, return an empty list. Do not fill the list up.

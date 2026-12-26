@@ -27,12 +27,14 @@ from masterba.impl.agents import (
     SliceSplit,
 )
 from masterba.impl.changes import read_baseline, read_slice_plan
-from masterba.impl.sandbox import FakeSandbox, SandboxStep
+from masterba.impl.report import get_report
+from masterba.impl.sandbox import FakeSandbox, SandboxResult, SandboxStep
 from masterba.llm import LLMOutputError
 from masterba.models import DecisionRecord, DetailDesignContent, TestSpecContent
 from masterba.models.enums import DrStatus, DrTrigger, TeamRunStatus
 from masterba.pipeline import Resume, run_impl
 from masterba.pipeline.impl import NothingToRerunError, plan_dr
+from masterba.pipeline.impl_readiness import manual_cases
 from masterba.trace_store import (
     ProjectStore,
     add_decision_record,
@@ -651,3 +653,148 @@ def test_an_added_st_case_belongs_to_no_slice_and_runs_end_to_end(chain: Project
     assert case in models.fakes["light"].calls[0].user
     with pytest.raises(NothingToRerunError):
         run_impl(chain, models.picker(), FakeSandbox(), from_dr="DR-0001")
+
+
+def reword_it_case(store: ProjectStore, test_id: str) -> None:
+    def edit(content: TestSpecContent) -> TestSpecContent:
+        items = [
+            c.model_copy(update={"expected": c.expected + " It takes at most 7 seconds."})
+            if c.test_id == test_id
+            else c
+            for c in content.items
+        ]
+        return content.model_copy(update={"items": items})
+
+    new_version(store, "DOC-TEST_IT-0001", edit)
+
+
+def _it_only(coder: list[CodeChanges], unit: list[SandboxResult]) -> tuple[Models, FakeSandbox]:
+    models = Models(strong=[OK, OK], std=list(coder), light=[slice_tests(2), e2e_tests()])
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, passed=ut(1, 2, 3)), *unit, *system_green())
+    return models, sandbox
+
+
+def test_a_slice_whose_design_did_not_change_needs_no_coder_and_no_review(
+    chain: ProjectStore,
+) -> None:
+    """Spec 47 section 6.22: SL-15 of RUN-0034, one reworded step of an IT case."""
+    first_run(chain)
+    reword_it_case(chain, "TC-IT-0003")
+    propagated_dr(chain)
+    assert plan_dr(chain, "DR-0001").affected == ("SL-02",)
+    models, sandbox = _it_only([], green(1, 2, 3))
+    result = run_impl(chain, models.picker(), sandbox, from_dr="DR-0001")
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert models.fakes["std"].calls == []
+    assert not any("Password reset" in c.user for c in models.fakes["strong"].calls)
+    assert result.stats["SL-02"]["review_rounds"] == 0
+
+
+def test_such_a_slice_gets_the_coder_with_the_failure_when_a_step_fails(
+    chain: ProjectStore,
+) -> None:
+    first_run(chain)
+    reword_it_case(chain, "TC-IT-0003")
+    propagated_dr(chain)
+    failed = green(1, 2, 3)[:2] + [run(UNIT, passed=ut(1, 3), failed=ut(2))]
+    changed = CodeChanges(
+        files=[
+            FileWrite(
+                path="backend/src/access/application/slice2.service.ts",
+                content=f"// @trace {d(3)}\nexport class Slice2 {{ ttl = 7; }}\n",
+            )
+        ]
+    )
+    models, sandbox = _it_only([changed], [*failed, *green(1, 2, 3)])
+    result = run_impl(chain, models.picker(), sandbox, from_dr="DR-0001")
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert "expected 2" in models.fakes["std"].calls[0].user
+    assert result.stats["SL-02"]["review_rounds"] == 1
+
+
+def test_an_added_design_item_is_a_change_of_the_design(chain: ProjectStore) -> None:
+    first_run(chain)
+
+    def detail(content: DetailDesignContent) -> DetailDesignContent:
+        new = content.items[2].model_copy(update={"item_id": d(6)})
+        return content.model_copy(update={"items": [*content.items, new]})
+
+    new_version(chain, DETAIL, detail)
+    propagated_dr(chain)
+    assert plan_dr(chain, "DR-0001").notes[d(6)] == ["added"]
+
+
+def test_the_coder_of_a_redo_sees_what_stores_the_record_it_is_shown(chain: ProjectStore) -> None:
+    """Spec 47 section 6.22: the scout names the record and not its repository."""
+    first_run(chain)
+    folder = "backend/src/access/infrastructure"
+    root = chain.path / "code" / "workspace"
+    record, store = f"{folder}/link.orm-entity.ts", f"{folder}/typeorm-link.repository.ts"
+    (root / folder).mkdir(parents=True, exist_ok=True)
+    (root / record).write_text("export class LinkEntity {}\n", encoding="utf-8")
+    (root / store).write_text("import { LinkEntity } from './link.orm-entity';\n", encoding="utf-8")
+    commit_paths(chain.root, [root], "add a record and its repository")
+    change_password_reset(chain)
+    propagated_dr(chain)
+    models = Models(strong=[OK, OK], std=[code_for(2)], light=[slice_tests(2), e2e_tests()])
+    models.fakes["scout"] = Scout(FilePicks(), FilePicks(files=[record]))
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, passed=ut(1, 3), failed=ut(2)), *green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, from_dr="DR-0001")
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert f'<file path="{store}">' in models.fakes["std"].calls[0].user
+
+
+EARLIER = "導入前に登録済みの予約の乗車人数が未入力である。"
+
+
+def _with_earlier_case(store: ProjectStore, precondition: str) -> str:
+    case = add_case(store, "ST", f"{SRS}#item.2")
+
+    def edit(content: TestSpecContent) -> TestSpecContent:
+        items = [
+            c.model_copy(update={"precondition": precondition}) if c.test_id == case else c
+            for c in content.items
+        ]
+        return content.model_copy(update={"items": items})
+
+    new_version(store, "DOC-TEST_ST-0001", edit)
+    propagated_dr(store)
+    return case
+
+
+def test_a_system_case_about_earlier_data_is_manual_when_its_text_says_so(
+    chain: ProjectStore,
+) -> None:
+    """Spec 47 section 4: TC-ST-0036 of RUN-0034."""
+    first_run(chain)
+    case = _with_earlier_case(chain, EARLIER)
+    says = FileChanges(manual={case: "導入前のデータは画面から作成できない"})
+    models = Models(strong=[OK, OK], std=[], light=[says])
+    sandbox = FakeSandbox()
+    sandbox.add(*green(1, 2, 3), *green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, from_dr="DR-0001")
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    row = next(c for c in get_report(chain).cases if c.test_id == case)
+    assert row.result == "manual" and row.reason == "導入前のデータは画面から作成できない"
+    assert [m.test_id for m in manual_cases(chain)] == [case]
+
+
+def test_another_case_is_not_manual_because_the_writer_says_so(chain: ProjectStore) -> None:
+    first_run(chain)
+    case = _with_earlier_case(chain, "予約が1件ある。")
+    says = FileChanges(manual={case: "難しい"})
+    test = f"test('{case} works', () => {{}});"
+    wrote = FileChanges(files=[FileWrite(path="e2e/tests/added.e2e.ts", content=test)])
+    models = Models(strong=[OK, OK], std=[], light=[says, wrote])
+    sandbox = FakeSandbox()
+    sandbox.add(*green(1, 2, 3), *green(1, 2, 3))
+    sandbox.add(
+        run(SandboxStep.TEST_IT, passed=[f"TC-IT-000{n}" for n in range(1, 6)]),
+        run(SandboxStep.TEST_ST, passed=[f"TC-ST-000{n}" for n in range(1, 6)]),
+    )
+    result = run_impl(chain, models.picker(), sandbox, from_dr="DR-0001")
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert "says nothing of earlier_data" in models.fakes["light"].calls[1].user
+    assert manual_cases(chain) == []
