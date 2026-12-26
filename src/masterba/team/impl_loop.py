@@ -384,6 +384,30 @@ def red_problems(
     return list(dict.fromkeys(problems))
 
 
+def failed_outside(result: SandboxResult) -> bool:
+    """True when every test that ran passed and the runner still ended with an error."""
+    bad = (TestResult.FAILED, TestResult.ERROR)
+    return (
+        result.exit_code != 0
+        and bool(result.cases)
+        and not result.timed_out
+        and result.result_error is None
+        and not any(c.result in bad for c in result.cases)
+    )
+
+
+def _without_repeats(text: str) -> str:
+    """Each line once, lines that differ only in numbers count as the same."""
+    seen: set[str] = set()
+    out = []
+    for line in text.splitlines():
+        key = re.sub(r"\d+", "#", line.strip())
+        if key not in seen:
+            seen.add(key)
+            out.append(line)
+    return "\n".join(out)
+
+
 def failure_text(result: SandboxResult) -> str:
     """The runner output the coder gets for a failed step."""
     lines = [f"Step {result.step.value} failed (exit code {result.exit_code})."]
@@ -399,7 +423,12 @@ def failure_text(result: SandboxResult) -> str:
             )
             if case.detail:
                 lines.append(case.detail)
-    tail = cut(plain(f"{result.stdout}\n{result.stderr}").strip(), RUN_OUTPUT_CHARS)
+    output = plain(f"{result.stdout}\n{result.stderr}").strip()
+    if failed_outside(result):
+        # spec 47 section 6.21: a message that a timer repeats must not push out the cause
+        lines.append("Every test that ran passed; the error happened outside the tests.")
+        output = _without_repeats(output)
+    tail = cut(output, RUN_OUTPUT_CHARS)
     if tail:
         lines += ["Output:", tail]
     return "\n".join(lines)
