@@ -25,7 +25,7 @@ stateDiagram-v2
 | `propagated` | Every affected document has been revised (or found unchanged) | `dr propagate`, automatically on success |
 | `closed` | Finished, or rejected | `dr close` after propagation, or `dr reject` before approval |
 
-The project setting `propagation_mode` is `manual_gate`: no document changes until a person has
+The project setting `propagation_mode` is `manual_gate` by default: no document changes until a person has
 approved. In `auto` mode, approving a DR (or answering a question) starts propagation right away when the DR has affected documents (spec 07 section 5.1). (`auto_low_risk` exists in the model but no code uses it yet.)
 
 Each transition is one commit of the DR file, for example `dr(PRJ-001): approve DR-0001`.
@@ -52,6 +52,9 @@ flowchart TD
 | `design_change` | the design must change | downstream |
 | `clarification` | an answer to an open question (also what `from-run` creates); may have no items | downstream |
 | `defect` | a test or review found a fault | **both** directions, because the cause may lie upstream |
+| `knowledge_change` | a cited reference file was replaced or removed ([document 8](08-knowledge-base.md)) | downstream |
+| `review_feedback` | a phase was rejected with comments (5.7a) | downstream |
+| `design_gap` | the decision agent settled a gap during an implementation run (spec 45) | downstream |
 
 `dr from-run` turns an escalated stage run into a clarification DR: the run's unresolved reasons
 become the description and the item references it mentions become the impacted items. It is the
@@ -233,13 +236,19 @@ The dashboard shows the same comparison.
 
 ## 5.7 Answering a customer question
 
-A question in the ledger is answered with `question answer`: it creates a `clarification` DR, approves it with the answer as the decision and the person who recorded it as the approver, and saves the question as answered with the DR's id ([document 7](07-customer-questions.md)). Propagation stays a separate step. If an earlier attempt left the DR half done, running the answer again reuses it.
+A question in the ledger is answered with `question answer`: it creates a `clarification` DR, approves it with the answer as the decision and the person who recorded it as the approver, and saves the question as answered with the DR's id ([document 7](07-customer-questions.md)). Propagation stays a separate step in `manual_gate` mode: until it runs, later stages know the answer as a confirmed fact, but documents that already exist do not contain it. A later DR on the same documents has to wait for it (5.4). If an earlier attempt left the DR half done, running the answer again reuses it.
 
 ## 5.7a Review feedback
 
 Rejecting a phase in review creates and approves a DR with trigger `review_feedback`. Its
 propagation stores each revised version `in_review` instead of `draft` and sets the rejected version
 `superseded`; see [9. Phase review gates](09-phase-review-gates.md).
+
+## 5.7b Bringing the change into the code
+
+When the project has code, a propagated DR is applied with `masterba run impl --resume-from-dr DR-####` or the
+button in the 実装 tab. Only the slices whose design items or test cases changed run again
+([document 4](04-team-runtime-control-flow.md), section 4.8a).
 
 ## 5.8 When a stage run escalated
 

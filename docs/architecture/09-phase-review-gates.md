@@ -15,14 +15,14 @@ run <stage> ─▶ done ─▶ documents in_review ─┬─ approve ─▶ appr
 | `brd` | `DOC-BRD-0001` | `srs` |
 | `srs` | `DOC-SRS-0001` | `basic` |
 | `basic` | `DOC-BASIC_DESIGN-0001`, `DOC-TEST_IT-0001`, `DOC-TEST_ST-0001` | `detail` |
-| `detail` | `DOC-DETAIL_DESIGN-0001`, `DOC-TEST_UT-0001` | none |
+| `detail` | `DOC-DETAIL_DESIGN-0001`, `DOC-TEST_UT-0001` | `impl` (optional) |
 
 - **Setting.** `ProjectConfig.review_gates`. `init-project` and the dashboard write `true` unless
   asked not to (`--no-review-gates`); a `project.json` without the field loads with gates off.
 - **Storing.** `pipeline/stage.store_document` takes the status from `review.initial_status`:
   `in_review` with gates, `draft` without.
 - **Gate.** `review.require_reviewed` runs before `Team.open` in `run_srs`, `run_basic_design` and
-  `run_detail_design`. It refuses while any document of the previous phase is `in_review` and names
+  `run_detail_design`; `run_impl` checks the detail phase in the same way (`check_review`). It refuses while any document of the previous phase is `in_review` and names
   the command to run. `draft` passes: only a Decision Record or a run without gates writes one.
 - **Approve.** `approve_phase` writes `reviews/REV-####.json` and sets every document of the phase to
   `approved` in one commit, then renders the workbooks again because they print the status. Open

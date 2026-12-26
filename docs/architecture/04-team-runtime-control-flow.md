@@ -229,6 +229,13 @@ The loops collect what only the customer can settle and give back what the custo
 `pipeline/impl.py` `run_impl` opens a `Team` with stage `CODE` and its own budget
 (`impl_token_budget`) and runs `team/impl_loop.py`:
 
+Before the run is opened, a **preflight** sends one small request to every model and checks the sandbox,
+so an unreachable one costs nothing (spec 47 section 3).
+
+0. **Design readiness** (`design-reader`, strong tier, spec 47 section 4) reads the design and the IT and ST
+   cases once for gaps: who creates the first account, where start data comes from, undefined errors, unnamed
+   settings, decisions a document contradicts. The gaps are settled together in one Decision Record. Cases
+   the sandbox cannot run (days of uptime, backup and restore, load) become **manual**.
 1. **Architect** (strong tier) reads the approved Basic and Detail Design and the test cases and
    returns contexts, elements and slices with keys and positions. Code assigns the ids and runs the
    gate (`impl/architecture.py`): every module, processing step and API item in exactly one slice or
@@ -236,12 +243,12 @@ The loops collect what only the customer can settle and give back what the custo
    per aggregate, only approved references. Three attempts, then escalation with nothing written.
 2. On a pass: `code/stack.json`, `domain-model.json`, `domain-model.md` and the scaffold copied
    into `code/workspace/` with one package per context are committed (`code(P): domain model ...`).
-3. **Per slice**, in plan order: the test writer (light tier) writes test files only; code checks
+3. **Per slice**, in plan order: the test writer (standard tier) writes test files only; code checks
    that every case of the slice is named, then the sandbox runs `test_unit` and the red check
    (`red_problems`) sends back a test that already passes or does not parse. The coder (standard
    tier) writes non-test files only; `typecheck`, `lint` and `test_unit` run until every UT case of
    this and earlier slices passes, then the **code gates** (`impl/code_gates.py`: layers,
-   dependencies, `@trace` headers, tests untouched, secrets, then the `coverage` step for the
+   dependencies, `@trace` headers, tests untouched, secrets, no route or role code the documents do not name, the UI kit rules, then the `coverage` step for the
    touched `domain` and `application` files; size is advisory). A gate failure is one more coder
    attempt with the problems as feedback. Up to `impl_max_attempts` each; from the third attempt
    the role uses the strong tier. The coder may put `questions` in its answer: the test writer
@@ -259,13 +266,18 @@ The loops collect what only the customer can settle and give back what the custo
    A slice's brief shows its contexts' backend and frontend folders (`frontend/src/<context>/`),
    the frontend root files and the API client, so a screen slice writes its React component and
    its Vitest test in the same red/green loop.
+   **IT and ST run early** (spec 47 section 5): the slices of the first path (sign-in and one screen) come
+   first, followed by a smoke case; after that each IT or ST case runs as soon as the slices it needs are
+   done. A case that waits for data of a later slice is put off to that slice.
+   The light-tier **file scout** picks the files a brief shows, before the brief is paid for.
 5. **System step** (`team/impl_system.py`, once per run, `system_done` in the checkpoint): the
-   end-to-end writer (light tier) writes Playwright tests in `e2e/tests/` for every ST case
-   (skipped when the stack option `frontend` is `none`); then the sandbox runs `test_it` and
+   end-to-end writer (standard tier) writes Playwright tests in `e2e/tests/` for every ST case that has
+   none yet (skipped when the stack option `frontend` is `none`); then the sandbox runs `test_it` and
    `test_st` on an internal network with a throwaway PostgreSQL, ST against the started backend
    and Vite server. Failing IT or ST cases go to the coder with a system brief; each fix must keep
    the unit tests green and pass the code gates before IT and ST run again (same attempt cap and
-   upgrade rule). The coder's questions on ST tests go to the end-to-end writer. A green system
+   upgrade rule). The coder's questions on ST tests go to the end-to-end writer. A final review and a sweep of who may
+   call what close the step. A green system
    step first lets the sandbox write the database migration (step `migration`, no model call;
    `team/impl_migration.py`, spec 50 section 3), then commits `code(P): system tests RUN-####`.
 6. After the system step code scans the workspace (trace headers, test case ids), assigns
@@ -274,6 +286,14 @@ The loops collect what only the customer can settle and give back what the custo
    model, RTM rows) from what the loop recorded, and commits `code(P): implement RUN-#### (...)`.
    Then each test specification with recorded cases gets a new version with `last_result`,
    `run_id` and `run_at` (a `result_only` change), rendered when the CLI runs the stage.
+
+**When the team cannot go on** (spec 45). `run_impl_autonomously` wraps the run. When it escalates on a gap
+in the design, the decision agent (strong tier) proposes a `design_gap` DR; code refuses one that loosens
+access, money, personal data or working-hours rules or removes a requirement, screen or test case, and
+allows at most `autonomous_dr_limit` (10) per run. The DR is propagated and the affected slices run again. A
+slice that stalls without a gap is split once by the architect. A run that still stops names one reason and
+what a person can do: `budget`, `unreachable`, `credential`, `safety_limit` or `no_progress`. `masterba
+impl-check` runs every check on the code as it is, without a model call.
 
 **Applying a Decision Record** (`run_impl(from_dr=...)`, spec 44 section 10.1): `plan_dr` compares
 the documents with the versions in `code/baseline.json`, maps the changed items onto

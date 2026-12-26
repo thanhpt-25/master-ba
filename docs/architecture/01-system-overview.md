@@ -3,20 +3,24 @@
 ## 1.1 What MasterBA does
 
 MasterBA turns a customer's requirement text into the set of deliverables a Japanese system
-integrator produces in the V-model, and keeps them consistent when requirements change.
+integrator produces in the V-model, keeps them consistent when requirements change, and can build
+the system from the approved design.
 
 ```mermaid
 flowchart LR
-    I[Customer intake<br/>text file] --> BRD[BRD<br/>業務要件定義書]
+    I[Customer intake<br/>text, Word, PDF or Excel] --> BRD[BRD<br/>業務要件定義書]
     BRD --> SRS[SRS<br/>システム要件定義書]
     SRS --> BD[Basic Design<br/>基本設計書]
     BD --> DD[Detail Design<br/>詳細設計書]
     SRS -. tested by .-> ST[ST cases<br/>システムテスト]
     BD -. tested by .-> IT[IT cases<br/>結合テスト]
     DD -. tested by .-> UT[UT cases<br/>単体テスト]
+    DD --> CODE[Code<br/>製造]
+    ST & IT & UT -. run against .-> CODE
 ```
 
-Every box is a versioned JSON document that is also rendered to an Excel workbook. The solid arrows
+Every box between the intake and the code is a versioned JSON document that is also rendered to an
+Excel workbook and a Markdown file. The solid arrows
 are the order in which documents are written; the dotted arrows are the V-model pairing between a
 design level and its test level. A Decision Record (DR) later changes a requirement or a design
 item and rewrites every document downstream of it.
@@ -39,6 +43,7 @@ they never choose an ID, never write a file, and never decide that a draft is go
 | Write SRS, design, test and detail items | Check every upstream item is covered and every reference exists |
 | Review a draft against a checklist and list issues | Decide the verdict from the issues; downgrade issues that ask for no change |
 | Cite a knowledge passage, raise a customer question | Check every citation against the index; store questions in the ledger; refuse to start a stage whose upstream phase is still in review |
+| Write tests and code for a slice, review the diff | Run them in the sandbox; check layers, dependencies, coverage, trace headers, and that no route or role goes beyond the design |
 | Propose a patch to a document for a DR | Validate the patch, apply it, keep untouched items identical |
 | (optional) Suggest a column mapping for a customer's Excel sample | Assign every ID, write JSON, commit to git, render Excel, walk the trace graph |
 
@@ -54,7 +59,7 @@ flowchart TB
         WEB["api/ + frontend/<br/>FastAPI and web app"]
     end
     subgraph Orchestration
-        PIPE["pipeline/<br/>brd, srs, basic, detail"]
+        PIPE["pipeline/<br/>brd, srs, basic, detail, impl"]
         CHG["change/<br/>Decision Records, propagation"]
         REV["review/<br/>phase gates, approve, reject"]
         QST["questions/<br/>ledger, confirmed facts"]
@@ -64,6 +69,7 @@ flowchart TB
         WS["workspace.py<br/>run state"]
         L1["loop.py<br/>writer and QA"]
         L2["design_test_loop.py<br/>designer, tester, QA"]
+        L3["impl_loop.py, impl_system.py<br/>slices, IT and ST"]
     end
     subgraph Agents["Agents (agents/, skills/)"]
         W["Writers: prompt, draft model, gate"]
@@ -77,6 +83,7 @@ flowchart TB
         REN["rendering/"]
         CAL["calibration/"]
     end
+    IMPL["impl/ + stacks/<br/>code gates, sandbox"]
     GIT[("git work tree")]
 
     CLI --> PIPE
@@ -95,6 +102,8 @@ flowchart TB
     PIPE --> Core
     CHG --> Core
     WEB --> CAL
+    Team --> IMPL
+    IMPL --> DOCKER[("Docker")]
     TS --> GIT
     REN --> GIT
 ```
@@ -106,6 +115,8 @@ flowchart TB
 | Team runtime | `team/` | Run the loop of writer, gate and reviewer; count rounds and tokens; keep the task list and mailbox; escalate; checkpoint and resume. |
 | Agents | `agents/`, `skills/` | One module per role: its prompt (`agents/*.md`), its draft model (no IDs), and its gate. `qa_reviewer.py` is one stage-neutral reviewer; only the checklist in `skills/qa-review/checklists/` differs. |
 | Model access | `llm/` | The `LLM` protocol: `generate(system, user, output, tool_name)` returns a validated object. `AnthropicLLM` forces a tool call so the answer is structured; `FakeLLM` serves tests. |
+| Implementation | `impl/`, `stacks/` | The stack profiles with their scaffold and conventions, the Docker sandbox, the code gates and review rules, the model tier of each role, the decision agent and the run report ([document 4](04-team-runtime-control-flow.md), section 4.8a). |
+| Around every call | `guard/`, `accounts/`, `library/`, `quality/` | Masking of secrets and personal data; project access, usage limits, audit log and prices; who may use a template set; style checks and the quality report. No model. |
 | Deterministic core | `models/`, `trace_store/`, `diff/`, `rendering/`, `calibration/` | The data contracts, the store, the trace graph, the structural diff, JSON to Excel, and template calibration. None of these calls a model except the optional refinement step in `calibration/`. |
 
 Dependencies point downward only, with one exception: `calibration/` uses `agents/` and `llm/` for
@@ -135,8 +146,9 @@ runtime.
 
 ## 1.5 What is not in the system
 
-- No code generation yet (`specs/10-dev-extension.md` is a backlog spec).
+- The generated system is not deployed or pushed anywhere: it is a repository in the work tree, offered as
+  a zip.
 - No UAT test document is produced; the `TEST_UAT` type exists in the model but no stage writes it.
-- No database: the work tree is the database. Dashboard users and job records are small files under
+- No database: the work tree is the database. Dashboard users and job records and usage are small files (JSON and SQLite) under
   `.masterba/` and are not business data.
 - No shared multi-machine state: a checkpoint of an escalated run stays on the machine that made it.

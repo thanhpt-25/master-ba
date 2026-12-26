@@ -1,6 +1,6 @@
 # MasterBA frontend
 
-The control-room UI for MasterBA — a V-model document workflow tool (requirements → design → test, with review gates and change control). It is a **vanilla-JS single-page app**: no framework, no build step, no runtime dependencies. You serve the files as-is and the browser runs them.
+The control-room UI for MasterBA — a V-model document workflow tool (requirements → design → test → code, with review gates and change control). It is a **vanilla-JS single-page app**: no framework, no build step, no runtime dependencies. You serve the files as-is and the browser runs them.
 
 ## Running it locally
 
@@ -25,6 +25,9 @@ app.js              Boot, hash router, workspace shell, page metadata, error bou
 api.js              JSON client for /api (CSRF header, ApiError with .status).
 dom.js              All DOM + UI primitives (incl. icon(), monogram(), modal()). No view touches the DOM directly.
 i18n.js             t(text, vars): English text is the key; i18n-ja.js is the Japanese catalog (default).
+palette.js          Command palette (⌘K / Ctrl+K).
+charts.js           SVG charts of the admin dashboard, each with a table view.
+fonts/              Self-hosted Inter.
 app.css             Token-driven styles (light/dark, reduced-motion, forced-colors).
 views/*.js          One module per screen, each exporting async render(context).
 test/               Zero-dependency test harness (node --test).
@@ -36,7 +39,9 @@ Hash-based. `app.js` `parseHash()` maps the URL to a view:
 
 - `#/projects` — project list (default)
 - `#/login` — sign in
-- `#/p/<PID>/<section>` — a project section (`overview`, `documents`, `trace`, `activity`, `questions`, `knowledge`, `drs`), with any extra path segments in `rest` (e.g. a selected document or record).
+- `#/usage`, `#/templates` — your token usage, the template library
+- `#/admin`, `#/users`, `#/admin-projects`, `#/audit` — the admin console (admins only)
+- `#/p/<PID>/<section>` — a project section (`overview`, `documents`, `questions`, `drs`, `trace`, `code`, `activity`, `knowledge`, `members`), with any extra path segments in `rest` (e.g. a selected document or record).
 
 Views are code-split (`import()` on demand). While a view's module loads and runs its first fetch, the router shows a **skeleton** so the main area never flashes blank. A view may return a cleanup function; the router calls it on navigation so timers and listeners never leak.
 
@@ -69,9 +74,9 @@ Everything is built from a tiny `h(tag, attrs, ...children)` helper that inserts
 - `prefers-reduced-motion` and `forced-colors` support.
 - No hard-coded colours in component rules — everything references a token.
 - Theme control cycles System, Light, and Dark and remembers the selection locally.
-- Workspace navigation stays in a compact sidebar on desktop and moves into the top bar on small screens.
+- Workspace navigation stays in a project rail and a compact sidebar on desktop and moves into the top bar on small screens.
 
-The look is the design ledger of spec 25 (`specs/25-design-ledger-ui.md`): cool paper neutrals, indigo for everything you can act on, vermilion only for the seal (the brand mark and approval). `app.css` is ordered tokens, base, shell, controls, surfaces, data, feedback, screens, responsive. Inside a project the sidebar starts with the project and its sections; 管理 folds. The Projects screen is a register (one row per project with a four-segment phase track). The Overview leads with the next step and a figures strip, then draws the V-model (design down the left arm, tests up the right, review gates between phases), then recent activity in plain words (`views/history.js`) and open customer questions; project settings fold at the bottom.
+The look is the design ledger of spec 25 (`specs/25-design-ledger-ui.md`) inside the Workspace shell of spec 26 (`specs/26-workspace-ui.md`): cool paper neutrals, indigo for everything you can act on, vermilion only for the seal (the brand mark and approval). `app.css` is ordered tokens, base, shell, controls, surfaces, data, feedback, screens, responsive. Inside a project the sidebar starts with the project and its sections; 管理 folds. The Projects screen is a register (one row per project with a four-segment phase track). The Overview leads with the next step and a figures strip, then draws the V-model (design down the left arm, tests up the right, review gates between phases), then recent activity in plain words (`views/history.js`) and open customer questions; project settings fold at the bottom.
 
 Page titles and descriptions update with the active route so browser tabs and shared links identify the current screen.
 
@@ -92,11 +97,12 @@ Page titles and descriptions update with the active route so browser tabs and sh
 
 | Key   | Action                                                     |
 | ----- | ---------------------------------------------------------- |
+| `⌘K` / `Ctrl+K` | Open the command palette (also while typing in a field) |
 | `?`   | Show the keyboard-shortcut help overlay                    |
 | `P`   | Pause / resume live polling (Overview, Decision Records)   |
 | `Esc` | Close an open dialog                                       |
 
-Shortcuts are ignored while typing in a field and when a modifier (Ctrl/Cmd/Alt) is held.
+The other shortcuts are ignored while typing in a field and when a modifier (Ctrl/Cmd/Alt) is held.
 
 ## Tests
 

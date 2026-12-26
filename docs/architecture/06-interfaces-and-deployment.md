@@ -14,7 +14,7 @@ flowchart LR
     WEB -- "HTTP /api/..." --> API["FastAPI app<br/>api/"]
     API --> JOBS["JobManager<br/>background thread"]
     CLI --> LIB
-    JOBS --> LIB["library functions<br/>run_brd, run_srs, run_basic_design,<br/>run_detail_design, propagate_dr,<br/>lifecycle, calibration"]
+    JOBS --> LIB["library functions<br/>run_brd, run_srs, run_basic_design,<br/>run_detail_design, run_impl, propagate_dr,<br/>lifecycle, calibration"]
     LIB --> GIT[("git work tree")]
     LIB --> LLM["LLM (server environment)"]
 ```
@@ -30,38 +30,46 @@ CLI refuses to run outside a work tree that can commit (only `doctor` runs witho
 | Command | Purpose |
 |---|---|
 | `doctor [--init]` | check git, the work tree, the default templates, dashboard users, the model key and the diagram browser; `--init` prepares an empty folder (git init, `.gitignore`, templates) |
-| `init-project --project PRJ-001 [--language ja\|en] [--rounds STAGE=N] [--no-review-gates]` | create a project and its `project.json`; review gates are on unless turned off |
+| `init-project --project PRJ-001 [--language ja\|en] [--company SET] [--rounds STAGE=N] [--team-token-budget N \| --unlimited-token-budget] [--propagation-mode manual_gate\|auto] [--no-review-gates]` | create a project and its `project.json`; review gates are on unless turned off; a run may use 100,000 tokens unless told otherwise |
+| `reference-project --project P` | a small finished design to try the implementation phase on, without a model call |
 | `run brd --project P --input FILE` | intake (`.txt`, `.md`, `.docx`, `.pdf`, `.xlsx`) to BRD |
 | `run srs --project P` | BRD to SRS |
 | `run basic --project P` | SRS to Basic Design with IT and ST tests |
 | `run detail --project P` | Basic Design to Detail Design with UT tests |
-| `run impl --project P [--stack ID] [--option K=V] [--resume RUN-####]` | approved design and tests to code: the TDD agent team in the Docker sandbox (spec 44; the stack is needed on the first run and kept in `code/stack.json`) |
+| `run impl --project P [--stack ID] [--option K=V] [--resume RUN-#### [--reopen-system]] [--resume-from-dr DR-####]` | approved design and tests to code: the TDD agent team in the Docker sandbox (spec 44; the stack is needed on the first run and kept in `code/stack.json`) |
+| `sandbox stacks / check / build <profile>` | list the stacks, check Docker, build a stack's image ahead of time |
 | `impl-check --project P` | type check, lint, unit tests, code gates, IT and ST on the generated code as it is, failures grouped by cause; no model call, nothing written (spec 47); exit code 3 when a level fails |
 | `dr new / from-run / approve / reject / propagate / close / list / show / diff` | Decision Records ([document 5](05-change-management-flow.md)); `dr propagate` takes several ids or `--all-approved` |
 | `template calibrate / show / check / set / preview / confirm / unconfirm / list` | company templates from a sample workbook (6.6) |
-| `template sets / share / clone`, `project set-template / coverage / reissue` | the template library and a project's set (6.7) |
+| `template sets / share / clone`, `project set-template / coverage / reissue` | the template library and a project's set (6.10) |
+| `template markdown show / set / remove` | the Markdown template of a set (6.4) |
+| `export changes / questions / document / code-report` | registers, one document as Excel or Markdown, the report of an implementation run |
+| `quality --project P [--out FILE]` | figures, style findings and an empty review form per document |
+| `guard scan / prune / settings` | sensitive data ([document 10](10-sensitive-data-guardrails.md)) |
 | `question list / show / answer / withdraw` | the ledger of customer questions ([document 7](07-customer-questions.md)) |
 | `review status / list / approve / reject` | phase review gates ([document 9](09-phase-review-gates.md)) |
 | `kb setup / add / list / replace / remove / reindex / search` | the project knowledge base ([document 8](08-knowledge-base.md)) |
-| `user add / list / remove` | dashboard accounts |
+| `user add / list / remove / role / password / limit / usage / disable / enable / signout` | dashboard accounts and their token limits |
+| `access show / owner / share / unshare` | who may open a project |
+| `audit [--actor] [--action] [--target] [--limit]` | the audit log |
 | `serve [--host H] [--port N]` | run the dashboard (default `127.0.0.1:8000`) |
 
-Every `run` command accepts `--model` (writer or designer), `--qa-model` (reviewer, default: the
+Every document stage accepts `--model` (writer or designer), `--qa-model` (reviewer, default: the
 same model), `--test-model` (tester, `basic` and `detail`) and `--resume RUN-#### [--rounds N]`. It
 prints the stage summary as JSON and exits `0` when done, `3` when escalated, `1` on another error
 (`2` for a bad command line).
 
 The model key is read only from the environment: `ANTHROPIC_API_KEY`, and for a gateway
 `ANTHROPIC_BASE_URL` and `MASTERBA_MODEL`. `MASTERBA_REQUEST_TIMEOUT` (seconds per request, default
-600) and `MASTERBA_MAX_TOKENS` (output tokens per call, default 32000, spec 33) set the request limits;
+600), `MASTERBA_REQUEST_DEADLINE` (seconds for the whole answer, default 900) and `MASTERBA_MAX_TOKENS` (output tokens per call, default 32000, spec 33) set the request limits;
 `MASTERBA_RATE_LIMIT_RETRIES` (default 3) is how often a request is retried that the endpoint rate limited or could not serve (429, 5xx,
 a lost connection; spec 51), waiting as long as the endpoint asks, at most 300 seconds (spec 40);
 `MASTERBA_EMBED_MODEL` picks the embedding model of the knowledge base.
 
-`run impl` picks a model per role (spec 44 section 5): `MASTERBA_STRONG_MODEL` (architect, reviewer;
-default `MASTERBA_QA_MODEL`, then `MASTERBA_MODEL`), `MASTERBA_MODEL` (coder) and
-`MASTERBA_LIGHT_MODEL` (test writer; default `MASTERBA_TEST_MODEL`, then `MASTERBA_MODEL`).
-`MASTERBA_IMPL_<ROLE>_MODEL` pins one role, for example `MASTERBA_IMPL_CODER_MODEL`. It ignores
+`run impl` picks a model per role (spec 44 section 5): `MASTERBA_STRONG_MODEL` (architect, reviewer, design reader, decision agent;
+default `MASTERBA_QA_MODEL`, then `MASTERBA_MODEL`), `MASTERBA_MODEL` (coder, test writer, end-to-end writer) and
+`MASTERBA_LIGHT_MODEL` (file scout; default `MASTERBA_TEST_MODEL`, then `MASTERBA_MODEL`).
+`MASTERBA_IMPL_<ROLE>_MODEL` pins one role, for example `MASTERBA_IMPL_CODER_MODEL`. It takes no
 `--model`; its summary lists the tokens per model and, per slice, the attempts and the roles that
 were moved to the strong tier.
 
@@ -162,8 +170,6 @@ needing attention), `#/admin-projects`, `#/audit` (filters, paging, CSV) and the
 
 ### Endpoints
 
-
-
 | Area | Endpoints (all under `/api`) |
 |---|---|
 | Session | `POST /login`, `POST /logout`, `GET /me` (with usage windows), `GET /me/usage` |
@@ -171,15 +177,16 @@ needing attention), `#/admin-projects`, `#/audit` (filters, paging, CSV) and the
 | Admin console (admin) | `GET /admin/dashboard?days=7\|30\|90&tz=`, `GET /admin/projects`, `GET /admin/audit`, `GET /admin/audit.csv`, `GET/PUT /admin/prices` |
 | Sharing | `GET /projects/{pid}/access`, `POST /projects/{pid}/members`, `DELETE /projects/{pid}/members/{name}`, `POST /projects/{pid}/owner` |
 | Projects | `GET/POST /projects`, `GET /projects/{pid}`, `POST /projects/{pid}/intake` (`.txt`, `.md`, `.docx`, `.pdf`, `.xlsx`; a binary file passes `check_upload` and is converted at once, the response names the stored `.md`), `GET /projects/{pid}/intake` (name, size, lines) and `GET /projects/{pid}/intake/{name}` (text; viewer) |
+| Project settings | `POST /projects/{pid}/settings/token-budget`, `.../propagation-mode` (project admin), `.../guard` (switching masking off: global admin) |
 | Stage runs | `POST /projects/{pid}/stages/{stage}/run` (returns `202` and a job), `GET /projects/{pid}/jobs`, `GET /jobs/{job_id}` |
-| Implementation (spec 44) | `GET/PUT /projects/{pid}/code/stack`, `POST /projects/{pid}/stages/impl/run` (a job; `503` with the reason when Docker cannot be reached), `GET /projects/{pid}/code/runs`, `code/tree`, `code/file?path=`, `code/slice-diff?run=&slice=`, `code/domain-model`, `code/report`, `code/report.xlsx`, `code/zip`; the project tab 実装 reads them |
-| Documents | `GET /projects/{pid}/documents`, `.../documents/{doc_id}`, `.../documents/{doc_id}/preview` (the default workbook layout as JSON, spec 19 section 14), `.../documents/{doc_id}/xlsx`, `.../documents/{doc_id}/diff` |
+| Implementation (spec 44) | `GET/PUT /projects/{pid}/code/stack`, `POST /projects/{pid}/stages/impl/run` (a job; `503` with the reason when Docker cannot be reached), `GET /projects/{pid}/code/runs`, `code/changes` (propagated DRs not yet in the code), `code/decisions` (what the decision agent settled), `code/tree`, `code/file?path=`, `code/slice-diff?run=&slice=`, `code/domain-model`, `code/report`, `code/report.xlsx`, `code/zip`; the project tab 実装 reads them |
+| Documents | `GET /projects/{pid}/documents`, `.../documents/{doc_id}`, `.../documents/{doc_id}/preview` (the default workbook layout as JSON, spec 19 section 14), `.../documents/{doc_id}/xlsx`, `.../documents/{doc_id}/markdown`, `.../documents/{doc_id}/diff`, `.../registers/{changes\|questions}.xlsx` |
 | Runs and activity | `GET /projects/{pid}/runs`, `.../runs/{run_id}`, `.../activity` |
 | Trace | `GET /projects/{pid}/requirements`, `.../rtm/{req_id}`, `.../links`, `.../impact` |
 | Questions | `GET /projects/{pid}/questions[?status=]`, `.../questions/{qid}`, `POST .../answer`, `POST .../withdraw` |
 | Phase reviews | `GET /projects/{pid}/reviews`, `POST /projects/{pid}/stages/{stage}/approve`, `POST /projects/{pid}/stages/{stage}/reject` (a background job) |
 | Knowledge base | `GET/POST /projects/{pid}/knowledge`, `PUT/DELETE .../knowledge/{source_id}`, `GET .../knowledge/search?q=&k=` |
-| Decision Records | `GET/POST /projects/{pid}/drs`, `.../drs/from-run`, `.../drs/{dr_id}`, `.../approve`, `.../reject`, `.../close`, `.../propagate`, `.../diff` |
+| Decision Records | `GET/POST /projects/{pid}/drs`, `.../drs/from-run`, `.../drs/propagate` (several), `.../drs/{dr_id}`, `.../approve`, `.../reject`, `.../close`, `.../propagate`, `.../diff`, `.../history` |
 | Templates | `GET /templates`, `POST /templates/{company}/{type}/calibrate` (approver+, the uploader owns a new set), `.../mapping`, `.../preview`, `.../confirm`, `.../unconfirm` (owner of the set or admin) |
 | Template library | `GET /template-sets`, `POST /template-sets/{set}/visibility`, `.../title`, `.../clone`; `GET/PUT /projects/{pid}/template`, `GET .../template/coverage?set=`, `GET .../template/preview/{doc_id}.xlsx?set=`, `POST .../documents/{doc_id}/reissue` |
 | Health | `GET /health`, the only endpoint that needs no sign-in |
@@ -221,7 +228,7 @@ stateDiagram-v2
 
 `frontend/` is plain ES modules with no build step: `app.js` starts it, `api.js` is the only place
 that calls the server, `dom.js` builds elements, and `views/` has one module per screen (login,
-overview, projects, activity, documents, trace, questions, DRs, knowledge, templates, members, usage, users, admin, all projects, audit). Text is inserted only as text nodes
+overview, projects, activity, documents, trace, questions, DRs, implementation, knowledge, templates, members, usage, users, admin, all projects, audit). Text is inserted only as text nodes
 and the CSP forbids inline script and style, so content from a model cannot run in the page.
 
 Spec 26 (the Workspace look) adds the shell around every screen: a project rail at the left edge
@@ -373,7 +380,7 @@ flowchart LR
   deterministic, rendering unchanged content makes no commit.
 - **Which template:** for company `default`, the default set. For another company the calibrated
   template is used only if `<TYPE>.confirmed` exists next to it; otherwise the default is used and a
-  warning is logged. A project names its set in `ProjectConfig.company_id` (6.7).
+  warning is logged. A project names its set in `ProjectConfig.company_id` (6.10).
 
 ## 6.5 Where the code finds its files
 
@@ -417,8 +424,8 @@ flowchart TD
   always looks at the preview first.
 - The model only proposes the mapping and cannot skip validation; the same gate checks the heuristic
   result and the model's result.
-- Calibration is admin-only in the dashboard (`/api/templates`) and available as
-  `masterba template ...` in the CLI.
+- In the dashboard (`/api/templates`) an approver may calibrate a sample and owns the new set; only the
+  owner of a set or an admin may change or confirm it. The CLI has the same as `masterba template ...`.
 - It has been verified on synthetic samples only; there is no real customer workbook yet.
 
 ## 6.7 Containers
@@ -443,11 +450,11 @@ flowchart LR
 | Piece | Detail |
 |---|---|
 | `Dockerfile` | multi-stage; the builder installs dependencies with uv from `uv.lock` (no dev tools); the final image is `python:3.11-slim` with git (and Chromium with `fonts-noto-cjk` for diagram pictures unless built with `DIAGRAMS=0`, spec 34), a non-root user `masterba` (UID and GID are build arguments so files on the bind mount belong to the host user), `/work` as the working folder, entrypoint `masterba --root /work`, default command `doctor` |
-| `compose.yaml` | one service; the port is published on `127.0.0.1` only because the dashboard has local accounts and no TLS; `.env` is read if present; the git author is passed as `GIT_AUTHOR_*` variables (the container has no git config); `host.docker.internal` reaches a gateway on the host; a health check calls `/api/health` |
+| `compose.yaml` | one service, plus `sandbox-proxy` in the profile `sandbox`; the port is published on `127.0.0.1` only because the dashboard has local accounts and no TLS; `.env` is read if present; the git author is passed as `GIT_AUTHOR_*` variables (the container has no git config); `host.docker.internal` reaches a gateway on the host; a health check calls `/api/health` |
 | Secrets | the key lives in `.env` (gitignored) or the shell; the image holds none, and CI scans for it |
 | Model cache | `HF_HOME=/models` on the named volume `model-cache`; an image built with `EXTRAS=rag` downloads the embedding model there once (`kb setup`); `torch` comes from the CPU-only index on Linux |
 | First use | `docker compose build`, `docker compose run --rm masterba doctor --init`, then `docker compose run --rm masterba user add admin --role admin`, then `docker compose up -d`; on macOS put `UID` and `GID` in `.env` |
-| Sandbox (spec 44) | opt-in profile `sandbox`: `docker compose --profile sandbox up -d` adds `sandbox-proxy` (a Docker socket proxy that allows only container, image, volume and build calls) and `DOCKER_HOST=tcp://sandbox-proxy:2375` in `.env` lets MasterBA run generated code in throw-away containers (no network, read-only root, no capabilities, user 1000, limits). `masterba sandbox build <profile>` builds a stack's image ahead of time; `doctor` warns when Docker is unreachable |
+| Sandbox (spec 44) | opt-in profile `sandbox`: `docker compose --profile sandbox up -d` adds `sandbox-proxy` (a Docker socket proxy that allows only container, image, volume, build and network calls) and `DOCKER_HOST=tcp://sandbox-proxy:2375` in `.env` lets MasterBA run generated code in throw-away containers (no network, read-only root, no capabilities, user 1000, limits). `masterba sandbox build <profile>` builds a stack's image ahead of time; `doctor` warns when Docker is unreachable |
 
 ## 6.8 Continuous integration
 
@@ -458,6 +465,7 @@ or test reads them), and a new push to a pull request stops the run of the commi
 | Job | Runs | Checks |
 |---|---|---|
 | `quick` | every run | `ruff check`, `ruff format --check`, `mypy src tests`, `pytest -m "not slow and not live and not rag_eval and not sandbox"` (`-m` replaces the default filter, so every marker is named) |
+| `frontend` | every run | `node --test` in `frontend/` |
 | `full` | every run | all tests with the 80% coverage gate, one `pytest-xdist` worker per CPU |
 | `sandbox` | every run | `pytest -m sandbox tests/impl`, one job per stack (complementary `-k` selections): both stack scaffolds are green in their real sandbox image, a hostile step is contained, a slow step times out |
 | `image` | every run | builds the image; runs `doctor --init` and `init-project` in it as a non-root user; checks the commit author; scans the image history and filesystem for a key or `.env` |
@@ -490,7 +498,7 @@ Between the stages, read the documents and `question list`; instead of approving
 `dr from-run --run RUN-####` when the problem is an open fact rather than too few rounds. A run
 that escalated because a model request failed resumes the same way.
 
-## 6.7 Template library (spec 29)
+## 6.10 Template library (spec 29)
 
 A template set is a folder `templates/companies/<set>/` or the built-in `default`, which the app
 copies from its own bundle over the work tree's copy at server start and in `doctor`
