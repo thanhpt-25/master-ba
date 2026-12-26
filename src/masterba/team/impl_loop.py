@@ -38,10 +38,12 @@ from masterba.impl.code_gates import (
     check_tests_untouched,
     check_trace,
     hashes,
+    is_production,
     is_test_file,
     snapshot,
 )
 from masterba.impl.design_scope import DesignScope, check_scope
+from masterba.impl.env_names import settings_in_tests
 from masterba.impl.paths import layer_of
 from masterba.impl.readiness import Readiness
 from masterba.impl.recorded import keep
@@ -65,6 +67,7 @@ from masterba.impl.workspace import (
     ChangeRefused,
     apply_changes,
     change_problems,
+    is_it_file,
     tests_naming,
     without_it_test,
     workspace_files,
@@ -88,6 +91,7 @@ from masterba.team.impl_briefs import (
     answer_now,
     error_files,
     files_to_create,
+    imports_of,
     named_files,
     only_asks,
     pick_brief,
@@ -400,8 +404,13 @@ def _is_it(ctx: ImplContext, tc: str) -> bool:
     return tc in ctx.cases and ctx.cases[tc].level is Level.IT
 
 
-def _unnamed_test_files(ctx: ImplContext, item: Slice, files: Sequence[str]) -> list[str]:
-    """Test files of this slice that name none of its cases (spec 44 section 7.1)."""
+def _unnamed_test_files(
+    ctx: ImplContext, item: Slice, files: Sequence[str], before: Collection[str]
+) -> list[str]:
+    """New test files of this slice that name none of its cases (spec 44 section 7.1).
+
+    `before`: the tests of earlier slices, which this one may have to change (47 section 6.17).
+    """
     wanted = set(item.test_ids)
     out: list[str] = []
     for rel in files:
@@ -409,6 +418,7 @@ def _unnamed_test_files(ctx: ImplContext, item: Slice, files: Sequence[str]) -> 
         if (
             is_test_file(rel)
             and path.is_file()
+            and rel not in before
             and not wanted & set(tc_ids_in(path.read_text(encoding="utf-8", errors="replace")))
         ):
             out.append(f"{rel} names no test case of {item.id}")
@@ -430,7 +440,36 @@ def _test_brief(
     changed = ctx.change.changed_tests if ctx.change is not None and _is_redo(ctx, item) else ()
     stale = list(_holding(ctx, sorted(set(item.test_ids) & set(changed))))
     must = [*needs, *seen, *stale]
-    return slice_brief(ctx, item, must=must, tests=own, coder=False, retry=retry)
+    brief = slice_brief(ctx, item, must=must, tests=own, coder=False, retry=retry)
+    return _with_settings(ctx, item, brief)
+
+
+def _question_brief(
+    ctx: ImplContext, item: Slice, about: Sequence[str], own: Sequence[str], needs: Sequence[str]
+) -> Brief:
+    """What the test writer needs to answer about these files (spec 47 section 6.17).
+
+    `own`: the tests of the slice, in full as far as they fit.
+    """
+    must = [*needs, *about]
+    brief = slice_brief(ctx, item, must=must, tests=own, coder=False, retry=True)
+    return _with_settings(ctx, item, brief)
+
+
+def _with_settings(ctx: ImplContext, item: Slice, brief: Brief) -> Brief:
+    """The settings of the application, for a slice with integration cases (section 6.17)."""
+    if not any(_is_it(ctx, tc) for tc in item.test_ids):
+        return brief
+    files = workspace_files(ctx.workspace)
+    lines = settings_in_tests(
+        ctx.workspace,
+        [p for p in files if is_production(ctx.profile, p)],
+        [p for p in files if is_it_file(p)],
+    )
+    if not lines:
+        return brief
+    head = "\n\n## Settings the application reads, and what integration tests give them\n\n"
+    return Brief(brief.text + head + "\n".join(lines) + "\n", brief.full)
 
 
 def _write_tests(
@@ -488,6 +527,8 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
     written: list[str] = []
     feedback: list[str] = []
     last_built: frozenset[str] = frozenset()
+    before = frozenset(_test_layer(ctx))
+    form = False  # only the form of the last answer was wrong: no file explains it (6.17)
     redo = _is_redo(ctx, item)
     old = _holding(ctx, wanted) if redo else {}
     for attempt in range(1, ctx.max_attempts + 1):
@@ -503,7 +544,7 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
             upgraded,
             partial(_test_brief, ctx, item, seen, bool(written)),  # spec 47 section 6.14
             partial(_write_tests, ctx, tuple(feedback)),
-            item.id,
+            None if form else item.id,
             partial(_slice_pick, ctx, item, feedback)
             if attempt == 1 and (redo or item.depends_on)
             else None,
@@ -515,6 +556,7 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
         touched: list[str] = []
         if not problems:
             touched, problems = _apply(ctx, TEST_WRITER, changes)
+        form = bool(touched)
         written = list(dict.fromkeys([*written, *touched]))
         named = tests_naming(ctx.workspace, written)
         problems += [f"{tc} has no test named after it" for tc in wanted if tc not in named]
@@ -523,7 +565,7 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
             f"{tc} is an integration case: write its test in an integration test file"
             for tc in without_it_test(ctx.workspace, it_cases, written)
         ]
-        problems += _unnamed_test_files(ctx, item, touched)
+        problems += _unnamed_test_files(ctx, item, touched, before)
         if not problems:
             left = {p: tcs for p, tcs in old.items() if p not in written}
             old = {}  # said once: the writer may find that the old test still holds
@@ -534,6 +576,7 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
                 if (ctx.workspace / path).is_file()
             ]
         if not problems:
+            form = False
             result = run_step(ctx, SandboxStep.TEST_UNIT)
             team.log("red-run", failure_text(result))
             ids_by_file = {p: tests_naming(ctx.workspace, [p]) for p in written}
@@ -612,12 +655,13 @@ def _answer(
     asked = "; ".join(f"{q.test_id}: {q.question}" for q in questions)
     team.post("coder", "test-writer", MessageType.QUESTION, None, f"{item.id}: {cut(asked, 1000)}")
     asked_ids = {q.test_id for q in questions}
-    asked_files = [
-        p for p in _test_layer(ctx) if asked_ids & tests_naming(ctx.workspace, [p])
-    ] + sorted(_failing_files(ctx, " ".join(q.question for q in questions)))
-    make = partial(_test_brief, ctx, item, [*asked_files, *state.test_files], False)
+    asked_files = [p for p in _test_layer(ctx) if asked_ids & tests_naming(ctx.workspace, [p])]
+    named = sorted(_failing_files(ctx, " ".join(q.question for q in questions)))
+    users = [p for p in state.test_files if set(named) & set(imports_of(ctx, [p]))]
+    about = [*asked_files, *named, *users]
+    make = partial(_question_brief, ctx, item, about, state.test_files)
     answer, problems = _call_with_files(
-        ctx, Role.TEST_WRITER, False, make, partial(_answer_with, ctx, tuple(questions)), item.id
+        ctx, Role.TEST_WRITER, False, make, partial(_answer_with, ctx, tuple(questions))
     )
     if answer is None:
         return "The test writer could not answer; make the tests pass as they are."
@@ -634,7 +678,6 @@ def _answer(
             False,
             make,
             lambda llm, text: _answer_with(ctx, tuple(questions), llm, text + missing),
-            item.id,
         )
         if again is not None:
             answer = again
