@@ -12,8 +12,9 @@ from masterba.models.enums import TeamRunStatus
 from masterba.pipeline import Resume, run_impl
 from masterba.pipeline.impl import ImplResult
 from masterba.team import impl_system
-from masterba.team.workspace import SPENT
+from masterba.team.workspace import LEFTOVER, SPENT
 from masterba.trace_store import ProjectStore, get_config, set_config
+from masterba.trace_store.git import commit_paths
 from pipeline.test_impl_pipeline import NEST, Models
 from pipeline.test_impl_system import FIX, IT, SLICE_CODE, SLICE_TESTS, ST, fix, slices_green
 
@@ -129,3 +130,39 @@ def test_irregular_space_is_allowed_only_in_text() -> None:
     for path in configs:
         rule = "'no-irregular-whitespace': ['error', { skipTemplates: true, skipJSXText: true }]"
         assert rule in path.read_text(encoding="utf-8")
+
+
+NEW_E2E = "e2e/tests/left.e2e.ts"
+
+
+def test_a_second_stop_before_the_files_were_tried_does_not_lose_them(
+    chain: ProjectStore,
+) -> None:
+    run_id, workspace = killed(chain)
+
+    class Killed(FakeSandbox):
+        def run(self, *_: object, **__: object) -> SandboxResult:
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        run_impl(chain, models().picker(), Killed(), resume=Resume(run_id))
+    assert not (workspace / TEST).exists()  # the workspace is at its last commit
+    result, _ = resumed(chain, run_id, *system_green())
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert (workspace / FIX).read_text() == CODE
+    assert (workspace / TEST).is_file()
+    assert not (chain.path / "runs" / run_id / LEFTOVER).exists()
+
+
+def test_the_cases_a_killed_run_wrote_are_not_written_again(chain: ProjectStore) -> None:
+    run_id, workspace = killed(chain)
+    suite = workspace / "e2e/tests/system.e2e.ts"
+    suite.write_text(suite.read_text().replace(ST_IDS[0], "removed"), encoding="utf-8")
+    commit_paths(chain.root, [suite], "code: a suite without the first case")
+    text = f"test('{ST_IDS[0]} found', async () => {{}});\n"
+    (workspace / NEW_E2E).write_text(text, encoding="utf-8")
+    result, team = resumed(chain, run_id, *system_green())
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert not team.fakes["light"].calls  # nobody wrote the case a second time
+    assert "found" in (workspace / NEW_E2E).read_text()
+    assert (workspace / FIX).read_text() == CODE

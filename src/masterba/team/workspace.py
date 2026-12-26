@@ -43,9 +43,12 @@ ARTIFACT_OWNERS = {
 _RUN_DIR = re.compile(r"^RUN-(\d{4})$")
 _OPEN = {TaskStatus.TODO, TaskStatus.IN_PROGRESS}
 CHECKPOINT = "checkpoint.json"
+LEFTOVER = "leftover.json"  # files of a killed system step, not tried yet (spec 47 section 6.20)
 SPENT = "spent.txt"  # the tokens of the run so far, written at every call (spec 47 section 6.10)
 OBJECTION_CAP = 10  # objections recorded as questions per escalated run (spec 13 section 3)
-_RUN_GITIGNORE = f"transcripts/\n{CHECKPOINT}\ncalls.jsonl\nstops.jsonl\nsandbox/\n{SPENT}\n"
+_RUN_GITIGNORE = (
+    f"transcripts/\n{CHECKPOINT}\ncalls.jsonl\nstops.jsonl\nsandbox/\n{SPENT}\n{LEFTOVER}\n"
+)
 # The text `_objections` writes; `objection_key` reads it back (spec 13 section 6.1).
 _OBJECTION = re.compile(r"^QA \(([^)]+)\), (RUN-\d{4}), (?:(\S+) of the draft|the draft): ")
 

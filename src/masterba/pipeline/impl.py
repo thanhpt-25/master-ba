@@ -118,6 +118,7 @@ from masterba.team.impl_slices import run_slices
 from masterba.team.impl_system import run_system, system_stats_from
 from masterba.team.loop import unusable_answer
 from masterba.team.models import MessageType, TaskStatus
+from masterba.team.workspace import LEFTOVER
 from masterba.trace_store import (
     InvalidDocumentError,
     ProjectStore,
@@ -404,6 +405,31 @@ def _stack(
         choice = StackChoice.model_validate_json(path.read_text(encoding="utf-8"))
     profile = load_profile(stacks_dir, choice.profile)
     return profile, profile.resolve(choice)
+
+
+def _take_leftover(
+    root: Path, workspace: Path, profile: StackProfile, kept_in: Path
+) -> dict[str, str | None]:
+    """Put the workspace back to its last commit; the files that differed, None for a deleted one.
+
+    They stay on disk until they were tried, so a second stop before that does not lose them
+    (spec 47 section 6.20).
+    """
+    left = snapshot(workspace, workspace_files(workspace))
+    restore_paths(root, [workspace])
+    saved = snapshot(workspace, workspace_files(workspace))
+    before = json.loads(kept_in.read_text(encoding="utf-8")) if kept_in.is_file() else {}
+    changed = {p: left.get(p) for p in {*left, *saved} if left.get(p) != saved.get(p)}
+    found: dict[str, str | None] = {
+        p: text
+        for p, text in sorted({**before, **changed}.items())
+        if text != saved.get(p) and not protected(profile, p)
+    }
+    if found:
+        _write_json(kept_in, found)
+    else:
+        kept_in.unlink(missing_ok=True)
+    return found
 
 
 def _write_json(path: Path, data: object) -> None:
@@ -821,15 +847,11 @@ def run_impl(
     leftover: dict[str, str | None] = {}
     if resume is not None and workspace.exists():
         # spec 44 section 10.2: the half-written slice of the stopped run is not kept
-        left = snapshot(workspace, workspace_files(workspace)) if _all_built(saved) else {}
-        restore_paths(store.root, [workspace])
-        if left:  # spec 47 section 6.10: the system step tries what a killed run left
-            kept = snapshot(workspace, workspace_files(workspace))
-            leftover = {
-                p: left.get(p)
-                for p in sorted({*left, *kept})
-                if left.get(p) != kept.get(p) and not protected(profile, p)
-            }
+        if _all_built(saved):  # spec 47 section 6.10: the system step tries what a killed run left
+            leftover = _take_leftover(store.root, workspace, profile, team.run_dir / LEFTOVER)
+        else:
+            (team.run_dir / LEFTOVER).unlink(missing_ok=True)
+            restore_paths(store.root, [workspace])
         refreshed = refresh_lint_configs(stacks_dir / profile.id, workspace)
         refreshed += refresh_scaffold_files(
             stacks_dir / profile.id, workspace, profile.workspace.refresh
