@@ -200,7 +200,7 @@ Asking for files is right, and it is dear: the whole brief is paid once to learn
 
 A **file scout** (role `file-scout`, light tier, `agents/impl-file-scout.md`, tool `submit_file_picks`) therefore reads only these: the slice and its cases in one line each, what changed, the error, the list of files, and which files the brief shows in full anyway. It names at most 12 files; the role then gets them in full, as if it had asked for them, and may still ask.
 
-- It is called where the brief is known to miss files: the first call of the test writer and of the coder in a slice done again for a DR, a fix after a failing IT or ST case of a slice, and a fix of the system step. A slice written the first time is left as it is; there is no measure yet that says it needs this.
+- It is called where the brief is known to miss files: the first call of the test writer and of the coder in a slice done again for a DR, a fix after a failing IT or ST case of a slice, and a fix of the system step. Since section 6.16 also the first call of both in a new slice that builds on another one.
 - Code keeps only names that exist and are not shown already, within the budget of asked files. An unreadable answer or an empty one changes nothing.
 - The picked files stay in the briefs of that role for the slice, like asked ones; in the system step they hold for that attempt.
 - The ledger has the role, so its cost and the number of calls that still ask are read from a run. When it does not lower the tokens per finished slice, it is removed.
@@ -329,6 +329,22 @@ Rules:
 - **The step starts the application as its README does.** A setting the application reads and `.env.example` gives a value gets that value, unless the step sets it itself. So a setting of any other kind has a place where the coder can give it a working value. A generated value always wins over the example.
 - **Nothing else is made up.** A setting such as a fixed clock or an environment name works when it is absent and breaks on a random word.
 - **A failure that names such a setting is told as what it is.** When the output of an early or smoke case names a setting that the code reads without a default and the step gives no value, the end-to-end writer is not asked, and the coder is told the name and the place (`.env.example`). When the next run still names it, the fixes end: more turns would pay for the same answer. The stop names the setting.
+
+### 6.16 A question for a file costs one answer, not the slice
+
+Finding of the car booking project (RUN-0005, 2026-12-26). SL-10 to SL-12 used 394,000 tokens each on average, SL-01 to SL-06 237,000. Part of that is a workspace that grows; the rest was paid for nothing:
+
+- **Files that were asked for pushed out the files shown before.** The first brief of SL-11 showed `reservation-repository.ts`, `reservation.ts` and `usage-period.ts` in full. The coder asked for 23 others and got them, but the second brief had dropped the first ones: the asked files went first and used the budget. The coder then wrote 12 files, one of them the repository it had seen a call before; the answer was refused as a whole (81,000 tokens), and the next call asked for the other two again (56,000).
+- **A new slice begins with a question.** In SL-08 to SL-12 the first call of the test writer only asked for files five times out of five, that of the coder four times out of five: 23,000 and 43,000 tokens each. Section 6.5 left new slices out for want of a measure; this is the measure.
+- **A coder is called to change nothing.** The coverage gate failed in SL-11, the test writer added the missing tests, and then the coder, moved to the strong model, got the whole brief (61,000 tokens) and sent a file back as it was so that the gates would run again.
+
+Rules:
+
+- What a brief showed in full stays in full in the next calls of the same attempt, after the files asked for and within the limit of 6.14.
+- The file scout also runs before the first call of the test writer and of the coder in a new slice that builds on another one. Its prompt says what new code on top of a system needs to see.
+- When the test writer changed the tests for the coverage gate, the steps and the gates run again before anybody is asked. The coder is called when they still fail. The number of such rounds has the limit it had.
+
+The measure is the ledger: calls with the result "asked for files" and tokens per finished slice, against the numbers above. When the scout does not lower them, it is taken out of new slices again.
 
 ## 7. The harness is tested without paid runs (PR 47.5)
 
