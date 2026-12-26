@@ -391,6 +391,13 @@ Finding of the car booking project (RUN-0005, 2026-12-26). The system step was s
 - **The files a killed system step left are on disk until they were tried**, in `leftover.json` of the run, which git ignores. A later resume adds what the workspace holds to it; the newer text of a file wins. The file goes when the change was judged. It goes too when a slice has to be built again: a half-written slice is still thrown away.
 - **A case that has a test among these files is not written again.** The end-to-end files that hold a case without a committed test, and new files beside them that they may import, are put in before the writer is asked. The usual checks of the suite read them. All other files wait for the first IT and ST, as in 6.10.
 
+### 6.21 A run that fails with every test passed says why
+
+Finding of the car booking project (RUN-0005, 2026-12-26). After a fix of the final review all 83 integration tests passed and the step still ended with an error. A test expects the application to refuse three wrong settings; each refused start had already begun a database connection, which went on trying after the test file had ended. The runner said so once ("You are trying to `require` a file after the Jest environment has been torn down. From test/it/clock.it-spec.ts"), and then the connection repeated its own error 24 times. The text for the coder keeps the end of the output, so it held only the repeated error. The coder asked for a dozen files and had to guess the cause. It guessed right.
+
+- **When every test that ran passed and the runner ended with an error, the text says that**, and each line of the output is given once (lines that differ only in numbers are the same line). The cause and the name of the file are then in it.
+- The conventions of the NestJS stack say that nothing a test file starts runs on after it, and how a start that must fail is tested.
+
 ## 7. The harness is tested without paid runs (PR 47.5)
 
 ### 7.1 Recorded runs
