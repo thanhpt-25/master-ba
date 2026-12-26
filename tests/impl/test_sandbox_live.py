@@ -252,6 +252,32 @@ def test_the_scaffold_passes_with_its_clock_moved(step: SandboxStep) -> None:
     assert result.cases and result.clock == "2026-12-18T01:00:00+00:00"
 
 
+def test_a_worker_started_after_a_failed_case_keeps_the_clock_of_the_system(
+    tmp_path: Path,
+) -> None:
+    """RUN-0005: after a failed case the tests were minutes behind the system they booked in."""
+    workspace = tmp_path / "workspace"
+    copy_scaffold(STACKS_DIR / "nestjs-react", workspace)
+    (workspace / "e2e/tests/clock.e2e.ts").write_text(
+        "// @trace scaffold\nimport { expect, test } from '../support/base';\n"
+        "test('TC-ST-0901 fails late', async () => {\n"
+        "  await new Promise((done) => setTimeout(done, 8000));\n"
+        "  expect(1).toBe(2);\n});\n"
+        "test('TC-ST-0902 has the clock of the system', async () => {\n"
+        "  const url = process.env.VITE_API_URL + '/auth/login';\n"
+        "  const answer = await fetch(url, { method: 'POST' });\n"
+        "  const system = Date.parse(answer.headers.get('date') ?? '');\n"
+        "  expect(Math.abs(system - Date.now())).toBeLessThan(5000);\n});\n",
+        encoding="utf-8",
+    )
+    clock = SandboxClock("2026-12-18T10:00:00+09:00", "Asia/Tokyo")
+    result = _sandbox("nestjs-react").run(workspace, SandboxStep.TEST_ST, Limits(clock=clock))
+    results = result.results_by_tc()
+    output = f"{result.stdout[-4000:]}\n{result.stderr[-4000:]}"
+    assert results.get("TC-ST-0901") is TestResult.FAILED, output
+    assert results.get("TC-ST-0902") is TestResult.PASSED, output
+
+
 SELECTED = {
     "nestjs-react": (
         "backend/test/it/selected.it-spec.ts",

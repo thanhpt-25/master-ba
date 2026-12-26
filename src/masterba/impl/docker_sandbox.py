@@ -668,9 +668,10 @@ class DockerSandbox:
                 env = self.system_env(password)
                 env = {**app_values(workspace, self.profile), **env}
                 # Spec 45 section 6: the system under test runs inside the working hours.
-                clock = limits.clock.resolve(self.now())
+                now = self.now()
+                clock = limits.clock.resolve(now)
                 if clock is not None:
-                    env.update(faketime_env(clock))
+                    env.update(faketime_env(clock, now))
                 config = self._config(self.system_command(step, cases), name, limits, network, env)
             else:
                 config = self._config(self._command(step, cases), name, limits)

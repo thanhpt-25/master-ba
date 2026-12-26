@@ -384,7 +384,7 @@ def test_the_system_steps_run_inside_the_working_hours_of_the_project(workspace:
     limits = Limits(clock=SandboxClock("auto", "Asia/Tokyo"))
     result = sandbox.run(workspace, SandboxStep.TEST_IT, limits)
     env = dict(e.split("=", 1) for e in engine.config["Env"])
-    assert env["FAKETIME"] == "@2026-12-18 01:00:00"  # Friday 10:00 JST
+    assert env["FAKETIME"] == "-129600"  # Friday 10:00 JST, 36 hours before
     assert env["LD_PRELOAD"] == FAKETIME_LIBRARY and env["FAKETIME_DONT_FAKE_MONOTONIC"] == "1"
     assert result.clock == "2026-12-18T01:00:00+00:00"
     # A unit step never moves the clock, and the real clock is the default.
