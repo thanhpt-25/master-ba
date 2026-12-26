@@ -370,7 +370,7 @@ def _checked_change(store: ProjectStore, dr_id: str, *, stopped: bool = False) -
             f"{dr_id} adds items no slice covers ({', '.join(change.uncovered)}); "
             "the architect does not re-plan yet"
         )
-    if not change.affected and not stopped:
+    if change.nothing and not stopped:
         raise NothingToRerunError(f"{dr_id} changed no design item or test case of the code")
     return change
 
