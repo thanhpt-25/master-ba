@@ -154,6 +154,13 @@ Trace links say what a case verifies, not what data it needs. The role that writ
 - The smoke case and the system step know no `later`: every ST case has a test that ran, or its failure is in the report.
 - The cases that wait are kept in the checkpoint.
 
+**A finding of the reviewer can wait too.** SL-13 of the same run builds the operation history; the design says that every operation on a booking writes one. The operations are built by SL-14 to SL-17. The reviewer blocked the slice twice because nothing calls the recorder, the coder could not write the call, and the run ended with "no progress" after 283,000 tokens (slice and decision agent).
+
+- The brief of a slice review lists the slices that are not built yet. A blocking issue may name one of them in `later` when only that slice can write the missing code. It does not block; it is handed over.
+- The slice it names shows it to the test writer, the coder and the reviewer, who checks it like an entry of its checklist.
+- Code hands over only to a slice that is still to be built, and never an entry of the security checklist: what is unsafe now is repaired now. Any other `later` is ignored and the issue blocks.
+- A finding whose slice was split is shown to every slice built after that. The findings are kept in the checkpoint.
+
 **A stopped process is an interrupt.** `masterba run impl` treats SIGTERM like Ctrl-C, so what 5.2 keeps is kept: the same run was stopped by SIGTERM and lost a green slice of 202,633 tokens.
 
 ## 6. The system step spends by cause (PR 47.4)
