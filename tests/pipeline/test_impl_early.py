@@ -1,6 +1,7 @@
 """IT and ST as soon as their slices are done, and the first path (spec 47 section 5)."""
 
 import json
+from collections.abc import Sequence
 
 import pytest
 
@@ -44,7 +45,10 @@ from masterba.llm import LLMError
 from masterba.models.enums import TeamRunStatus
 from masterba.pipeline import Resume, run_impl
 from masterba.pipeline.impl import ImplResult
+from masterba.team import impl_early
 from masterba.team.impl_briefs import SMOKE_ID
+from masterba.team.impl_context import ImplContext
+from masterba.team.impl_loop import _Stop
 from masterba.trace_store import ProjectStore, get_config, set_config
 from pipeline.test_impl_change import change_password_reset, propagated_dr
 from pipeline.test_impl_pipeline import NEST, UNIT, Models, happy_models
@@ -252,6 +256,30 @@ def test_the_scout_picks_the_files_of_a_failing_it_case(chain: ProjectStore) -> 
     assert "nowhere.ts" not in fix
 
 
+def test_the_scout_of_the_test_writer_picks_tests_with_their_helpers(chain: ProjectStore) -> None:
+    """RUN-0005 SL-16 to SL-18: it picked production files, and the test writer asked again."""
+    models, sandbox = happy_models(), FakeSandbox()
+    first = slice_tests(1)
+    helper = "backend/test/unit/access/in-memory.ts"
+    spec = first.files[0]
+    text = 'import { users } from "./in-memory";\n' + spec.content
+    files = [spec.model_copy(update={"content": text}), first.files[1]]
+    files.append(FileWrite(path=helper, content="export const users = [];\n"))
+    light = models.fakes["light"]
+    light.responses = [first.model_copy(update={"files": files}), *light.responses[1:]]
+    models.fakes["scout"] = Scout(FilePicks(files=[spec.path]))
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1))
+    sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3), *system_green())
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    briefs = [c.user for c in models.fakes["scout"].calls]
+    assert "The developer writes the **tests**" in briefs[0]
+    assert "The developer writes the **tests**" not in briefs[1]  # the coder's
+    asked = models.fakes["light"].calls[1].user
+    assert f'<file path="{spec.path}">' in asked and f'<file path="{helper}">' in asked
+
+
 def test_the_early_cases_have_questions_of_their_own(chain: ProjectStore) -> None:
     """RUN-0005 SL-14: the test signed in with the wrong account and nobody was told."""
 
@@ -449,6 +477,45 @@ def test_a_case_waits_for_the_slice_that_builds_its_data(chain: ProjectStore) ->
     assert "TC-ST-0002 waits for SL-01" in briefs[5]
     assert "TC-ST-0002 waits for SL-03" in str(result.stats["SL-02"]["advisories"])
     assert "not built yet" not in briefs[8]  # the system step
+
+
+def test_a_waiting_case_survives_a_stop_in_the_early_step(
+    chain: ProjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RUN-0005 SL-15: the resume went straight to the review and forgot TC-ST-0028."""
+    models = happy_models()
+    models.fakes["strong"].responses = [with_screen(), *[OK] * 4]
+    models.fakes["light"].responses = [
+        slice_tests(1),
+        smoke(),
+        st_file("signin", "TC-ST-0001"),
+        slice_tests(2),
+        later("TC-ST-0002"),
+        slice_tests(3, "order-history"),
+    ]
+    write = impl_early._write
+
+    def stops(ctx: ImplContext, work: impl_early._Work, ids: Sequence[str]) -> None:
+        if work.item.id == "SL-03":
+            raise _Stop("token budget exhausted")
+        write(ctx, work, ids)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(impl_early, "_write", stops)
+        stopped = run_impl(chain, models.picker(), screen_sandbox(), stack=NEST)
+    assert stopped.status is TeamRunStatus.ESCALATED and len(stopped.done) == 2
+    rest = Models(
+        strong=[OK] * 3,
+        std=[],
+        light=[st_file("orders", "TC-ST-0002", "TC-ST-0004"), st_file("rest", "TC-ST-0003")],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(*[run(SandboxStep.TYPECHECK)] * 5)
+    sandbox.add(run(IT, passed=IT_IDS), run(ST, passed=[*ST_IDS, SMOKE_ID]))
+    result = run_impl(chain, rest.picker(), sandbox, resume=Resume(stopped.run_id))
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    asked = [ids for step, ids in sandbox.probes if step is ST]
+    assert asked == [("TC-ST-0002", "TC-ST-0004")]
 
 
 def test_a_question_of_the_coder_on_an_st_case_goes_to_the_e2e_writer(chain: ProjectStore) -> None:

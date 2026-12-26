@@ -236,11 +236,15 @@ def _scout(ctx: ImplContext, brief: str, shown: Collection[str]) -> list[str]:
 
 
 def _slice_pick(
-    ctx: ImplContext, item: Slice, feedback: Sequence[str], shown: Collection[str]
+    ctx: ImplContext,
+    item: Slice,
+    feedback: Sequence[str],
+    shown: Collection[str],
+    tests: bool = False,
 ) -> str:
-    """The scout's brief for one slice."""
+    """The scout's brief for one slice; `tests`: its picks are for the test writer."""
     title, changed = f"{item.id} {item.title}", _change_lines(ctx, item)
-    return pick_brief(ctx, title, item.test_ids, feedback, shown, changed)
+    return pick_brief(ctx, title, item.test_ids, feedback, shown, changed, tests)
 
 
 def _call_with_files(
@@ -271,6 +275,13 @@ def _call_with_files(
     if pick is not None:
         first = make(tuple(needs)).full
         picked = _scout(ctx, pick(first), first)
+        if role is Role.TEST_WRITER:  # spec 47 section 6.19: a test comes with its helpers
+            chosen = [p for p in picked if layer_of(ctx.profile, p) is Layer.TEST]
+            picked += [
+                p
+                for p in imports_of(ctx, chosen)
+                if layer_of(ctx.profile, p) is Layer.TEST and p not in {*picked, *first}
+            ]
         if picked:
             needs, _ = within_budget(ctx, list(dict.fromkeys([*picked, *known])))
             known[:] = needs
@@ -549,7 +560,7 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
             partial(_test_brief, ctx, item, seen, bool(written)),  # spec 47 section 6.14
             partial(_write_tests, ctx, tuple(feedback)),
             None if form else item.id,
-            partial(_slice_pick, ctx, item, feedback)
+            partial(_slice_pick, ctx, item, feedback, tests=True)
             if attempt == 1 and (redo or item.depends_on)
             else None,
         )

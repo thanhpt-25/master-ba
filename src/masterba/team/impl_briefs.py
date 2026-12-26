@@ -494,6 +494,14 @@ def only_asks(changes: FileChanges) -> bool:
 
 MAX_PICKS = 12
 PICK_ERROR_CHARS = 6_000
+PICK_FOR_TESTS = (
+    "The developer writes the **tests** of this work, before its code. The signatures of the "
+    "production files are in its brief already. Name first the existing tests it extends or "
+    "follows: those of the same screens and services, an integration test that sends the same "
+    "kind of request, the test that fixes the clock when a case depends on the time, and the "
+    "helpers they share (fakes, in-memory repositories, the reset of the database). After them "
+    "name at most 4 production files."
+)
 
 
 def pick_brief(
@@ -503,9 +511,14 @@ def pick_brief(
     feedback: Sequence[str],
     shown: Collection[str],
     changed: Sequence[str] = (),
+    tests: bool = False,
 ) -> str:
-    """What the file scout reads (spec 47 section 6.5): the work, the error, the file names."""
-    lines = [f"## The work: {title}", "", "<test_cases>"]
+    """What the file scout reads (spec 47 section 6.5): the work, the error, the file names.
+
+    `tests`: the files are for the test writer (section 6.19)."""
+    lines = [f"## The work: {title}", ""]
+    lines += [PICK_FOR_TESTS, ""] if tests else []
+    lines += ["<test_cases>"]
     lines += [case_line(ctx.cases[tc]) for tc in cases if tc in ctx.cases]
     lines += ["</test_cases>", "", *changed]
     if feedback:

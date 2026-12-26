@@ -153,10 +153,10 @@ Trace links say what a case verifies, not what data it needs. The role that writ
 
 - The brief of an early ST case lists the slices that are not built yet. A case that needs data or a function only one of them builds is returned in `later`, with the id of the last slice it needs, and gets no test now. An id that is not in the list is sent back.
 - Such a case is not run and nobody is asked to fix it. When the slice it waits for is green, the case is written and run with the cases of that slice. A case whose slice is split or never comes is left to the system step, which writes every case without a test.
-- The e2e writer may also put a case off when it is shown the failure. The test it has is then written again when the slice is there.
+- The e2e writer may also put a case off when it is shown the failure. The test it has is then run when the slice is there, and corrected like any other when it fails.
 - **A question of the coder about an ST case goes to the e2e writer**, in the early step as in the system step.
 - The smoke case and the system step know no `later`: every ST case has a test that ran, or its failure is in the report.
-- The cases that wait are kept in the checkpoint.
+- The cases that wait are kept in the checkpoint. A case whose slice is being worked on waits until the early step of that slice has ended: a stop in between does not lose it (TC-ST-0028 of RUN-0005 was forgotten by the resume after SL-15 was stopped, and was left to the system step without a word).
 
 **A finding of the reviewer can wait too.** SL-13 of the same run builds the operation history; the design says that every operation on a booking writes one. The operations are built by SL-14 to SL-17. The reviewer blocked the slice twice because nothing calls the recorder, the coder could not write the call, and the run ended with "no progress" after 283,000 tokens (slice and decision agent).
 
@@ -376,6 +376,13 @@ Finding of the car booking project (RUN-0005, 2026-12-26). SL-15 used 905,063 to
 - **Each new failure is read by the writer first.** It has as many turns as the coder, because after a correction another case can fail for another fault of the test.
 - The failure names the test files that hold the failing cases, so the brief of the coder shows them.
 - **Coverage that tests do not raise goes to the coder.** The first time, the test writer adds tests, as before. When the coverage of the same files has not risen after that, the uncovered code is not reached by what the tests call; only the coder can change it. In SL-15 the test writer was called three times (about 110,000 tokens) for a wrapper only the coder could remove.
+
+### 6.19 The scout knows who reads
+
+Finding of SL-16 to SL-18 (RUN-0005, 2026-12-26). The first call of the test writer asked for 10 or 11 files in every slice, about 43,000 tokens each time, and none of them was among the 12 the scout had picked. The scout had named mostly production files, whose signatures the brief shows anyway; the test writer needed the existing tests of the same screen and service, their fakes, the reset of the database and the test that fixes the clock.
+
+- The brief of the scout says that its picks are for a **test writer**: existing tests and helpers come first, at most four production files after them.
+- The helpers that a picked test imports are given with it, by code, as far as the budget for asked files allows.
 
 ## 7. The harness is tested without paid runs (PR 47.5)
 
