@@ -23,8 +23,8 @@ erDiagram
 
 | Entity | Model (`models/`) | Meaning |
 |---|---|---|
-| Project | `ProjectConfig` | Settings of one project: company, document language, round limits, token budget, propagation mode, dashboard roles |
-| Intake | plain text | The customer's text, stored once and never changed |
+| Project | `ProjectConfig` | Settings of one project: company, document language, round limits, token budgets, propagation mode, review gates, masking, time zone of the test clock |
+| Intake | plain text or Markdown | The customer's text (a Word, PDF or Excel file is converted), stored once and never changed |
 | Requirement | `RequirementItem` | One business need: `source_ref` (intake lines), `text`, `category`, `status` |
 | Document | `Document` | Metadata of one version of a deliverable: type, `version`, status, `template_id`, `content_ref`, `render_ref` |
 | Item | `PayloadItem` subclasses | One numbered row of a document's content; see 2.3 |
@@ -32,6 +32,7 @@ erDiagram
 | Decision Record | `DecisionRecord` | A change request: trigger, description, impacted items, affected documents, status, approver |
 | Team run | `TeamRun` | The summary of one stage execution: stage, trigger, status, rounds, issues, tokens, escalations |
 | Question | `Question` | A point only the customer can settle, with its status and, once answered, the answer and the Decision Record that fixed it ([document 7](07-customer-questions.md)) |
+| Code unit | `CodeUnit` in `CodeIndex` | One generated file: path, layer, design and test references, hash (spec 44) |
 | Template | `TemplateDefinition` | An Excel layout: sheet map, cell bindings, validation rules |
 
 ## 2.2 Identifiers
@@ -52,6 +53,9 @@ output contains one.
 | Knowledge source | `KB-####` | `KB-0001` | a project |
 | Knowledge chunk | `KB-####` + `#chunk.<n>` | `KB-0001#chunk.3` | a source |
 | Phase review | `REV-####` | `REV-0002` | a project |
+| Code unit | `CODE-####` | `CODE-0012` | a project |
+| Bounded context, element | `BC-##`, `BC-##` + `#<kind>.<n>` | `BC-01#aggregate.1` | a project |
+| Slice of the implementation | `SL-##` | `SL-03` | a project |
 
 `<TYPE>` is one of `BRD`, `SRS`, `BASIC_DESIGN`, `DETAIL_DESIGN`, `TEST_IT`, `TEST_ST`, `TEST_UT`,
 `TEST_UAT`. `<LEVEL>` is `UT`, `IT`, `ST` or `UAT`.
@@ -74,7 +78,10 @@ depends on the type:
 | `SRS` | `SrsContent` | `requirement_id`, `kind` (functional or non-functional), `statement`, `acceptance_hint`, `derives_from` |
 | `BASIC_DESIGN` | `BasicDesignContent` | `kind` (function, screen, interface, data entity), `name`, `description`, `realizes`, `facets` and `data_fields` (spec 33) |
 | `DETAIL_DESIGN` | `DetailDesignContent` | `kind` (module, processing step, DB table, API), `name`, `spec`, `refines`, `facets` and `data_fields` (spec 33) |
-| `TEST_IT`, `TEST_ST`, `TEST_UT` | `TestSpecContent` | per case: `test_id`, `level`, `precondition`, `input`, `steps`, `expected`, `verifies`; plus a list of `exclusions` (item reference and reason) |
+| `TEST_IT`, `TEST_ST`, `TEST_UT` | `TestSpecContent` | per case: `test_id`, `level`, `precondition`, `input`, `steps`, `expected`, `verifies`; plus a list of `exclusions` (item reference and reason). After an implementation run a case also holds `last_result`, `run_id` and `run_at` |
+
+The BRD, SRS and both designs also carry `sections` (background, constraints and the like, spec 19), and
+the designs `diagrams` (spec 31).
 
 `add_document` also checks that the payload fits the type, the version is exactly the previous
 version plus one, `content_ref` is the conventional path, every item ID starts with the document's
@@ -82,9 +89,9 @@ ID, IDs are unique, and test cases have the level of their document.
 
 ## 2.4 Trace links
 
-A trace link points from the upstream thing to the downstream thing. The current stages create two
-link types; the enum also defines `verifies`, `derives_from` and `implements`, which no stage uses
-yet.
+A trace link points from the upstream thing to the downstream thing. The table
+lists what is stored in `links.json`. The graph adds `implements` and `tests` edges to the code units,
+read from `code/index.json`. The enum also defines `verifies`, which nothing uses yet.
 
 | Link | `link_type` | Created by |
 |---|---|---|
@@ -93,6 +100,7 @@ yet.
 | SRS item to Basic Design item | `realizes` | Basic Design stage |
 | Basic Design item to Detail Design item | `realizes` | Detail Design stage |
 | Design item to its IT case; SRS item to its ST case; Detail item to its UT case | `tests` | the stage that wrote the test document |
+| Knowledge source to the item that cites it | `derives_from` | the stage that wrote the document |
 
 ```mermaid
 flowchart LR
@@ -110,12 +118,14 @@ history of what once realised what stays in git.
 
 ### The graph
 
-`trace_store/graph.py` builds a `networkx` directed graph on demand from three sources:
+`trace_store/graph.py` builds a `networkx` directed graph on demand from these sources:
 
 - the nodes: requirements, documents, items and test cases (a test case ID `TC-...` is an **alias**
   of its item reference, so the graph has one node per test case);
 - **containment edges** from each latest document to its items;
-- **trace edges** from `links.json`.
+- **trace edges** from `links.json`;
+- **code edges** from `code/index.json`: a design item to the code unit that implements it, a test case to
+  its test file.
 
 Queries (`query_impact`, `rtm`) walk only trace edges, never containment edges; otherwise changing
 one item would appear to affect every sibling in its document. `query_impact(node, direction)`
@@ -125,8 +135,8 @@ traceability matrix.
 
 ## 2.5 Files on disk
 
-A project lives under `projects/<project_id>/` inside the work tree. This is the real layout after
-running all four stages on a small intake:
+A project lives under `projects/<project_id>/` inside the work tree. This is the layout after
+running the document stages on a small intake; `code/` appears with the implementation:
 
 ```text
 <work tree>/
@@ -134,10 +144,12 @@ running all four stages on a small intake:
 ├── .masterba/                    # dashboard state, not business data (gitignored)
 │   ├── users.json                #   local accounts (PBKDF2 hashes)
 │   ├── secret                    #   session signing key
+│   ├── access.json, limits.json, prices.json, template_access.json   # sharing, limits, prices
+│   ├── usage.sqlite3, audit.sqlite3   # token usage and the audit log
 │   ├── uploads/                  #   intake files uploaded through the dashboard
 │   └── jobs/<project>/<job>.json #   background job records
 ├── templates/
-│   ├── default/<TYPE>.xlsx and <TYPE>.template.json
+│   ├── default/<TYPE>.xlsx, <TYPE>.template.json and <TYPE>.md
 │   └── companies/<company>/...   # calibrated templates (used only after <TYPE>.confirmed exists)
 └── projects/PRJ-001/
     ├── project.json              # ProjectConfig
@@ -150,6 +162,8 @@ running all four stages on a small intake:
     │   ├── detail_design/DOC-DETAIL_DESIGN-0001.v1.json
     │   └── test_it/, test_st/, test_ut/   # one TestSpecContent document each
     ├── xlsx/<type>/DOC-...v1.xlsx         # rendered workbooks, same version numbers
+    ├── md/<type>/DOC-...v1.md             # the same as Markdown (spec 32)
+    ├── diagrams/<key>.png                 # diagram pictures of the workbooks (spec 34)
     ├── traceability/links.json
     ├── decision-records/                  # DR-0001.json, DR-0001.impact.json, DR-0001.propagation.json
     ├── questions/Q-0001.json              # the ledger of customer questions
@@ -159,6 +173,8 @@ running all four stages on a small intake:
     │   ├── stack.json                     # StackChoice: the stack profile and its options
     │   ├── domain-model.json              # DomainModel: bounded contexts and their elements
     │   ├── domain-model.md                # the same as Mermaid class diagrams, plus the slice plan
+    │   ├── slice-plan.json                # the slices and what each one builds
+    │   ├── baseline.json                  # document versions the code was built from
     │   ├── index.json                     # CodeIndex: CODE-#### units (path, layer, trace refs, hash)
     │   ├── workspace/                     # the generated repository
     │   └── reports/RUN-0031.json          # test, coverage and gate results of one run
@@ -168,6 +184,7 @@ running all four stages on a small intake:
         ├── mailbox.json                   # messages between roles
         ├── .gitignore                     # transcripts/ and checkpoint.json
         ├── checkpoint.json                # last validated drafts (gitignored, used by --resume)
+        ├── calls.jsonl, stops.jsonl       # implementation: one line per model call, per stop (local)
         └── transcripts/                   # every model request and response (gitignored)
 ```
 
@@ -203,13 +220,17 @@ run(PRJ-001): RUN-0001 done
 
 | Scope | Action | Written by |
 |---|---|---|
-| `project` | `create` | `create_project` |
+| `project` | `create`, `update settings`, `template <set>` | `trace_store/store.py`, `library/switch.py` |
 | `intake` | `add <file>` | `add_intake` |
 | `req` | `add` or `update <REQ>` | `add_requirement`, `update_requirement` |
 | `doc` | `create <DOC> v<n>` | `add_document` |
 | `trace` | `link <from> -> <to>` | `add_trace_link` |
 | `render` | `xlsx <DOC> v<n>` | `render_to_project` |
 | `run` | `<RUN> done` or `escalated`, with ` (resumed)` after a resume | `Team.finish` |
+| `kb` | `add`, `replace`, `remove <KB>` | `knowledge/store.py` |
+| `review` | `approve <phase> (...)`, `reject <phase> (...)`, `supersede <DOC> v<n>` | `trace_store/store.py`, `change/propagate.py` |
+| `template` | `calibrate`, `edit`, `confirm`, `markdown <TYPE>`, `clone of <set>` (the scope names the set, not a project) | `calibration/store.py`, `library/` |
+| `code` | `choose stack`, `domain model ...`, `checkpoint <RUN> <SL>`, `system tests <RUN>`, `implement <RUN>`, `change <RUN> for <DR>` | `pipeline/impl.py` |
 | `question` | `add <Q>`, `answer <Q>`, `withdraw <Q>` | `trace_store/store.py` |
 | `dr` | `create <DR>`, `approve <DR>`, `reject <DR>`, `close <DR>`, `propagate <DR>` (status becomes propagated), `propagate <DR> <DOC>` (progress after one document) | `change/lifecycle.py`, `change/propagate.py` |
 

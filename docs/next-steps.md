@@ -4,6 +4,23 @@ Status: proposal v0.4 (2026-11-13). Phase 16 is implemented; later phases remain
 
 Spec numbers continue at 16. The number 14 is taken by work on the unmerged branch `claude/bd-architecture-team-process-7690de` (patch revisions for the design-test loop, a DR that starts a stage that has not run yet); decision O4 below settles what happens to it.
 
+> **Update 2026-12-26.** The plan below is kept as written on 2026-11-13. Work since then followed the owner's requests rather than the phase order, so several gaps of section 3 are closed:
+>
+> | Gap | State now |
+> |---|---|
+> | A3, A4, A5, A7 (labels, 表紙 and 改訂履歴, document sections, 除外項目) | done, specs 19 and 27; workbooks are print-ready (spec 28) |
+> | B1 (convergence of the design loop) | reworked by specs 35 to 39 and 43; there is no benchmark that measures it |
+> | C1 (TLS) | a [runbook](pilot/deployment-runbook.md) with a reverse proxy; no Compose recipe for it |
+> | C6 (accounts) | admins manage accounts and passwords in the dashboard (specs 23, 24); no SSO |
+> | D1 (cost) | prices per model, usage and limits per user (specs 23, 24); no budget per project across runs |
+> | D3, O9 (transcripts, masking) | done, spec 30 |
+> | E1, E3 (intake formats, Japanese dashboard) | done, spec 19 |
+> | E4 (questions) | export as QA管理表 is done; adding by hand and notifying are not |
+> | O8 (diagrams) | done, specs 31 and 34 |
+> | Phase 10 (code generation) | built as the Implementation phase, specs 44 to 52, on the owner's decision |
+>
+> Still open: the benchmark (Phase 17), a real company template and intake (A2, O3), import of existing workbooks (E2), the UAT stage (A8), backups and releases (C2, C5), and the pilot (Phase 22).
+
 ## 1. Where the project stands
 
 The idea in [concept-design.md](concept-design.md) is built end to end: intake to BRD, SRS, Basic Design with IT and ST tests, and Detail Design with UT tests, each written by a writer, a tester where needed and a QA reviewer; deterministic gates; Excel rendering from JSON; a trace graph; Decision Records with impact analysis and propagation; customer questions; phase review gates; a local knowledge base; template calibration; a dashboard with three roles; containers and CI. The suite has about 680 tests at over 95% coverage.

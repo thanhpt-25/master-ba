@@ -1,7 +1,7 @@
 # 3. Pipeline data flow
 
 This document follows the data. It starts with the whole path from intake to the last test
-specification, then takes each stage in turn: what it reads, which agents work on it, which checks
+specification (the code is built from there, section 3.6a), then takes each stage in turn: what it reads, which agents work on it, which checks
 it must pass, and exactly what it writes. How the agents inside a stage cooperate is the subject of
 [document 4](04-team-runtime-control-flow.md).
 
@@ -89,7 +89,7 @@ changing an existing document goes through a Decision Record
 
 | | |
 |---|---|
-| Command | `masterba run brd --project PRJ-001 --input FILE.txt` |
+| Command | `masterba run brd --project PRJ-001 --input FILE` |
 | Reads | the intake file: `.txt` / `.md` as is, or `.docx` / `.pdf` / `.xlsx` converted to Markdown by `masterba/intake.py` with the knowledge base extractors (headings, `| a | b |` table rows, `<!-- p.N -->` page marks, `## <sheet>` and `R<n>:` rows), stored as `<stem>-<ext>.md`; at most 200,000 characters; an unreadable file stops the stage with nothing written. `project.json` for the document language |
 | Stores first | `intake/<name>`, text normalised, one commit. A rerun with the same name needs `--reuse-intake`, and the text must be identical to what is stored. |
 | Writer | `requirements-analyst` (`agents/requirements-analyst.md`, skill `brd-from-intake`). Input: the intake with numbered lines. Output: a `BrdDraft` of requirements, each with `start_line`, `end_line`, an `evidence_quote`, title, description, scope and category; plus open questions. **No IDs.** |
@@ -147,6 +147,18 @@ unchanged), one level down the V.
 | QA | the `detail_design` and `unit_tests` checklists |
 | Writes | `DOC-DETAIL_DESIGN-0001`, `DOC-TEST_UT-0001`, `realizes` links from Basic Design item to detail item, `tests` links from detail item to its `TC-UT-####`, two workbooks, the run record |
 
+## 3.6a Stage `impl`: approved design and tests to code
+
+| | |
+|---|---|
+| Command | `masterba run impl --project PRJ-001 --stack nestjs-react` (`--resume RUN-####`, `--resume-from-dr DR-####`) |
+| Reads | Basic Design, Detail Design, the IT, ST and UT specifications and the decisions in force. It refuses while the detail phase is in review, or when the project already has code (then a change goes through a Decision Record). |
+| Agents | design reader, architect, test writer, coder, reviewer, end-to-end writer, file scout and, for a gap in the design, the decision agent |
+| Gates | the sandbox (type check, lint, UT, IT, ST) and the code gates |
+| Writes | `code/` (domain model, slice plan, workspace, index, report), new versions of the test specifications with the results, the run record |
+
+The loop is described in [document 4](04-team-runtime-control-flow.md), section 4.8a.
+
 ## 3.7 A worked example
 
 The numbers below come from a real run on a five-line synthetic intake ("Employees submit leave
@@ -172,7 +184,7 @@ A test case ID `TC-...` and its item reference name the same node, so the paths 
 
 ## 3.8 What a stage result contains
 
-Every stage returns the same `StageResult`, printed by the CLI as JSON and returned by the
+Every document stage returns the same `StageResult`, printed by the CLI as JSON and returned by the
 dashboard as the job result.
 
 | Field | Meaning |

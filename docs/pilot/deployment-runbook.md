@@ -8,22 +8,25 @@ the network. Spec: [19-deliverable-fit.md](../../specs/19-deliverable-fit.md) se
 
 | Topic | As built |
 |---|---|
-| Accounts | Local accounts in `.masterba/users.json` (PBKDF2), created on the server with `masterba user add`. No SSO, no password reset in the dashboard. |
+| Accounts | Local accounts in `.masterba/users.json` (PBKDF2), created on the server with `masterba user add`. or by an admin in the dashboard (Users), who can also reset a password, disable an account and sign a user out everywhere. No SSO; a user cannot reset their own password. |
 | Session | Signed cookie, `HttpOnly`, `SameSite=Strict`, 8 hours. It is marked `Secure` when the request arrived over HTTPS, which behind a proxy needs the forwarded headers to be trusted (section 4). |
 | CSRF | Every state-changing request needs the header `X-MasterBA: 1`, which a cross-site form cannot send. |
 | Headers | CSP without inline script or style, `nosniff`, frame deny, referrer policy. |
 | Sign-in throttle | Five failed sign-ins within five minutes lock that name for five minutes. The count is kept in memory, so a restart clears it. |
-| Not built in | TLS, request rate limiting, IP allow lists, audit export. The proxy (TLS, request size, rate limits) and the network (firewall, VPN) cover these. |
-| Data | Everything is files in the work tree, which is a git repository: projects, documents, reviews, Decision Records. `.masterba/` holds accounts, jobs and uploads. |
+| Not built in | TLS, request rate limiting, IP allow lists. The proxy (TLS, request size, rate limits) and the network (firewall, VPN) cover these. |
+| Audit log | Sign-ins, account, limit and sharing changes and started jobs; Audit log page (with CSV) for admins, or `masterba audit`. |
+| Sensitive data | Secrets and personal data are replaced before a model call; transcripts are deleted after 30 days (`MASTERBA_TRANSCRIPT_DAYS`). |
+| Data | Everything is files in the work tree, which is a git repository: projects, documents, reviews, Decision Records. `.masterba/` holds accounts, sharing, usage, the audit log, jobs and uploads. |
 | Model key | Read from the server environment (`ANTHROPIC_API_KEY`, or a gateway through `ANTHROPIC_BASE_URL`). The browser never sees it. |
 
 ## 2. Server
 
 - Linux with Docker Engine and the compose plugin, 2 vCPU, 4 GB RAM, 20 GB disk (8 GB RAM with the
-  `rag` extra for the local knowledge base model).
+  `rag` extra for the local knowledge base model). The implementation phase needs more: each sandbox
+  container may use 2 CPUs and 2 GB, next to a PostgreSQL container, and the stack images are large.
 - A DNS name for the server, for example `masterba.example.co.jp`, and ports 80 and 443 open to the
   pilot team's network only (office range or VPN). Port 8000 stays closed.
-- Outbound HTTPS to the model provider or gateway.
+- Outbound HTTPS to the model provider or gateway (and, to build images, to the package registries).
 
 ## 3. Install
 
@@ -48,6 +51,12 @@ docker compose run --rm masterba doctor --init      # git work tree, templates, 
 docker compose up -d
 curl -s http://127.0.0.1:8000/api/health            # {"status":"ok",...}
 ```
+
+If the pilot includes the implementation phase, also put `DOCKER_HOST=tcp://sandbox-proxy:2375` in `.env`,
+start with `docker compose --profile sandbox up -d` (here and in section 7), and build the image once with
+`docker compose --profile sandbox run --rm masterba sandbox build nestjs-react`. The profile gives MasterBA
+access to the server's Docker through a filtering proxy; whoever controls Docker controls the server, so
+leave it off otherwise.
 
 `.env` is gitignored; keep a copy of it in the team's password manager, not in the repository.
 
@@ -118,9 +127,13 @@ docker compose run --rm masterba user list
 
 | Role | Give it to |
 |---|---|
-| admin | the pilot lead: creates projects, confirms company templates, sets budgets |
-| approver | reviewers who upload intakes, run phases, approve or reject, answer questions, decide DRs |
+| admin | the pilot lead: sees every project, manages accounts, token limits and company templates |
+| approver | reviewers who create projects, upload intakes, run phases, approve or reject, answer questions, decide DRs |
 | viewer | everyone else who reads documents and traceability |
+
+A user sees only the projects they own or that were shared with them: the owner adds people on the
+project's Members tab (メンバー), or run `masterba access share PRJ-001 sato --role approver`. Optional token
+limits per person: `masterba user limit --default --session 200000 --weekly 2000000`.
 
 Passwords: at least 12 characters, handed over in person or through the password manager. A
 role change takes effect on the next request; remove an account with `user remove <name>`.
