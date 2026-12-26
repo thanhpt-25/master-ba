@@ -3,6 +3,8 @@
 import json
 from collections.abc import Callable
 
+import pytest
+
 from implhelpers import (
     OK,
     blocker,
@@ -15,7 +17,13 @@ from implhelpers import (
     system_green,
     ut,
 )
-from masterba.impl.agents import CodeChanges, CoderQuestion, FileChanges, FileWrite
+from masterba.impl.agents import (
+    CodeChanges,
+    CodeReview,
+    CoderQuestion,
+    FileChanges,
+    FileWrite,
+)
 from masterba.impl.docker_sandbox import SandboxUnavailableError
 from masterba.impl.sandbox import FakeSandbox, SandboxResult, SandboxStep
 from masterba.models.enums import TeamRunStatus
@@ -112,15 +120,17 @@ def test_a_gate_failure_goes_back_to_the_coder(chain: ProjectStore) -> None:
     assert f"{SERVICE}: no @trace header in the first 5 lines" in feedback
 
 
-def test_coverage_under_the_minimum_goes_to_the_test_writer_then_the_coder(
+def test_coverage_the_test_writer_repairs_needs_no_call_of_the_coder(
     chain: ProjectStore,
 ) -> None:
     code, tests = rest()
     note = "Added unit tests for the uncovered branches."
-    added = slice_tests(1).model_copy(update={"note": note})
+    first = slice_tests(1)
+    more = [f.model_copy(update={"content": f.content + "// more\n"}) for f in first.files]
+    added = first.model_copy(update={"note": note, "files": more})
     models = Models(
         strong=[demo_architecture(), OK, OK, OK, OK],
-        std=[code_for(1), code_for(1), *code],
+        std=[code_for(1), *code],
         light=[slice_tests(1), added, *tests],
     )
     low = SandboxResult(step=SandboxStep.COVERAGE, exit_code=0, coverage={SERVICE: 50.0})
@@ -129,10 +139,73 @@ def test_coverage_under_the_minimum_goes_to_the_test_writer_then_the_coder(
     later_slices(sandbox)
     result = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert result.status is TeamRunStatus.DONE, result.escalations
-    assert f"{SERVICE}: line coverage 50% is under 80%" in models.fakes["std"].calls[1].user
+    assert result.stats["SL-01"]["green_attempts"] == 1
+    assert result.stats["SL-01"]["gate_failures"] == 1
     asked = models.fakes["light"].calls[1].user
     assert "The coverage gate fails" in asked and "line coverage 50%" in asked
-    assert "Added unit tests for the uncovered branches." in models.fakes["std"].calls[1].user
+
+
+def test_coverage_the_test_writer_leaves_goes_to_the_coder(chain: ProjectStore) -> None:
+    code, tests = rest()
+    keep = FileChanges(note="KEEP: the branch cannot be reached from a test.")
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, OK],
+        std=[code_for(1), code_for(1), *code],
+        light=[slice_tests(1), keep, *tests],
+    )
+    low = SandboxResult(step=SandboxStep.COVERAGE, exit_code=0, coverage={SERVICE: 50.0})
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *passing(1), low, *green(1))
+    later_slices(sandbox)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    told = models.fakes["std"].calls[1].user
+    assert f"{SERVICE}: line coverage 50% is under 80%" in told
+    assert "KEEP: the branch cannot be reached from a test." in told
+
+
+def waits(check: str, later: str) -> CodeReview:
+    issue = blocker(None, check, "nothing calls the recorder").issues[0]
+    return CodeReview(issues=[issue.model_copy(update={"later": later})])
+
+
+def test_a_finding_only_a_later_slice_can_settle_is_handed_to_it(chain: ProjectStore) -> None:
+    """SL-13 of RUN-0005: the operations that must write the history come later."""
+    code, tests = rest()
+    models = Models(
+        strong=[demo_architecture(), waits("DDD-04", "SL-02"), OK, OK, OK],
+        std=[code_for(1), *code],
+        light=[slice_tests(1), *tests],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1))
+    later_slices(sandbox)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.stats["SL-01"]["review_rounds"] == 1
+    std, strong, light = (models.fakes[k] for k in ("std", "strong", "light"))
+    assert "## Slices that are not built yet" in strong.calls[1].user
+    assert "- SL-02 " in strong.calls[1].user and "- SL-01 " not in strong.calls[1].user
+    line = "- [DDD-04] slice: nothing calls the recorder Fix:"
+    for seen in (std.calls[1].user, light.calls[1].user, strong.calls[2].user):
+        assert "## Left for this slice by earlier reviews" in seen and line in seen
+    assert line not in std.calls[2].user and line not in strong.calls[3].user
+
+
+@pytest.mark.parametrize(
+    ("check", "later"), [("SEC-01", "SL-02"), ("DDD-04", "SL-01"), ("DDD-04", "SL-99")]
+)
+def test_what_may_not_wait_still_blocks(chain: ProjectStore, check: str, later: str) -> None:
+    models = Models(
+        strong=[demo_architecture(), waits(check, later), waits(check, later)],
+        std=[code_for(1), code_for(1)],
+        light=[slice_tests(1)],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1), *green(1))
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.ESCALATED
+    assert f"[{check}] slice" in result.escalations[0]
 
 
 def test_three_gate_failures_without_progress_stop_the_run(chain: ProjectStore) -> None:
@@ -302,7 +375,7 @@ def test_an_answer_with_only_words_is_asked_again(chain: ProjectStore) -> None:
 
 
 def test_a_call_that_would_exceed_the_budget_is_not_made(chain: ProjectStore) -> None:
-    set_config(chain, get_config(chain).model_copy(update={"impl_token_budget": 850}))
+    set_config(chain, get_config(chain).model_copy(update={"impl_token_budget": 1000}))
     code, tests = rest()
     models = Models(
         strong=[demo_architecture(), OK, OK, OK, OK],
@@ -313,7 +386,7 @@ def test_a_call_that_would_exceed_the_budget_is_not_made(chain: ProjectStore) ->
     sandbox.add(run(UNIT, failed=ut(1)), *green(1))
     result = run_impl(chain, models.picker(), sandbox, stack=NEST)
     assert result.status is TeamRunStatus.ESCALATED
-    assert result.escalations == ("token budget would be exceeded (750 + ~150 > 850)",)
+    assert result.escalations == ("token budget would be exceeded (900 + ~150 > 1000)",)
     assert result.done == ("SL-01",)
     assert len(models.fakes["light"].calls) == 1
 

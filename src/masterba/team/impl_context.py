@@ -129,6 +129,8 @@ class ImplContext:
     # early step of a slice, the slices a case may wait for.
     waiting: dict[str, str] = field(default_factory=dict)
     unbuilt: tuple[Slice, ...] = ()
+    # Spec 47 section 5.6: findings of a review by the later slice that has to settle them.
+    handed: dict[str, list[str]] = field(default_factory=dict)
     # Spec 47 section 5.2: the slice a stop left green, before its early cases and review were
     # through: `slice`, its `test_files` and the text `before` it of each file it changed.
     green: dict[str, Any] = field(default_factory=dict)

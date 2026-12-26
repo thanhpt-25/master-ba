@@ -156,6 +156,8 @@ class CodeIssue(FrozenModel):
     path: str | None = None  # a file of the diff, or None for the slice as a whole
     message: str = Field(min_length=1)
     action_required: str | None = None
+    # The slice still to be built that alone can write what is missing (spec 47 section 5.6).
+    later: str | None = None
 
 
 class CodeReview(FrozenModel):

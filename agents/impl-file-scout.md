@@ -25,4 +25,9 @@ Return your result only by calling the `submit_file_picks` tool. Do not write an
    belong to another context (audit log, authorisation, transactions).
 5. For a test that has to be corrected or written, name the test files that already prepare the
    same kind of data, the start-up seed and the controllers it calls.
-6. When nothing is missing, return an empty list. Do not fill the list up.
+6. For new code on top of what exists, name what it extends or has to fit: the module, the
+   repository and the entity of the same context, the application service nearest to it, the
+   application's entry of the screens and the API client, the shared errors and access rules, and
+   the shared screen components. For its tests: the tests, fakes and data helpers of the slice
+   it builds on.
+7. When nothing is missing, return an empty list. Do not fill the list up.

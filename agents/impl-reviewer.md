@@ -32,6 +32,12 @@ Return your result only by calling the `submit_code_review` tool. Do not write a
    registered nowhere).
    Under "Findings the coder disputes" the coder says why an earlier finding is wrong. Check the
    evidence against the diff, and raise the finding again only when the evidence does not hold.
+   The brief may list slices that are not built yet. When what is missing can only be written by
+   one of them (a caller, a screen or an operation it builds), report the issue once with the id
+   of that slice in `later`; it is passed on to that slice and does not hold this one back. A
+   fault in code that exists now is never for later. Under "Left for this slice by earlier
+   reviews" you find such issues for the slice you review: check each against the diff and report
+   it, under the same entry, when this slice built the code it concerns and it is still open.
 5. When the code is fine, return an empty list of issues.
 6. Sweep before you answer. When one file breaks an entry, look for the same kind of break in
    every other file of the diff and report each occurrence in this review: the coder fixes what

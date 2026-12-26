@@ -156,6 +156,17 @@ def settle(
     return Settled(tuple(blockers), tuple(advisories), tuple(notes))
 
 
+def may_wait(issue: CodeIssue, checklists: Sequence[Checklist], unbuilt: Collection[str]) -> bool:
+    """True when a blocker is for a slice still to be built (spec 47 section 5.6).
+
+    What is unsafe now is repaired now: an entry of the security checklist never waits.
+    """
+    secure = {c.id for k in checklists if k.stage == "IMPL_SECURITY" for c in k.checks}
+    return (
+        issue.severity == "blocking" and issue.later in unbuilt and issue.checklist_id not in secure
+    )
+
+
 def issue_line(issue: CodeIssue) -> str:
     where = issue.path or "slice"
     action = f" Fix: {issue.action_required}" if issue.action_required else ""
@@ -182,6 +193,7 @@ __all__ = [
     "issue_line",
     "key_of",
     "load_checklists",
+    "may_wait",
     "normalise",
     "reviewer_system",
     "settle",

@@ -461,7 +461,25 @@ def slice_view(ctx: ImplContext, item: Slice) -> list[str]:
     lines += [case_line(ctx.cases[tc]) for tc in item.test_ids if tc in ctx.cases]
     lines += ["</test_cases>", ""]
     lines += _change_lines(ctx, item)
+    lines += _handed_lines(ctx, item)
     return [*lines, *decision_lines(ctx, [item])]
+
+
+def _handed_lines(ctx: ImplContext, item: Slice) -> list[str]:
+    """What earlier reviews left for this slice, or for one that was split (section 5.6)."""
+    plan = {s.id for s in ctx.architecture.plan.slices}
+    found = [x for key, v in ctx.handed.items() if key == item.id or key not in plan for x in v]
+    if not found:
+        return []
+    return [
+        "## Left for this slice by earlier reviews",
+        "",
+        "The earlier slice could not do this because the code it concerns did not exist. It is "
+        "part of this slice as far as this slice builds that code.",
+        "",
+        *(f"- {line}" for line in dict.fromkeys(found)),
+        "",
+    ]
 
 
 def only_asks(changes: FileChanges) -> bool:
@@ -707,9 +725,20 @@ def _neighbours(
     return near
 
 
-def review_brief(ctx: ImplContext, item: Slice) -> str:
+LATER_REVIEW_TEXT = """## Slices that are not built yet
+
+These parts of the plan do not exist in the workspace. When an issue asks for code only one of them
+can write, such as the call of a service from an operation it builds, name that slice in `later`."""
+
+
+def review_brief(ctx: ImplContext, item: Slice, later: Sequence[Slice] = ()) -> str:
     """The slice as the reviewer sees it: no file contents (the diff carries the code)."""
-    return "\n".join([*slice_view(ctx, item), "## Stack conventions", "", ctx.conventions])
+    lines = slice_view(ctx, item)
+    if later:
+        lines += [LATER_REVIEW_TEXT, ""]
+        lines += [f"- {s.id} {s.title} ({', '.join(s.design_refs)})" for s in later]
+        lines.append("")
+    return "\n".join([*lines, "## Stack conventions", "", ctx.conventions])
 
 
 BASIC_PREFIX = "DOC-BASIC_DESIGN-"

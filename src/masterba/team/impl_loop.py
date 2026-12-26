@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from masterba.impl.agents import (
     CodeChanges,
+    CodeIssue,
     CodeReview,
     CoderQuestion,
     FileChanges,
@@ -48,6 +49,7 @@ from masterba.impl.review import (
     MAX_REVIEW_ROUNDS,
     diff_text,
     issue_line,
+    may_wait,
     normalise,
     reviewer_system,
     settle,
@@ -257,7 +259,7 @@ def _call_with_files(
     problems: list[str] = []
     value: _C | None = None
     closing = ""
-    first: frozenset[str] = frozenset()  # what the scout was told is shown stays shown
+    first: frozenset[str] = frozenset()  # what a brief of this attempt showed stays shown
     if pick is not None:
         first = make(tuple(needs)).full
         picked = _scout(ctx, pick(first), first)
@@ -283,6 +285,7 @@ def _call_with_files(
                 "your answer had no files, only a question for more of them; nothing was "
                 "written and no test was run"
             ]
+        first |= brief.full  # spec 47 section 6.16
         asked = list(dict.fromkeys([*asked, *wanted]))
         needs, dropped = within_budget(ctx, list(dict.fromkeys([*asked, *known])))
         left = [p for p in dropped if p in asked]
@@ -501,7 +504,9 @@ def _red(ctx: ImplContext, item: Slice, stats: SliceStats) -> list[str]:
             partial(_test_brief, ctx, item, seen, bool(written)),  # spec 47 section 6.14
             partial(_write_tests, ctx, tuple(feedback)),
             item.id,
-            partial(_slice_pick, ctx, item, feedback) if redo and attempt == 1 else None,
+            partial(_slice_pick, ctx, item, feedback)
+            if attempt == 1 and (redo or item.depends_on)
+            else None,
         )
         if changes is None:
             feedback = [unread(ctx, Role.TEST_WRITER)]
@@ -807,6 +812,79 @@ def _only_in_tests(ctx: ImplContext, result: SandboxResult) -> bool:
     return bool(named) and all(layer_of(ctx.profile, f) is Layer.TEST for f in named)
 
 
+def _green_steps(
+    ctx: ImplContext, item: Slice, stats: SliceStats, state: _SliceState
+) -> tuple[SandboxResult | None, SandboxResult | None, str]:
+    """The step that failed, the last step that ran, and what the test writer said about it."""
+    failed: SandboxResult | None = None
+    last: SandboxResult | None = None
+    test_note = ""
+    while True:
+        failed, last = None, None
+        for step in GREEN_STEPS:
+            last = run_step(ctx, step)
+            if not last.passed:
+                failed = last
+                break
+        if failed is None or state.test_fixes >= MAX_TEST_FIXES or not _only_in_tests(ctx, failed):
+            break
+        # spec 44 section 10.4: the errors are in the tests, which only the test writer edits
+        state.test_fixes += 1
+        before = dict(state.test_hashes)
+        asked = CoderQuestion(
+            test_id=item.test_ids[0],
+            question=(
+                f"The {failed.step.value} step fails inside the test files, not in the code. "
+                "Correct the test files so they compile and lint against the code as it is "
+                f"(do not change what they check):\n{cut(failure_text(failed), 3000)}"
+            ),
+        )
+        test_note = _answer(ctx, item, stats, state, [asked], counted=False)
+        if state.test_hashes == before:
+            break  # the test writer changed nothing: the coder gets the failure
+    return failed, last, test_note
+
+
+def _missing(last: SandboxResult, required: Sequence[str]) -> list[str]:
+    by_tc = last.results_by_tc()
+    return [
+        f"{tc} did not pass ({(by_tc.get(tc) or 'not run')})"
+        for tc in required
+        if by_tc.get(tc) is not TestResult.PASSED
+    ]
+
+
+def _gates_with_tests(
+    ctx: ImplContext, item: Slice, stats: SliceStats, state: _SliceState
+) -> tuple[GateReport, str, bool]:
+    """The code gates; the test writer answers when only tests are missing.
+
+    Returns the gates, its answer for the coder, and True when it changed the tests, so the steps
+    and the gates are worth running again before anybody is asked (spec 47 section 6.16).
+    """
+    gates = _gates(ctx, state)
+    if gates.passed:
+        return gates, "", False
+    stats.gate_failures += 1
+    ctx.team.log("code-gates", "\n".join(gates.problems))
+    if not _only_coverage(gates.problems) or state.test_fixes >= MAX_TEST_FIXES:
+        return gates, "", False
+    # spec 44 section 10.10: a test is missing, and only the test writer adds one
+    state.test_fixes += 1
+    asked = CoderQuestion(
+        test_id=item.test_ids[0],
+        question=(
+            "The coverage gate fails: "
+            + "; ".join(gates.problems)
+            + ". Add unit tests for the uncovered paths of the code as it is "
+            "(keep the existing test cases)."
+        ),
+    )
+    before = dict(state.test_hashes)
+    note = _answer(ctx, item, stats, state, [asked], counted=False)
+    return gates, note, state.test_hashes != before
+
+
 def _green(
     ctx: ImplContext,
     item: Slice,
@@ -859,66 +937,26 @@ def _green(
                 "sandbox", "coder", MessageType.FEEDBACK, None, f"{item.id}: " + "; ".join(problems)
             )
             continue
-        failed: SandboxResult | None = None
-        last: SandboxResult | None = None
-        test_note = ""
-        while True:
-            failed, last = None, None
-            for step in GREEN_STEPS:
-                last = run_step(ctx, step)
-                if not last.passed:
-                    failed = last
-                    break
-            if (
-                failed is None
-                or state.test_fixes >= MAX_TEST_FIXES
-                or not _only_in_tests(ctx, failed)
-            ):
+        failed, last, test_note = _green_steps(ctx, item, stats, state)
+        gates, note = None, ""
+        while failed is None and last is not None and not _missing(last, required):
+            gates, note, again = _gates_with_tests(ctx, item, stats, state)
+            if gates.passed:
+                return gates.advisories
+            if not again:
                 break
-            # spec 44 section 10.4: the errors are in the tests, which only the test writer edits
-            state.test_fixes += 1
-            before = dict(state.test_hashes)
-            asked = CoderQuestion(
-                test_id=item.test_ids[0],
-                question=(
-                    f"The {failed.step.value} step fails inside the test files, not in the code. "
-                    "Correct the test files so they compile and lint against the code as it is "
-                    f"(do not change what they check):\n{cut(failure_text(failed), 3000)}"
-                ),
-            )
-            test_note = _answer(ctx, item, stats, state, [asked], counted=False)
-            if state.test_hashes == before:
-                break  # the test writer changed nothing: the coder gets the failure
+            failed, last, test_note = _green_steps(ctx, item, stats, state)
         if failed is None and last is not None:
-            by_tc = last.results_by_tc()
-            missing = [tc for tc in required if by_tc.get(tc) is not TestResult.PASSED]
+            missing = _missing(last, required)
+            ctx.ledger.refused(Role.CODER.value)
             if missing:
-                ctx.ledger.refused(Role.CODER.value)
-                feedback = [f"{tc} did not pass ({(by_tc.get(tc) or 'not run')})" for tc in missing]
+                feedback = missing
                 state.gate_counts.clear()
             else:
-                gates = _gates(ctx, state)
-                if gates.passed:
-                    return gates.advisories
-                stats.gate_failures += 1
-                ctx.ledger.refused(Role.CODER.value)
-                team.log("code-gates", "\n".join(gates.problems))
+                assert gates is not None
                 feedback = ["The tests pass, but the code gates failed:", *gates.problems]
-                if _only_coverage(gates.problems) and state.test_fixes < MAX_TEST_FIXES:
-                    # spec 44 section 10.10: a test is missing, and only the test writer adds one
-                    state.test_fixes += 1
-                    asked = CoderQuestion(
-                        test_id=item.test_ids[0],
-                        question=(
-                            "The coverage gate fails: "
-                            + "; ".join(gates.problems)
-                            + ". Add unit tests for the uncovered paths of the code as it is "
-                            "(keep the existing test cases)."
-                        ),
-                    )
-                    note = _answer(ctx, item, stats, state, [asked], counted=False)
-                    if note:
-                        feedback.append(note)
+                if note:
+                    feedback.append(note)
                 state.gate_counts.append(len(gates.problems))
                 recent = state.gate_counts[-GATE_STALL:]
                 if len(recent) == GATE_STALL and recent[-1] >= recent[0]:
@@ -952,7 +990,12 @@ def _green(
 
 
 def _review(
-    ctx: ImplContext, item: Slice, system: str, diff: str, advisories: Sequence[str]
+    ctx: ImplContext,
+    item: Slice,
+    system: str,
+    diff: str,
+    advisories: Sequence[str],
+    later: Sequence[Slice] = (),
 ) -> CodeReview:
     for attempt in range(2):
         review = _call(
@@ -962,7 +1005,7 @@ def _review(
             partial(
                 review_code,
                 system=system,
-                brief=review_brief(ctx, item),
+                brief=review_brief(ctx, item, later),
                 diff=diff,
                 gates=tuple(advisories),
                 disputes=tuple(ctx.disputes),
@@ -975,6 +1018,21 @@ def _review(
     raise _Stop(f"{item.id}: the reviewer's answer could not be read twice")
 
 
+def _hand_over(
+    ctx: ImplContext, issues: list[CodeIssue], later: Sequence[Slice]
+) -> list[CodeIssue]:
+    """Keep the findings only a later slice can settle for that slice; returns the others."""
+    left = []
+    for issue in issues:
+        if may_wait(issue, ctx.checklists, {s.id for s in later}):
+            assert issue.later is not None
+            ctx.handed.setdefault(issue.later, []).append(issue_line(issue))
+            ctx.team.log("review-note", f"{issue.later} gets: {issue_line(issue)}")
+        else:
+            left.append(issue)
+    return left
+
+
 def _refactor(
     ctx: ImplContext,
     item: Slice,
@@ -982,8 +1040,12 @@ def _refactor(
     state: _SliceState,
     required: list[str],
     advisories: list[str],
+    later: Sequence[Slice] = (),
 ) -> None:
-    """Review rounds: blockers go back to the coder until a review has none (section 4.5)."""
+    """Review rounds: blockers go back to the coder until a review has none (section 4.5).
+
+    `later`: the slices still to be built, which a finding may wait for (spec 47 section 5.6).
+    """
     team = ctx.team
     system = reviewer_system(ctx.checklists, ctx.language)
     counts: list[int] = []
@@ -994,9 +1056,10 @@ def _refactor(
         now = snapshot(ctx.workspace, workspace_files(ctx.workspace))
         diff, paths = diff_text(state.before, now)
         stats.advise(advisories)
-        review = _review(ctx, item, system, diff, advisories)
+        review = _review(ctx, item, system, diff, advisories, later)
         team.log("review", review.model_dump_json(indent=2))
         issues, notes = normalise(review, ctx.checklists, ctx.profile, paths)
+        issues = _hand_over(ctx, issues, later)
         changed = [p for p in paths if round_no == 1 or last_seen.get(p) != now.get(p)]
         settled = settle(
             issues, ctx.checklists, first=round_no == 1, previous=previous, changed=changed
@@ -1051,6 +1114,8 @@ class ImplProgress(FrozenModel):
     green: dict[str, Any] = Field(default_factory=dict)
     # Spec 47 section 5.6: the ST cases that wait for a slice.
     waiting: dict[str, str] = Field(default_factory=dict)
+    # Spec 47 section 5.6: review findings by the slice that has to settle them.
+    handed: dict[str, list[str]] = Field(default_factory=dict)
 
 
 def progress_of(
@@ -1074,6 +1139,7 @@ def progress_of(
         smoke=ctx.smoke if ctx else False,
         green=dict(ctx.green) if ctx else {},
         waiting=dict(ctx.waiting) if ctx else {},
+        handed={k: list(v) for k, v in ctx.handed.items()} if ctx else {},
     )
 
 

@@ -70,8 +70,8 @@ def test_a_run_writes_its_ledger_and_the_report_sums_it(chain: ProjectStore) -> 
     rows = {(c.by, c.name): c for c in report.calls}
     assert rows["stage", "readiness"].calls == 1
     assert rows["stage", "plan"].calls == 1
-    assert rows["stage", "slices"].calls == 9  # test writer, coder and reviewer per slice
-    assert rows["slice", "SL-02"].calls == 3
+    assert rows["stage", "slices"].calls == 11  # test writer, coder and reviewer per slice
+    assert rows["slice", "SL-02"].calls == 5  # and the file scout for each writer
     assert rows["role", "e2e-writer"].calls == 1
     assert rows["role", "coder"].chars > 0 and rows["role", "coder"].tokens_in == 300
     assert report.stops == {}

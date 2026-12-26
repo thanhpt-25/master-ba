@@ -65,6 +65,7 @@ def test_a_done_run_writes_its_report(done: ProjectStore) -> None:
     assert [s.id for s in report.slices] == ["SL-01", "SL-02", "SL-03"]
     assert report.slices[0].green_attempts == 1
     assert set(report.tokens_by_role) == {
+        "file-scout",
         "design-reader",
         "architect",
         "test-writer",
