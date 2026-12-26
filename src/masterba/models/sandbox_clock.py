@@ -88,16 +88,16 @@ class SandboxClock:
         return dt.datetime.combine(day, MOVED_TO, tzinfo=tz).astimezone(dt.UTC)
 
 
-def faketime_env(start: dt.datetime) -> dict[str, str]:
-    """The variables that start the processes of a step at `start`; the clock then runs on.
+def faketime_env(start: dt.datetime, now: dt.datetime) -> dict[str, str]:
+    """The variables that move the clock of a step from `now`, the real time, to `start`.
 
-    `@` starts the clock at that time and lets it advance; monotonic clocks stay real so
-    timers, timeouts and the runners' durations are unchanged. TZ=UTC makes libfaketime read
-    FAKETIME as UTC (the images have no other local zone).
+    The distance is given, not the start (`@...`): a start begins again in every process, and a
+    test worker started after a failed case would be behind the system. Monotonic clocks stay
+    real, so timers, timeouts and the runners' durations are unchanged. TZ=UTC: the images have
+    no other local zone.
     """
-    stamp = start.astimezone(dt.UTC).strftime("%Y-%m-%d %H:%M:%S")
     return {
-        "FAKETIME": f"@{stamp}",
+        "FAKETIME": f"{round((start - now).total_seconds()):+d}",
         "FAKETIME_DONT_FAKE_MONOTONIC": "1",
         "LD_PRELOAD": FAKETIME_LIBRARY,
         "TZ": "UTC",

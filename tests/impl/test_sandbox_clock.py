@@ -46,7 +46,9 @@ def test_real_and_fixed_policies() -> None:
     assert SandboxClock().resolve(now) is None
     fixed = SandboxClock("2026-12-21T09:30:00+09:00").resolve(now)
     assert fixed == dt.datetime(2026, 12, 21, 0, 30, tzinfo=dt.UTC)
-    assert faketime_env(fixed)["FAKETIME"] == "@2026-12-21 00:30:00"
+    # the distance, the same in every process: a start (`@...`) begins again in each one
+    assert faketime_env(fixed, now)["FAKETIME"] == f"{round((fixed - now).total_seconds()):+d}"
+    assert faketime_env(now + dt.timedelta(hours=1), now)["FAKETIME"] == "+3600"
 
 
 @pytest.mark.parametrize("bad", ["sometimes", "2026-12-21T09:30:00", "not-a-time"])
