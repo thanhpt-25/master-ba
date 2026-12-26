@@ -647,3 +647,98 @@ def test_an_it_case_named_only_in_a_unit_test_is_sent_back(chain: ProjectStore) 
     assert result.status is TeamRunStatus.DONE, result.escalations
     back = models.fakes["light"].calls[1].user
     assert "TC-IT-0002 is an integration case" in back
+
+
+# --- the end-to-end writer reads before it writes (section 6.18)
+
+MAIN = "backend/src/main.ts"
+
+
+def needs(*paths: str) -> FileChanges:
+    return FileChanges(files=[], needs=list(paths), note="I need to see the format.")
+
+
+def with_format() -> FileChanges:
+    file = st_file("signin", "TC-ST-0001").files[0]
+    text = file.content + "\n// YYYY/MM/DD\n"
+    return FileChanges(files=[file.model_copy(update={"content": text})])
+
+
+def test_the_e2e_writer_gets_the_files_it_asks_for(chain: ProjectStore) -> None:
+    """RUN-0005 SL-15: it asked for the screens, nobody read it, and it guessed a date format."""
+    models = happy_models()
+    models.fakes["scout"] = Scout(FilePicks(files=["compose.yaml"]))
+    models.fakes["strong"].responses = [with_screen(), *[OK] * 4]
+    models.fakes["light"].responses = [
+        slice_tests(1),
+        smoke(),
+        needs(MAIN),
+        st_file("signin", "TC-ST-0001"),
+        needs("backend/package.json"),
+        with_format(),
+        slice_tests(2),
+        st_file("reset", "TC-ST-0002"),
+        slice_tests(3, "order-history"),
+        st_file("orders", "TC-ST-0004"),
+        st_file("rest", "TC-ST-0003"),
+    ]
+    sandbox = screen_sandbox()
+    sandbox.add_probe(
+        run(IT, passed=READY_IT),
+        run(ST, passed=[SMOKE_ID]),
+        causes(ST, {"TC-ST-0001": "wrong format"}),
+        run(ST, passed=["TC-ST-0001"]),
+    )
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    briefs = [c.user for c in models.fakes["light"].calls]
+    scouted = models.fakes["scout"].calls[0].user
+    assert "TC-ST-0001" in scouted and "end-to-end tests of SL-01" in scouted
+    assert '<file path="compose.yaml">' in briefs[2] and '<file path="compose.yaml">' in briefs[3]
+    assert f'<file path="{MAIN}">' not in briefs[2] and f'<file path="{MAIN}">' in briefs[3]
+    assert "was sent back" not in briefs[3] and "were sent back" not in briefs[3]
+    # what it asked for stays; the judging call may ask too
+    assert f'<file path="{MAIN}">' in briefs[4] and "Their tests are in e2e/tests/" in briefs[4]
+    assert '<file path="backend/package.json">' in briefs[5]
+    assert len(models.fakes["std"].calls) == 3  # the coder paid for none of it
+
+
+def test_a_second_fault_of_a_test_is_read_by_its_writer_first(chain: ProjectStore) -> None:
+    models = happy_models()
+    models.fakes["strong"].responses = [with_screen(), *[OK] * 4]
+    models.fakes["std"].responses = [
+        code_for(1),
+        code_for(1),
+        code_for(2),
+        code_for(3, "order-history"),
+    ]
+    models.fakes["light"].responses = [
+        slice_tests(1),
+        smoke(),
+        st_file("signin", "TC-ST-0001"),
+        KEEP,
+        with_format(),
+        slice_tests(2),
+        st_file("reset", "TC-ST-0002"),
+        slice_tests(3, "order-history"),
+        st_file("orders", "TC-ST-0004"),
+        st_file("rest", "TC-ST-0003"),
+    ]
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1), *green(1))
+    sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3))
+    sandbox.add(*[run(SandboxStep.TYPECHECK)] * 5)
+    sandbox.add(run(IT, passed=IT_IDS), run(ST, passed=[*ST_IDS, SMOKE_ID]))
+    sandbox.add_probe(
+        run(IT, passed=READY_IT),
+        run(ST, passed=[SMOKE_ID]),
+        causes(ST, {"TC-ST-0001": "Expected: 200, Received: 500"}),
+        causes(ST, {"TC-ST-0001": "expected 1 row, got 0"}),
+        run(ST, passed=["TC-ST-0001"]),
+    )
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert "got 0" in models.fakes["light"].calls[4].user
+    assert len(models.fakes["std"].calls) == 4  # one fix for the first failure only
+    assert '<file path="e2e/tests/signin.e2e.ts">' in models.fakes["std"].calls[1].user

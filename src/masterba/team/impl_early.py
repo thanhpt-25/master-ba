@@ -16,7 +16,7 @@ from masterba.impl.docker_sandbox import SandboxUnavailableError, unset_settings
 from masterba.impl.paths import layer_of
 from masterba.impl.sandbox import SandboxStep, cut, tc_ids_in
 from masterba.impl.test_accounts import refused
-from masterba.impl.workspace import workspace_files
+from masterba.impl.workspace import tests_naming, workspace_files
 from masterba.models import Layer, Slice
 from masterba.models.enums import Level, TestResult
 from masterba.team.impl_briefs import (
@@ -26,6 +26,7 @@ from masterba.team.impl_briefs import (
     _test_layer,
     early_e2e_brief,
     level_ids,
+    pick_brief,
 )
 from masterba.team.impl_context import ImplContext, SliceStats
 from masterba.team.impl_loop import (
@@ -112,6 +113,8 @@ def _failing(
     text = failure_text(result)
     ctx.team.log(f"early-{step.value}", text)
     head = f"These cases do not pass in the {step.value} step: {', '.join(left)}\n"
+    if held := [p for p in _test_layer(ctx) if tests_naming(ctx.workspace, [p]) & set(left)]:
+        head += f"Their tests are in {', '.join(held)}\n"  # spec 47 6.18: the briefs show them
     return left, head + cut(text, _FAILURE_CHARS), _case_messages(result, left)
 
 
@@ -141,7 +144,8 @@ def _to_writer(
         work.state,
         asked,
         sorted({*_named_in(ctx), *cases}),
-        brief=early_e2e_brief(ctx, cases, [work.item]),
+        make=partial(early_e2e_brief, ctx, cases, [work.item]),
+        slice_id=work.item.id,
     )
 
 
@@ -211,9 +215,17 @@ def _prove(
 def _write(ctx: ImplContext, work: _Work, ids: Sequence[str]) -> None:
     """The e2e writer writes these cases; its files must compile."""
     first: list[str] = []
+    title = f"write the end-to-end tests of {work.item.id} {work.item.title}"
+    pick = partial(pick_brief, ctx, title, ids, ())
     for _ in range(2):
         _write_e2e(
-            ctx, SystemStats(), ids, first, brief=lambda: early_e2e_brief(ctx, ids, [work.item])
+            ctx,
+            SystemStats(),
+            ids,
+            first,
+            partial(early_e2e_brief, ctx, ids, [work.item]),
+            pick if not first and SMOKE_ID not in ids else None,
+            work.item.id,
         )
         check = run_step(ctx, SandboxStep.TYPECHECK)
         if not _only_in_tests(ctx, check):
@@ -242,7 +254,7 @@ def _early_st(
             work.state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
             ctx.team.log("early-undone", str(stop))
             return list(ids)
-    return _prove(ctx, work, SandboxStep.TEST_ST, ids, asks=1, fixes=ST_FIXES)[0]
+    return _prove(ctx, work, SandboxStep.TEST_ST, ids, asks=ST_FIXES, fixes=ST_FIXES)[0]
 
 
 def _leave(work: _Work, left: Sequence[str]) -> None:

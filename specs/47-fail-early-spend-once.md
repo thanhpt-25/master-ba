@@ -132,7 +132,7 @@ Findings of RUN-0025 on a copy (2026-12-25), the first full ST after its DR: 1 o
 
 ### 5.4 ST cases when their slices are done
 
-After the smoke case, an ST case is written and run as soon as it is ready, by the rule of 5.2. The writer gets only these cases, the helpers and the screens of the slices they verify. A failure goes to the e2e writer once and to the coder at most twice, and is then left to the system step.
+After the smoke case, an ST case is written and run as soon as it is ready, by the rule of 5.2. The writer gets only these cases, the helpers and the screens of the slices they verify. A failure goes to the e2e writer first and then to the coder, at most twice each, and is then left to the system step (section 6.18).
 
 ### 5.5 An IT case has an integration test
 
@@ -365,6 +365,17 @@ Finding of the car booking project (RUN-0005, 2026-12-26). SL-14, the booking it
 - **A form error in new tests** (a case without a test, an integration case in the wrong place) is corrected with the tests it wrote, without the files it asked for before. After a run of the tests the files stay, because the cause may be in them.
 - **A test file that existed before the slice may be changed for the slice** although it names no case of it: SL-14 changed what a screen hands over, so the test of that screen had to change. Only a new test file has to name a case of the slice.
 - **The settings of the application are in the brief of integration tests**: each name the code reads, the file that reads it, and the value an existing integration test gives it, without values of secrets. In SL-14 the test writer guessed the format of the fixed clock and signed in with the account of the scaffold instead of the first administrator of the design.
+
+### 6.18 The end-to-end writer reads before it writes
+
+Finding of the car booking project (RUN-0005, 2026-12-26). SL-15 used 905,063 tokens in 20 calls. No fault of the application was found: the end-to-end writer guessed a date format wrong twice, ISO 8601 for the API and `YYYY-MM-DD` for a filter of a list, where the application takes `YYYY/MM/DD`. In its first answer it had asked for the screens in `needs`; in the early step nobody read that field, and the answer counted as cases without a test. It then wrote the tests with the note that the screens "were not shown, so these points are assumptions". The second wrong format came after its only turn, so the coder paid two calls of 77,000 tokens for a fault that was not in the code.
+
+- **The writer of early ST cases may ask for files**, when it writes and when it judges a failure, by the rules of 6.4. What it asked for stays in its briefs for the slice.
+- **The scout picks files before it writes the cases** (6.5): the screens the cases go through, those that create their data included, and existing tests that prepare the same data. The smoke case is written without it.
+- The prompt says that a format is read in the code or in a test that passes, never assumed.
+- **Each new failure is read by the writer first.** It has as many turns as the coder, because after a correction another case can fail for another fault of the test.
+- The failure names the test files that hold the failing cases, so the brief of the coder shows them.
+- **Coverage that tests do not raise goes to the coder.** The first time, the test writer adds tests, as before. When the coverage of the same files has not risen after that, the uncovered code is not reached by what the tests call; only the coder can change it. In SL-15 the test writer was called three times (about 110,000 tokens) for a wrapper only the coder could remove.
 
 ## 7. The harness is tested without paid runs (PR 47.5)
 

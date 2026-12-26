@@ -56,6 +56,7 @@ from masterba.models import Layer, Slice
 from masterba.models.enums import Level, TestResult
 from masterba.team.impl_briefs import (
     SMOKE_ID,
+    Brief,
     _e2e_files,
     _failing_files,
     _owners,
@@ -458,9 +459,14 @@ def _write_e2e(
     stats: SystemStats,
     st_ids: Sequence[str],
     first: Sequence[str] = (),
-    brief: Callable[[], str] | None = None,
+    make: Callable[[Sequence[str]], Brief] | None = None,
+    pick: Callable[[Collection[str]], str] | None = None,
+    slice_id: str = "system",
 ) -> list[str]:
-    """Run the end-to-end writer until every ST case has a Playwright test."""
+    """Run the end-to-end writer until every ST case has a Playwright test.
+
+    `make` builds the brief for some cases; the writer may then ask for files, which stay in its
+    briefs under `slice_id`, and `pick` is the brief of the file scout (spec 47 section 6.18)."""
     team = ctx.team
     feedback: list[str] = list(first)
     written: list[str] = []
@@ -470,22 +476,26 @@ def _write_e2e(
         if upgraded and "e2e-writer" not in stats.upgraded:
             stats.upgraded.append("e2e-writer")
             team.emit(f"{team.run_id} system: e2e writer moved to the strong tier")
-        changes = _call(
-            ctx,
-            Role.E2E_WRITER,
-            upgraded,
-            partial(
-                write_e2e_tests,
-                brief=brief() if brief else e2e_brief(ctx),
-                feedback=tuple(feedback),
-                conventions=ctx.conventions,
-            ),
-        )
+        write = partial(write_e2e_tests, feedback=tuple(feedback), conventions=ctx.conventions)
+        problems: list[str] = []
+        if make is None:
+            changes = _call(ctx, Role.E2E_WRITER, upgraded, partial(write, brief=e2e_brief(ctx)))
+        else:
+            changes, problems = _call_with_files(
+                ctx,
+                Role.E2E_WRITER,
+                upgraded,
+                make,
+                lambda llm, text, write=write: write(llm, brief=text),  # type: ignore[misc]
+                slice_id,
+                pick if attempt == 1 else None,
+            )
         if changes is None:
             feedback = [unread(ctx, Role.E2E_WRITER)]
             continue
         team.log("e2e-writer-files", changes.model_dump_json(indent=2))
-        problems = [*_put_off(ctx, changes, st_ids), *_e2e_problems(ctx, changes)]
+        if not problems:
+            problems = [*_put_off(ctx, changes, st_ids), *_e2e_problems(ctx, changes)]
         if not problems:
             touched, problems = _apply_e2e(ctx, changes)
             written = list(dict.fromkeys([*written, *touched]))
@@ -557,7 +567,8 @@ def _answer(
     st_ids: Sequence[str],
     it_ids: Sequence[str] = (),
     extra: Sequence[str] = (),
-    brief: str | None = None,
+    make: Callable[[Sequence[str]], Brief] | None = None,
+    slice_id: str = "system",
 ) -> str:
     """ST questions go to the e2e writer, those on `it_ids` to the test writer (10.8); unit cases
     are fixed, except while a finding of the reviewer is worked on (spec 47 section 6.12)."""
@@ -586,12 +597,14 @@ def _answer(
     )
     note = ""
     for refused in (False, True):  # a refused change is sent back once (spec 47 section 6.6)
-        answer, problems = _ask_e2e(ctx, stats, [q.test_id for q in asked], ask, brief, note)
+        answer, problems = _ask_e2e(
+            ctx, stats, [q.test_id for q in asked], ask, make, note, slice_id
+        )
         if answer is None:
             return " ".join([*notes, "The e2e writer could not answer; make the tests pass."])
         team.log("e2e-writer-answer", answer.model_dump_json(indent=2))
         note = answer.note.strip() or "(no explanation)"
-        if brief is not None:
+        if make is not None:
             _put_off(ctx, answer, [q.test_id for q in asked])
             st_ids = [tc for tc in st_ids if tc not in ctx.waiting]
         problems = problems or _take_e2e(ctx, stats, answer, st_ids)
@@ -599,7 +612,7 @@ def _answer(
             break
         team.post("sandbox", "e2e-writer", MessageType.FEEDBACK, None, "; ".join(problems))
         ctx.ledger.refused(Role.E2E_WRITER.value)
-        if refused or brief is not None:
+        if refused or make is not None:
             return " ".join(
                 [*notes, f"Answer of the e2e writer: {note} (its change of the tests was refused)"]
             )
@@ -614,12 +627,20 @@ def _ask_e2e(
     stats: SystemStats,
     cases: Sequence[str],
     ask: Callable[..., LLMResult[FileChanges]],
-    brief: str | None,
+    early: Callable[[Sequence[str]], Brief] | None,
     refusal: str,
+    slice_id: str,
 ) -> tuple[FileChanges | None, list[str]]:
-    """The e2e writer's answer; without a `brief` of the caller it may ask for files."""
-    if brief is not None:
-        return _call(ctx, Role.E2E_WRITER, False, partial(ask, brief=brief)), []
+    """The e2e writer's answer; it may ask for files. `early`: the brief of the early step."""
+    if early is not None:
+        return _call_with_files(
+            ctx,
+            Role.E2E_WRITER,
+            False,
+            early,
+            lambda llm, text: ask(llm, brief=text),
+            slice_id,
+        )
     digest = stats.digest(cases)
 
     def answer(llm: LLM, text: str) -> LLMResult[FileChanges]:
