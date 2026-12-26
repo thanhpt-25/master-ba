@@ -46,7 +46,7 @@ from masterba.impl.decision import (
     settleable,
 )
 from masterba.impl.design_scope import design_scope
-from masterba.impl.env_names import complete_example
+from masterba.impl.env_names import complete_example, complete_readme
 from masterba.impl.index import assign_code_units
 from masterba.impl.ledger import RunLedger
 from masterba.impl.paths import protected
@@ -370,7 +370,7 @@ def _checked_change(store: ProjectStore, dr_id: str, *, stopped: bool = False) -
             f"{dr_id} adds items no slice covers ({', '.join(change.uncovered)}); "
             "the architect does not re-plan yet"
         )
-    if not change.affected and not stopped:
+    if change.nothing and not stopped:
         raise NothingToRerunError(f"{dr_id} changed no design item or test case of the code")
     return change
 
@@ -1080,6 +1080,7 @@ def run_impl(
         if system_done:  # spec 49 section 4: the system starts with what its README says
             sources = [p for p in workspace_files(workspace) if is_production(profile, p)]
             complete_example(workspace, sources)
+            complete_readme(workspace, sources)
             write_migration(context, system)  # spec 50 section 3
         save(progress_of(done, stats, system.progress(), system_done, context))
         if system_done:

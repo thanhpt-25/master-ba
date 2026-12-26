@@ -4,7 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from masterba.impl.env_names import HEADING, complete_example, settings_in_tests, settings_read
+from masterba.impl.env_names import (
+    HEADING,
+    complete_example,
+    complete_readme,
+    settings_in_tests,
+    settings_read,
+)
 from masterba.impl.stack import STACKS_DIR
 
 STACKS = ["nestjs-react", "fastapi-react"]
@@ -94,3 +100,20 @@ def test_the_settings_show_what_a_test_gives_them_but_no_secret(tmp_path: Path) 
         f"- INITIAL_ADMIN_PASSWORD: read by {seed}; {spec} gives a secret",
         f"- SYSTEM_FIXED_NOW: read by {clock}; {spec} gives `2027/01/10 09:00:00`",
     ]
+
+
+@pytest.mark.parametrize("stack", STACKS)
+def test_the_readme_names_the_first_accounts_of_the_design(stack: str, tmp_path: Path) -> None:
+    scaffold = (STACKS_DIR / stack / "scaffold" / "README.md").read_text(encoding="utf-8")
+    write(tmp_path, "README.md", scaffold)
+    code = [write(tmp_path, "a.ts", "process.env.ADMIN_LOGIN_ID; process.env.ADMIN_PASSWORD")]
+    assert complete_readme(tmp_path, code) == []
+    assert (tmp_path / "README.md").read_text(encoding="utf-8") == scaffold
+    code.append(write(tmp_path, "b.ts", "process.env.FIRST_LOGIN_ID; process.env.FIRST_PASSWORD"))
+    assert complete_readme(tmp_path, code) == ["FIRST"]
+    text = (tmp_path / "README.md").read_text(encoding="utf-8")
+    assert "http://localhost:5173" in text and "- 画面は役割" in text
+    assert text.index("`FIRST_LOGIN_ID`") < text.index("`ADMIN_LOGIN_ID`")
+    assert "`ADMIN_PASSWORD` でログインします" not in text
+    complete_readme(tmp_path, code)
+    assert (tmp_path / "README.md").read_text(encoding="utf-8") == text

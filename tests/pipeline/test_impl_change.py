@@ -564,3 +564,90 @@ def test_a_second_stall_after_the_re_plan_stops_with_no_progress(chain: ProjectS
     assert result.escalations[-1].startswith("SL-04: still not green")
     summary = impl_summary(result)
     assert summary["stop_reason"] == "no_progress" and "re-plan" in summary["advice"]
+
+
+BASIC, SRS = "DOC-BASIC_DESIGN-0001", "DOC-SRS-0001"
+
+
+def add_case(store: ProjectStore, level: str, verifies: str) -> str:
+    """A new version of the specification of `level` with one more case, copied from the first."""
+    doc_id = f"DOC-TEST_{level}-0001"
+    number = len(get_document(store, doc_id)[1].items) + 1
+    test_id = f"TC-{level}-{number:04d}"
+
+    def edit(content: TestSpecContent) -> TestSpecContent:
+        new = content.items[0].model_copy(
+            update={
+                "item_id": f"{doc_id}#item.{number}",
+                "test_id": test_id,
+                "verifies": [verifies],
+            }
+        )
+        return content.model_copy(update={"items": [*content.items, new]})
+
+    new_version(store, doc_id, edit)
+    return test_id
+
+
+def test_an_added_it_case_joins_the_slice_that_builds_what_it_verifies(
+    chain: ProjectStore,
+) -> None:
+    """Car booking: a case on an entity of the Basic Design, which no slice names itself."""
+    first_run(chain)
+    case = add_case(chain, "IT", f"{BASIC}#item.3")  # built by detail item 3, in SL-02
+    propagated_dr(chain)
+    plan = plan_dr(chain, "DR-0001")
+    assert plan.affected == ("SL-02",) and plan.uncovered == ()
+    assert case in plan.changed_tests
+    assert next(s for s in plan.plan.slices if s.id == "SL-02").test_ids[-1] == case
+
+
+def test_an_added_case_nothing_builds_is_still_uncovered(chain: ProjectStore) -> None:
+    first_run(chain)
+    case = add_case(chain, "IT", f"{BASIC}#item.4")  # its only detail item was left out
+    propagated_dr(chain)
+    plan = plan_dr(chain, "DR-0001")
+    assert plan.affected == () and plan.uncovered == (case,)
+
+
+def test_added_design_items_join_the_slice_of_the_same_function(chain: ProjectStore) -> None:
+    first_run(chain)
+
+    def detail(content: DetailDesignContent) -> DetailDesignContent:
+        new = content.items[2].model_copy(update={"item_id": d(6)})  # refines basic item 3
+        return content.model_copy(update={"items": [*content.items, new]})
+
+    new_version(chain, DETAIL, detail)
+    propagated_dr(chain)
+    plan = plan_dr(chain, "DR-0001")
+    assert plan.affected == ("SL-02",) and plan.uncovered == ()
+    assert next(s for s in plan.plan.slices if s.id == "SL-02").design_refs == [d(3), d(6)]
+
+
+def test_an_added_st_case_belongs_to_no_slice_and_runs_end_to_end(chain: ProjectStore) -> None:
+    """A DR that only adds an ST case runs the system step alone."""
+    first_run(chain)
+    case = add_case(chain, "ST", f"{SRS}#item.2")
+    propagated_dr(chain)
+    plan = plan_dr(chain, "DR-0001")
+    assert plan.affected == () and plan.uncovered == () and plan.added_system == {case}
+    assert not any(case in s.test_ids for s in plan.plan.slices)
+
+    ids = [f"TC-ST-000{n}" for n in range(1, 6)]
+    wrote = FileChanges(
+        files=[
+            FileWrite(path="e2e/tests/added.e2e.ts", content=f"test('{case} works', () => {{}});")
+        ]
+    )
+    models = Models(strong=[OK, OK], std=[], light=[wrote])
+    sandbox = FakeSandbox()
+    sandbox.add(*green(1, 2, 3), *green(1, 2, 3))
+    sandbox.add(
+        run(SandboxStep.TEST_IT, passed=[f"TC-IT-000{n}" for n in range(1, 6)]),
+        run(SandboxStep.TEST_ST, passed=ids),
+    )
+    result = run_impl(chain, models.picker(), sandbox, from_dr="DR-0001")
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert case in models.fakes["light"].calls[0].user
+    with pytest.raises(NothingToRerunError):
+        run_impl(chain, models.picker(), FakeSandbox(), from_dr="DR-0001")

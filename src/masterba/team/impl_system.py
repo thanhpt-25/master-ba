@@ -1094,6 +1094,8 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
         start = run_step(ctx, SandboxStep.TYPECHECK)
         broken = not start.passed and start.result_error is None
         state.compiles = not broken
+        if ut_ids and not ctx.results:  # a DR that only adds ST cases built no slice (44 10.1)
+            run_step(ctx, SandboxStep.TEST_UNIT)
         failing, feedback = _run(ctx, stats, it_ids, st_ids)
         _start_gain(ctx, stats, state, ut_ids)
         if broken:  # spec 44 10.26: the first feedback is the compile error

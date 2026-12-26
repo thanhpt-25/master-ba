@@ -56,6 +56,7 @@ Limits: the check runs where the readiness review runs, so not for a DR on finis
 - `compose.yaml` passes the whole `.env` to the backend (`env_file`); the values it sets itself win.
 - When the system step ends with every case passing, code reads the names of the settings from the production files and adds those `.env.example` does not list, below one heading: `NAME=` when a read has no default, `# NAME=` when all have one. No value is written, and the names compose sets are left out.
 - The README says that every empty line of `.env` has to be filled, that screens belong to roles, and that the passwords of accounts created at start are in `.env.example`.
+- When the code reads the login id and password of an account the design creates at start (`<NAME>_LOGIN_ID` and `<NAME>_PASSWORD`, other than the scaffold's `ADMIN`), the same step names these accounts first in the README, and says that the scaffold's account may have no role. Finding of the car booking project (RUN-0005, 2026-12-26): the README named only `ADMIN_LOGIN_ID`, whose account can open no screen; the real first administrator was `INITIAL_ADMIN_LOGIN_ID`.
 
 Not here: migrations instead of `synchronize`, and a screen for the administration of accounts when the design has none.
 

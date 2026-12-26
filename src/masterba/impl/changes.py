@@ -6,6 +6,7 @@ is asked.
 """
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -15,8 +16,9 @@ from pydantic import Field
 from masterba.diff import Classification, diff_documents
 from masterba.diff.changes import ChangeType
 from masterba.impl.workspace import code_dir
-from masterba.models import BasicDesignItem, DetailDesignItem, SlicePlan, TestSpecContent
+from masterba.models import BasicDesignItem, DetailDesignItem, Slice, SlicePlan, TestSpecContent
 from masterba.models.base import FrozenModel
+from masterba.models.enums import ItemStatus, Level
 from masterba.models.ids import RunId
 from masterba.trace_store import ProjectStore, document_versions, get_document
 
@@ -25,6 +27,7 @@ SLICE_PLAN_FILE = "slice-plan.json"
 IGNORED = frozenset({Classification.RESULT_ONLY, Classification.REWORDED_ONLY})
 NOTE_LIMIT = 400
 MAX_NOTES = 8
+MAX_LINKS = 3  # SRS item -> Basic Design item -> Detail Design item, and one to spare
 
 
 class Baseline(FrozenModel):
@@ -82,6 +85,10 @@ class ChangeSet:
     added_cases: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # added detail items: reference -> the items they refine
     added_refines: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # added ST cases: they run end to end and belong to no slice
+    added_system: frozenset[str] = frozenset()
+    # active design item -> the items it realizes or refines, in the latest versions
+    links: dict[str, tuple[str, ...]] = field(default_factory=dict)
     notes: dict[str, list[str]] = field(default_factory=dict)
 
 
@@ -95,6 +102,12 @@ class ChangePlan:
     uncovered: tuple[str, ...]
     changed_tests: frozenset[str]
     notes: dict[str, list[str]]
+    added_system: frozenset[str] = frozenset()
+
+    @property
+    def nothing(self) -> bool:
+        """No slice to build again and no new ST case to run."""
+        return not self.affected and not self.added_system
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -102,12 +115,38 @@ class ChangePlan:
             "affected": list(self.affected),
             "uncovered": list(self.uncovered),
             "changed_tests": sorted(self.changed_tests),
+            "added_system": sorted(self.added_system),
         }
 
 
 def _short(value: object) -> str:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
     return text if len(text) <= NOTE_LIMIT else text[: NOTE_LIMIT - 1] + "…"
+
+
+def _links(store: ProjectStore, doc_id: str) -> dict[str, tuple[str, ...]]:
+    """Each active design item of the latest version to what it realizes or refines."""
+    if not document_versions(store, doc_id):
+        return {}
+    _, content = get_document(store, doc_id)
+    found: dict[str, tuple[str, ...]] = {}
+    for item in content.items:
+        if isinstance(item, BasicDesignItem) and item.status is ItemStatus.ACTIVE:
+            found[item.item_id] = tuple(item.realizes)
+        elif isinstance(item, DetailDesignItem) and item.status is ItemStatus.ACTIVE:
+            found[item.item_id] = tuple(item.refines)
+    return found
+
+
+def _below(links: dict[str, tuple[str, ...]], refs: Iterable[str]) -> set[str]:
+    """`refs` and the design items that realize or refine them, at most MAX_LINKS away."""
+    found = set(refs)
+    for _ in range(MAX_LINKS):
+        more = {item for item, above in links.items() if found & set(above)} - found
+        if not more:
+            break
+        found |= more
+    return found
 
 
 def change_set(
@@ -119,8 +158,11 @@ def change_set(
     changed_tests: set[str] = set()
     added_cases: dict[str, tuple[str, ...]] = {}
     added_refines: dict[str, tuple[str, ...]] = {}
+    added_system: set[str] = set()
+    links: dict[str, tuple[str, ...]] = {}
     notes: dict[str, list[str]] = {}
     for doc_id in doc_ids:
+        links.update(_links(store, doc_id))
         old_version = upstream.get(doc_id)
         versions = document_versions(store, doc_id)
         if old_version is None or not versions or versions[-1] == old_version:
@@ -129,12 +171,15 @@ def change_set(
         _, new = get_document(store, doc_id)
         test_ids: dict[str, str] = {}
         verifies: dict[str, tuple[str, ...]] = {}
+        system: set[str] = set()
         refines: dict[str, tuple[str, ...]] = {}
         for payload in (old, new):
             if isinstance(payload, TestSpecContent):
                 for case in payload.items:
                     test_ids[case.item_id] = case.test_id
                     verifies[case.item_id] = tuple(case.verifies)
+                    if case.level is Level.ST:
+                        system.add(case.item_id)
             else:
                 for item in payload.items:
                     if isinstance(item, BasicDesignItem | DetailDesignItem):
@@ -145,7 +190,9 @@ def change_set(
             ref = change.item_id
             if change.change_type is ChangeType.ADDED:
                 added.add(ref)
-                if ref in test_ids:
+                if ref in system:
+                    added_system.add(test_ids[ref])
+                elif ref in test_ids:
                     added_cases[test_ids[ref]] = verifies.get(ref, ())
                 else:
                     added_refines[ref] = refines.get(ref, ())
@@ -165,6 +212,8 @@ def change_set(
         frozenset(changed_tests),
         added_cases,
         added_refines,
+        frozenset(added_system),
+        links,
         notes,
     )
 
@@ -178,15 +227,25 @@ def plan_change(dr_id: str, plan: SlicePlan, changes: ChangeSet) -> ChangePlan:
     for item in slices:
         if set(item.design_refs) & changes.changed or set(item.test_ids) & changes.changed_tests:
             affected.add(item.id)
+
+    def taker(refs: tuple[str, ...], ref: str = "") -> Slice | None:
+        """The slice that holds one of `refs`, else the last (affected) one below them."""
+        direct = next((s for s in slices if set(s.design_refs) & set(refs)), None)
+        if direct is not None:
+            return direct
+        below = _below(changes.links, {*refs, ref} - {""})
+        reached = [s for s in slices if set(s.design_refs) & below]
+        return next(iter([s for s in reached if s.id in affected][-1:] or reached[-1:]), None)
+
     for ref, refined in sorted(changes.added_refines.items()):
-        owner = next((s for s in slices if set(s.design_refs) & set(refined)), None)
+        owner = taker(refined, ref)
         if owner is None:
             uncovered.append(ref)
             continue
         owner.design_refs.append(ref)
         affected.add(owner.id)
     for test_id, verified in sorted(changes.added_cases.items()):
-        owner = next((s for s in slices if set(s.design_refs) & set(verified)), None)
+        owner = taker(verified)
         if owner is None:
             uncovered.append(test_id)
             continue
@@ -200,6 +259,7 @@ def plan_change(dr_id: str, plan: SlicePlan, changes: ChangeSet) -> ChangePlan:
         refreshed,
         tuple(i for i in order if i in affected),
         tuple(uncovered),
-        frozenset(tests),
+        frozenset(tests | changes.added_system),
         changes.notes,
+        changes.added_system,
     )

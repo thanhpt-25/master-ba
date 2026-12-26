@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from implhelpers import run
 from masterba.impl.sandbox import CaseOutcome, SandboxResult, SandboxStep
 from masterba.impl.stack import STACKS_DIR, load_profile
@@ -120,3 +122,18 @@ def test_ansi_codes_do_not_hide_a_load_failure() -> None:
     ids = {FILES[0]: {"TC-UT-0001"}}
     assert red_problems(NEST, broken, ["TC-UT-0001"], FILES, ids) == []
     assert "error TS2554" in failure_text(broken) and "\x1b" not in failure_text(broken)
+
+
+def test_a_repeated_message_does_not_hide_why_a_run_failed_with_every_test_passed() -> None:
+    cause = "torn down. From test/it/clock.it-spec.ts."
+    retry = "[Nest] 34 ERROR Unable to connect to the database. Retrying ({n})... reading 'Pool'"
+    stdout = "\n".join(
+        [cause, *(retry.format(n=n) + "\n" + "    at frame" * 60 for n in range(24))]
+    )
+    case = CaseOutcome(name="TC-IT-0001 works", classname="it", result=TestResult.PASSED)
+    result = SandboxResult(SandboxStep.TEST_IT, 1, (case,), stdout=stdout)
+    text = failure_text(result)
+    assert cause in text and text.count("Retrying") == 1
+    assert "Every test that ran passed" in text
+    red = replace(result, cases=(replace(case, result=TestResult.FAILED),))
+    assert failure_text(red).count("Retrying") > 1  # the output of a failed case stays as it is

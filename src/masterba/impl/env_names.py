@@ -88,3 +88,46 @@ def complete_example(workspace: Path, files: Iterable[str]) -> list[str]:
     head = [] if HEADING in text else ["", HEADING]
     path.write_text("\n".join([text.rstrip("\n"), *head, *lines]) + "\n", encoding="utf-8")
     return list(missing)
+
+
+README = "README.md"
+# The part of the scaffold's README that says who signs in: up to the first list item.
+_SIGN_IN = re.compile(
+    r"^ブラウザで (http\S+) を開き、.*?(?=^- 画面は役割)", re.MULTILINE | re.DOTALL
+)
+_SCAFFOLD_ACCOUNT = "ADMIN"
+
+
+def complete_readme(workspace: Path, files: Iterable[str]) -> list[str]:
+    """Name the accounts the design creates at start in the README; returns their prefixes.
+
+    The scaffold's own account may have no role of the design (spec 49 section 4).
+    """
+    path = workspace / README
+    names = settings_read(workspace, files)
+    prefixes = [n.removesuffix("_LOGIN_ID") for n in names if n.endswith("_LOGIN_ID")]
+    own = [p for p in prefixes if p != _SCAFFOLD_ACCOUNT and f"{p}_PASSWORD" in names]
+    if not own or not path.is_file():
+        return []
+    rows = [(p, "設計書の役割を持つ、起動時に作られるアカウント") for p in own]
+    if _SCAFFOLD_ACCOUNT in prefixes:
+        rows.append(
+            (
+                _SCAFFOLD_ACCOUNT,
+                "基盤のアカウント。設計書の役割がなく、業務の画面を開けないことがあります",
+            )
+        )
+    table = "\n".join(f"| `{p}_LOGIN_ID` | `{p}_PASSWORD` | {note} |" for p, note in rows)
+    text = path.read_text(encoding="utf-8")
+    done = _SIGN_IN.sub(
+        lambda m: (
+            f"ブラウザで {m.group(1)} を開き、次の表の上にあるアカウントで"
+            "ログインします。値は `.env` に設定したものです。\n\n"
+            f"| ログイン ID | パスワード | アカウント |\n|---|---|---|\n{table}\n\n"
+        ),
+        text,
+        count=1,
+    )
+    if done != text:
+        path.write_text(done, encoding="utf-8")
+    return own

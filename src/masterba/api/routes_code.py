@@ -217,7 +217,7 @@ def run_impl_stage(
         if change.uncovered:
             items = ", ".join(change.uncovered)
             raise HTTPException(status_code=400, detail=f"adds items no slice covers: {items}")
-        if not change.affected:
+        if change.nothing:
             raise HTTPException(status_code=400, detail="nothing to re-run")
     elif not body.resume:
         try:  # refused at once rather than as a failed job
@@ -251,7 +251,7 @@ def code_changes(store: Store) -> list[dict[str, Any]]:
             change = plan_dr(store, dr.id)
         except InvalidDocumentError:
             return []  # no finished code run yet
-        if change.affected or change.uncovered:
+        if not change.nothing or change.uncovered:
             out.append({**change.to_json(), "description": dr.description})
     return out
 
