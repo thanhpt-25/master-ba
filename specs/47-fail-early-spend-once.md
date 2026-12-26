@@ -384,6 +384,13 @@ Finding of SL-16 to SL-18 (RUN-0005, 2026-12-26). The first call of the test wri
 - The brief of the scout says that its picks are for a **test writer**: existing tests and helpers come first, at most four production files after them.
 - The helpers that a picked test imports are given with it, by code, as far as the budget for asked files allows.
 
+### 6.20 What a killed run left survives a second stop
+
+Finding of the car booking project (RUN-0005, 2026-12-26). The system step was stopped by hand after the end-to-end writer had written the four cases without a test and corrected three wrong ones; nothing of it had been committed. The resume put the workspace back to its last commit and kept those files in memory, to try them after IT and ST (6.10). Before that point it asked the writer for the same four cases again (60,966 tokens). A second stop there would have lost all the files, because the workspace no longer held them and nothing else did.
+
+- **The files a killed system step left are on disk until they were tried**, in `leftover.json` of the run, which git ignores. A later resume adds what the workspace holds to it; the newer text of a file wins. The file goes when the change was judged. It goes too when a slice has to be built again: a half-written slice is still thrown away.
+- **A case that has a test among these files is not written again.** The end-to-end files that hold a case without a committed test, and new files beside them that they may import, are put in before the writer is asked. The usual checks of the suite read them. All other files wait for the first IT and ST, as in 6.10.
+
 ## 7. The harness is tested without paid runs (PR 47.5)
 
 ### 7.1 Recorded runs
