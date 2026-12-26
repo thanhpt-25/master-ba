@@ -153,10 +153,10 @@ Trace links say what a case verifies, not what data it needs. The role that writ
 
 - The brief of an early ST case lists the slices that are not built yet. A case that needs data or a function only one of them builds is returned in `later`, with the id of the last slice it needs, and gets no test now. An id that is not in the list is sent back.
 - Such a case is not run and nobody is asked to fix it. When the slice it waits for is green, the case is written and run with the cases of that slice. A case whose slice is split or never comes is left to the system step, which writes every case without a test.
-- The e2e writer may also put a case off when it is shown the failure. The test it has is then written again when the slice is there.
+- The e2e writer may also put a case off when it is shown the failure. The test it has is then run when the slice is there, and corrected like any other when it fails.
 - **A question of the coder about an ST case goes to the e2e writer**, in the early step as in the system step.
 - The smoke case and the system step know no `later`: every ST case has a test that ran, or its failure is in the report.
-- The cases that wait are kept in the checkpoint.
+- The cases that wait are kept in the checkpoint. A case whose slice is being worked on waits until the early step of that slice has ended: a stop in between does not lose it (TC-ST-0028 of RUN-0005 was forgotten by the resume after SL-15 was stopped, and was left to the system step without a word).
 
 **A finding of the reviewer can wait too.** SL-13 of the same run builds the operation history; the design says that every operation on a booking writes one. The operations are built by SL-14 to SL-17. The reviewer blocked the slice twice because nothing calls the recorder, the coder could not write the call, and the run ended with "no progress" after 283,000 tokens (slice and decision agent).
 
