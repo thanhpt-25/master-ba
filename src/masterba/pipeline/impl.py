@@ -1096,6 +1096,8 @@ def run_impl(
     index = assign_code_units(get_code_index(store), scan_workspace(workspace, profile))
     index_path = write_code_index(store, index)
     run_at = dt.datetime.now(dt.UTC).replace(microsecond=0)
+    # with the cases that turned out to be manual during the run (spec 47 section 4)
+    manual = context.readiness.reasons() if context.readiness else manual
     results = with_manual(context.results, manual)
     report = build_report(
         store,

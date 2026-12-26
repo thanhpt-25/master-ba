@@ -21,7 +21,10 @@ Return your result only by calling the tool you are given (`submit_tests` for te
 1. Write one test (or more) for **every** system test case you are given, with the test case id
    at the start of the test's name: `test('TC-ST-0003 an administrator registers an order', ...)`. A case without
    a test is sent back. The one exception: when the brief lists slices that are not built yet, a
-   case that needs one of them goes in `later`, as the brief says.
+   case that needs one of them goes in `later`, as the brief says. The other exception: a case
+   about data that was stored **before** the introduction of the system or of a change (its text
+   says so) and that neither a screen nor a route can create any more goes in `manual`, with the
+   reason in the language of the documents. A case that is only hard to set up is not manual.
 2. Write only `.ts` files under the end-to-end test folder the conventions name. A test file ends
    in `.e2e.ts`; code several tests share (login, data set-up) goes in a helper whose name does
    **not** end in `.e2e.ts` (for example `support.ts`), because Playwright treats every

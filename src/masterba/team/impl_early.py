@@ -44,6 +44,7 @@ from masterba.team.impl_system import (
     _case_messages,
     _put_back,
     _write_e2e,
+    is_automatic,
     write_missing_it,
 )
 from masterba.team.models import MessageType
@@ -187,7 +188,7 @@ def _prove(
     writer = asks > 0
     told: list[str] = []
     while True:
-        ids = [tc for tc in ids if tc not in ctx.waiting]
+        ids = [tc for tc in ids if tc not in ctx.waiting and is_automatic(ctx, tc)]
         if not ids:
             return [], {}
         left, text, messages = _failing(ctx, step, ids)
@@ -322,7 +323,8 @@ def _run_ready(
         waits = [tc for tc in ids if tc in ctx.waiting]
         if waits:
             work.stats.advise([f"{tc} waits for {ctx.waiting[tc]}" for tc in waits])
-        passed[SandboxStep.TEST_ST] = [tc for tc in ids if tc not in {*left, *waits}]
+        done_now = [tc for tc in ids if is_automatic(ctx, tc)]
+        passed[SandboxStep.TEST_ST] = [tc for tc in done_now if tc not in {*left, *waits}]
 
 
 def run_again(

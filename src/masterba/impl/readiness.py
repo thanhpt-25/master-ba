@@ -20,7 +20,7 @@ from masterba.models.enums import Level
 READINESS_TOOL = "submit_design_readiness"
 MANUAL = "manual"  # the result of a manual case in a report
 Check = Literal["first_account", "start_data", "error_contract", "environment", "contradiction"]
-ManualKind = Literal["long_period", "backup_restore", "load"]
+ManualKind = Literal["long_period", "backup_restore", "load", "earlier_data"]
 
 CHECKS: dict[Check, str] = {
     "first_account": "first account of a role",
@@ -44,6 +44,11 @@ _MANUAL_WORDS: dict[ManualKind, re.Pattern[str]] = {
     "load": re.compile(
         r"負荷|同時(?:接続|アクセス|利用|ログイン|実行)|性能|スループット|応答時間|レスポンス|"
         r"\bload\b|\bconcurrent|\bthroughput\b|\bperformance\b|\bresponse time|\bpeak\b",
+        re.IGNORECASE,
+    ),
+    "earlier_data": re.compile(
+        r"(?:導入|移行|改修|リリース|バージョンアップ)(?:の)?前|"
+        r"\bbefore (?:the )?(?:introduction|migration|upgrade|release|go-live)\b",
         re.IGNORECASE,
     ),
 }
@@ -116,6 +121,8 @@ def _manual_problem(item: ManualCase, cases: Mapping[str, TestCaseItem]) -> str 
         return f"{item.test_id} is not a test case"
     if case.level not in (Level.IT, Level.ST):
         return f"{item.test_id} is not an IT or ST case, so it cannot be manual"
+    if item.kind == "earlier_data" and case.level is not Level.ST:
+        return f"{item.test_id} is an IT case: its test can insert the earlier data itself"
     if item.kind is None or not _MANUAL_WORDS[item.kind].search(_case_text(case)):
         return f"{item.test_id} says nothing of {item.kind}, so it is not manual"
     return None
@@ -148,6 +155,24 @@ def checked(
         else:
             manual.setdefault(item.test_id, item)
     return Readiness(gaps=gaps, manual=list(manual.values())), problems
+
+
+def earlier_data(
+    named: Mapping[str, str], cases: Mapping[str, TestCaseItem]
+) -> tuple[list[ManualCase], list[str]]:
+    """The cases the end-to-end writer calls manual that may stand, and why the others may not."""
+    kept: list[ManualCase] = []
+    problems: list[str] = []
+    for test_id, reason in named.items():
+        item = ManualCase(
+            test_id=test_id, kind="earlier_data", reason=reason.strip() or "earlier data"
+        )
+        problem = _manual_problem(item, cases)
+        if problem:
+            problems.append(f"{problem}: write its test")
+        else:
+            kept.append(item)
+    return kept, problems
 
 
 def gap_escalations(readiness: Readiness) -> list[str]:
@@ -204,5 +229,6 @@ __all__ = [
     "checked",
     "gap_escalations",
     "review_design",
+    "earlier_data",
     "with_manual",
 ]

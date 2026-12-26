@@ -196,6 +196,7 @@ def change_set(
                     added_cases[test_ids[ref]] = verifies.get(ref, ())
                 else:
                     added_refines[ref] = refines.get(ref, ())
+                    notes.setdefault(ref, ["added"])  # spec 47 section 6.22
                 continue
             changed.add(ref)
             if ref in test_ids:

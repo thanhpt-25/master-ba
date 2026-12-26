@@ -110,8 +110,11 @@ class FileChanges(FrozenModel):
     # The end-to-end writer only: a case that cannot be set up yet, and the id of the slice it
     # waits for (spec 47 section 5.6).
     later: dict[str, str] = Field(default_factory=dict)
+    # The end-to-end writer only: a case about data from before the introduction, and why no
+    # test can set it up (spec 47 section 4).
+    manual: dict[str, str] = Field(default_factory=dict)
 
-    @field_validator("files", "delete", "needs", "later", mode="before")
+    @field_validator("files", "delete", "needs", "later", "manual", mode="before")
     @classmethod
     def _json_text(cls, value: object) -> object:
         return _read_json_text(value)

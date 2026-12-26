@@ -4,10 +4,18 @@ from masterba.impl.code_gates import hashes, snapshot
 from masterba.impl.workspace import workspace_files
 from masterba.llm import LLMError
 from masterba.models import Slice
-from masterba.team.impl_briefs import _is_redo, _test_layer
+from masterba.team.impl_briefs import _design_changed, _is_redo, _test_layer
 from masterba.team.impl_context import ImplContext, SliceStats
 from masterba.team.impl_early import early_cases, path_is_open, run_again, run_first_path
-from masterba.team.impl_loop import _green, _red, _refactor, _SliceState, _Stop, _ut_ids
+from masterba.team.impl_loop import (
+    _green,
+    _red,
+    _refactor,
+    _SliceState,
+    _Stop,
+    _ut_ids,
+    still_green,
+)
 from masterba.team.impl_system import _put_back
 from masterba.team.models import MessageType, TaskStatus
 
@@ -72,20 +80,24 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
             team.set_status(tests_task, TaskStatus.DONE)
             team.set_status(code_task, TaskStatus.IN_PROGRESS)
             required += _ut_ids(item, ctx.cases)
+            feedback = [
+                "The design of this slice changed; update the code to match."
+                if _is_redo(ctx, item)
+                else "The tests of this slice fail; write the code that makes them pass."
+            ]
+            found: list[str] | None = [] if kept else None
+            if not kept and _is_redo(ctx, item) and not _design_changed(ctx, item):
+                found, feedback = still_green(ctx, item, stats, state, required)
             advisories = (
-                []
-                if kept
+                found
+                if found is not None
                 else _green(
                     ctx,
                     item,
                     stats,
                     state,
                     required,
-                    [
-                        "The design of this slice changed; update the code to match."
-                        if _is_redo(ctx, item)
-                        else "The tests of this slice fail; write the code that makes them pass."
-                    ],
+                    feedback,
                     scout=_is_redo(ctx, item) or bool(item.depends_on),
                 )
             )
@@ -95,7 +107,10 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
             team.set_status(review_task, TaskStatus.IN_PROGRESS)
             code = snapshot(ctx.workspace, workspace_files(ctx.workspace))
             later = [s for s in ctx.architecture.plan.slices if s.id not in {*done, item.id}]
-            _refactor(ctx, item, stats, state, required, advisories, later)
+            if code != state.before:  # spec 47 section 6.22: no diff, no review
+                _refactor(ctx, item, stats, state, required, advisories, later)
+            else:  # the log also ends the slice: its last answer is not taken for an untried one
+                team.log("review-skipped", f"{item.id}: no file changed")
             if snapshot(ctx.workspace, workspace_files(ctx.workspace)) != code:
                 run_again(ctx, stats, passed)
         except _Stop as stop:

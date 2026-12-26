@@ -29,6 +29,7 @@ from masterba.impl.docker_sandbox import SandboxUnavailableError
 from masterba.impl.e2e_blocks import keep_tests, weakened
 from masterba.impl.e2e_routes import app_routes, route_problems, route_table
 from masterba.impl.paths import is_junk, layer_of
+from masterba.impl.readiness import Readiness, earlier_data
 from masterba.impl.review import (
     MAX_REVIEW_ROUNDS,
     diff_text,
@@ -433,6 +434,30 @@ def _unnamed(ctx: ImplContext, wanted: Sequence[str]) -> list[str]:
     return [f"{tc} has no test named after it" for tc in wanted if tc not in named]
 
 
+def is_automatic(ctx: ImplContext, tc: str) -> bool:
+    """False for a case that turned out to be manual during the run (spec 47 section 4)."""
+    return tc == SMOKE_ID or tc in ctx.cases
+
+
+def _take_manual(ctx: ImplContext, answer: FileChanges, cases: Collection[str]) -> list[str]:
+    """Keep the cases the writer calls manual; the problems of those that may not be."""
+    if not answer.manual:
+        return []
+    asked = {tc: case for tc, case in ctx.cases.items() if tc in cases}
+    old = ctx.readiness or Readiness(gaps=[], settled=True)
+    named = {tc: why for tc, why in answer.manual.items() if tc not in old.reasons()}
+    kept, problems = earlier_data(named, asked)
+    for item in kept:
+        del ctx.cases[item.test_id]
+        ctx.waiting.pop(item.test_id, None)
+        ctx.results.pop(item.test_id, None)
+        ctx.team.post(
+            "e2e-writer", "team", MessageType.DONE, None, f"{item.test_id} manual: {item.reason}"
+        )
+    ctx.readiness = old.model_copy(update={"manual": [*old.manual, *kept]})
+    return problems
+
+
 def _put_off(ctx: ImplContext, answer: FileChanges, cases: Collection[str]) -> list[str]:
     """Keep the cases an answer puts off (spec 47 section 5.6); the problems of the others."""
     for tc in tc_ids_in(*(f.content for f in answer.files)):  # it has a test after all
@@ -496,11 +521,17 @@ def _write_e2e(
             continue
         team.log("e2e-writer-files", changes.model_dump_json(indent=2))
         if not problems:
-            problems = [*_put_off(ctx, changes, st_ids), *_e2e_problems(ctx, changes)]
+            problems = [
+                *_take_manual(ctx, changes, st_ids),
+                *_put_off(ctx, changes, st_ids),
+                *_e2e_problems(ctx, changes),
+            ]
         if not problems:
             touched, problems = _apply_e2e(ctx, changes)
             written = list(dict.fromkeys([*written, *touched]))
-            problems += _unnamed(ctx, [tc for tc in st_ids if tc not in ctx.waiting])
+            problems += _unnamed(
+                ctx, [tc for tc in st_ids if tc not in ctx.waiting and is_automatic(ctx, tc)]
+            )
         if not problems:
             team.post(
                 "e2e-writer", "coder", MessageType.DONE, None, f"{len(st_ids)} ST case(s) written"
@@ -1087,6 +1118,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
                 # early runs wrote the others: the writer gets only what is missing
                 make = partial(early_e2e_brief, ctx, missing, _owners(ctx, missing))
                 state.test_files = _write_e2e(ctx, stats, st_ids, stale, None if whole else make)
+                st_ids = [tc for tc in st_ids if is_automatic(ctx, tc)]
             team.set_status(e2e_task, TaskStatus.DONE)
         write_missing_it(ctx, state, it_ids)
         state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))

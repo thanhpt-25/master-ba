@@ -610,6 +610,32 @@ def _is_redo(ctx: ImplContext, item: Slice) -> bool:
     return ctx.change is not None and item.id in ctx.change.redo
 
 
+# Spec 47 section 6.22: the scout and the test writer read it.
+SAME_REQUEST = (
+    "When the change makes a request invalid that was accepted before (such as a new required "
+    "input), the existing unit and integration tests and helpers that send the old request fail "
+    "too, also those of other functions: the test writer corrects them in the same answer. "
+    "End-to-end tests have their own writer."
+)
+
+
+def _design_changed(ctx: ImplContext, item: Slice) -> bool:
+    """False when a slice runs again only because of its test cases (spec 47 section 6.22)."""
+    return ctx.change is None or any(ref in ctx.change.notes for ref in item.design_refs)
+
+
+def stores_of(ctx: ImplContext, shown: Collection[str]) -> list[str]:
+    """The infrastructure files that import a shown infrastructure file (section 6.22)."""
+    files = [
+        p
+        for p in workspace_files(ctx.workspace)
+        if layer_of(ctx.profile, p) is Layer.INFRASTRUCTURE
+    ]
+    roots = set(shown) & set(files)
+    rest = [p for p in files if p not in roots]
+    return [p for p in rest if roots & set(imports_of(ctx, [p]))][:NEIGHBOURS]
+
+
 def _change_lines(ctx: ImplContext, item: Slice) -> list[str]:
     """The "what changed" block of a slice in a DR run; empty otherwise."""
     if not _is_redo(ctx, item):
@@ -622,6 +648,7 @@ def _change_lines(ctx: ImplContext, item: Slice) -> list[str]:
     out.append("Change the code and tests to match; keep everything that did not change.")
     if tests:
         out.append(f"Test cases to update or add: {', '.join(tests)}")
+        out.append(SAME_REQUEST)
         held = [p for p in _test_layer(ctx) if set(tests) & tests_naming(ctx.workspace, [p])]
         if held:
             out.append(

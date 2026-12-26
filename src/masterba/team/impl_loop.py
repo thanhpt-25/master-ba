@@ -98,6 +98,7 @@ from masterba.team.impl_briefs import (
     review_brief,
     review_rules,
     slice_brief,
+    stores_of,
     unseen,
     wanted_files,
     within_budget,
@@ -282,6 +283,8 @@ def _call_with_files(
                 for p in imports_of(ctx, chosen)
                 if layer_of(ctx.profile, p) is Layer.TEST and p not in {*picked, *first}
             ]
+        if role is Role.CODER and ctx.change is not None and slice_id in ctx.change.redo:
+            picked += stores_of(ctx, {*picked, *first})  # spec 47 section 6.22
         if picked:
             needs, _ = within_budget(ctx, list(dict.fromkeys([*picked, *known])))
             known[:] = needs
@@ -1085,6 +1088,26 @@ def _green(
             "sandbox", "coder", MessageType.FEEDBACK, None, f"{item.id}: {cut(feedback[0], 500)}"
         )
     raise _Stop(f"{item.id}: still not green after {ctx.max_attempts} attempts of the coder")
+
+
+def still_green(
+    ctx: ImplContext, item: Slice, stats: SliceStats, state: _SliceState, required: list[str]
+) -> tuple[list[str] | None, list[str]]:
+    """The steps and gates without the coder (spec 47 section 6.22).
+
+    Returns the gate advisories, or None with the failure for the coder.
+    """
+    failed, last, note = _green_steps(ctx, item, stats, state)
+    if failed is not None:
+        return None, [failure_text(failed), *([note] if note else [])]
+    assert last is not None
+    if missing := _missing(last, required):
+        return None, missing
+    gates, note, _ = _gates_with_tests(ctx, item, stats, state)
+    if gates.passed:
+        return gates.advisories, []
+    problems = ["The tests pass, but the code gates failed:", *gates.problems]
+    return None, [*problems, *([note] if note else [])]
 
 
 def _review(

@@ -42,6 +42,7 @@ from masterba.impl.report import get_report
 from masterba.impl.sandbox import FakeSandbox, SandboxResult, SandboxStep
 from masterba.impl.stops import reason_of, stop_class
 from masterba.llm import LLMError
+from masterba.models import TestSpecContent
 from masterba.models.enums import TeamRunStatus
 from masterba.pipeline import Resume, run_impl
 from masterba.pipeline.impl import ImplResult
@@ -50,7 +51,7 @@ from masterba.team.impl_briefs import SMOKE_ID
 from masterba.team.impl_context import ImplContext
 from masterba.team.impl_loop import _Stop
 from masterba.trace_store import ProjectStore, get_config, set_config
-from pipeline.test_impl_change import change_password_reset, propagated_dr
+from pipeline.test_impl_change import change_password_reset, new_version, propagated_dr
 from pipeline.test_impl_pipeline import NEST, UNIT, Models, happy_models
 from pipeline.test_impl_system import causes
 
@@ -477,6 +478,39 @@ def test_a_case_waits_for_the_slice_that_builds_its_data(chain: ProjectStore) ->
     assert "TC-ST-0002 waits for SL-01" in briefs[5]
     assert "TC-ST-0002 waits for SL-03" in str(result.stats["SL-02"]["advisories"])
     assert "not built yet" not in briefs[8]  # the system step
+
+
+def test_a_manual_case_leaves_the_early_step_and_the_system_step(chain: ProjectStore) -> None:
+    """Spec 47 section 4: TC-ST-0036 of RUN-0034, found by the writer while a slice is done."""
+
+    def edit(content: TestSpecContent) -> TestSpecContent:
+        old = {"precondition": "導入前に登録済みの利用者がある。"}
+        items = [
+            c.model_copy(update=old) if c.test_id == "TC-ST-0002" else c for c in content.items
+        ]
+        return content.model_copy(update={"items": items})
+
+    new_version(chain, "DOC-TEST_ST-0001", edit)
+    models = happy_models()
+    models.fakes["strong"].responses = [with_screen(), *[OK] * 4]
+    models.fakes["light"].responses = [
+        slice_tests(1),
+        smoke(),
+        st_file("signin", "TC-ST-0001"),
+        slice_tests(2),
+        FileChanges(manual={"TC-ST-0002": "画面から作成できない"}),
+        slice_tests(3, "order-history"),
+        st_file("orders", "TC-ST-0004"),
+        st_file("rest", "TC-ST-0003"),
+    ]
+    sandbox = screen_sandbox()
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    asked = [ids for step, ids in sandbox.probes if step is ST]
+    assert asked == [(SMOKE_ID,), ("TC-ST-0001",), ("TC-ST-0004",)]
+    assert "TC-ST-0002" not in str(result.stats["SL-02"]["advisories"])
+    row = next(c for c in get_report(chain).cases if c.test_id == "TC-ST-0002")
+    assert row.result == "manual"
 
 
 def test_a_waiting_case_survives_a_stop_in_the_early_step(
