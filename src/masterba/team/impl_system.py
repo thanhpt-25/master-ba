@@ -105,6 +105,7 @@ from masterba.team.impl_loop import (
     _answer as _slice_answer,
 )
 from masterba.team.models import MessageType, TaskStatus
+from masterba.team.workspace import LEFTOVER
 
 E2E_WRITER = WriteRole("e2e-writer", tests_only=True)
 E2E_SUFFIX = ".e2e.ts"
@@ -1056,10 +1057,11 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     run_task = team.add_task("integration and system tests", "coder")
     team.begin_round()
     state = _SliceState(before=snapshot(ctx.workspace, workspace_files(ctx.workspace)))
-    untested = _untested(ctx)
+    untested = None if ctx.leftover else _untested(ctx)
     try:
         if e2e_task is not None:
             team.set_status(e2e_task, TaskStatus.IN_PROGRESS)
+            _take_left_cases(ctx, st_ids)
             use_base_test(ctx)  # a suite written before support/base.ts existed is fixed here
             use_buffer_uploads(ctx)  # spec 44 10.38
             gap = provisioning_gap(
@@ -1118,6 +1120,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
                 st_ids,
             )
             _count_gain(ctx, stats, state, ut_ids, counted=False)
+        (ctx.team.run_dir / LEFTOVER).unlink(missing_ok=True)  # tried
         attempt = 0
         reviews = _open_reviews(ctx, stats)
         rounds, sweeps = reviews.step, reviews.sweep
@@ -1310,6 +1313,23 @@ def _leftover_change(ctx: ImplContext) -> CodeChanges:
         delete=[p for p, t in code.items() if t is None],
         note="Left by a run that was killed.",
     )
+
+
+def _take_left_cases(ctx: ImplContext, st_ids: Sequence[str]) -> None:
+    """Put in the end-to-end tests a killed run wrote for cases without a committed test, before
+    the writer is asked for them again (section 6.20); the other files wait for `_prove`."""
+    left = {
+        p: t for p, t in ctx.leftover.items() if t and _under(ctx.profile.workspace.e2e_root, p)
+    }
+    missing = {tc for tc in st_ids if _unnamed(ctx, [tc])}
+    held = [p for p, t in left.items() if missing & set(tc_ids_in(t))]
+    if not held:
+        return
+    new = [p for p in left if not (ctx.workspace / p).is_file()]  # helpers they may import
+    paths = sorted({*held, *new})
+    _put_tests_back(ctx, left, paths)
+    ctx.leftover = {p: t for p, t in ctx.leftover.items() if p not in paths}
+    ctx.team.log("e2e-tests-found", "\n".join(paths))
 
 
 def _leftover_tests(ctx: ImplContext, state: _SliceState) -> None:
