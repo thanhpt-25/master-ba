@@ -327,6 +327,66 @@ def test_an_error_in_the_code_still_goes_to_the_coder(chain: ProjectStore) -> No
     assert len(models.fakes["light"].calls) == 4  # no answer asked of the test writer
 
 
+def test_an_answer_does_not_repeat_the_files_asked_for_before(chain: ProjectStore) -> None:
+    """SL-14 of RUN-0005: 60,000 characters came back for one `override` (section 6.17)."""
+    code, tests = rest()
+    app = "backend/src/app.module.ts"
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, OK],
+        std=[asking("Is the date right?"), code_for(1), *code],
+        light=[FileChanges(needs=[app]), slice_tests(1), FileChanges(note="KEEP Right."), *tests],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)))
+    sandbox.add(*passing(1)[:2], run(UNIT, failed=ut(1)))
+    sandbox.add(*green(1))
+    later_slices(sandbox)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    wrote, answered = (c.user for c in models.fakes["light"].calls[1:3])
+    assert f'<file path="{app}">' in wrote and f'<file path="{app}">' not in answered
+    assert '<file path="backend/test/unit/access/slice1.spec.ts">' in answered
+
+
+def test_only_the_form_of_new_tests_is_sent_back_with_those_tests(chain: ProjectStore) -> None:
+    code, tests = rest()
+    app = "backend/src/app.module.ts"
+    whole = slice_tests(1)
+    half = whole.model_copy(update={"files": whole.files[:1]})
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, OK],
+        std=[code_for(1), *code],
+        light=[FileChanges(needs=[app]), half, whole, *tests],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1))
+    later_slices(sandbox)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    wrote, again = (c.user for c in models.fakes["light"].calls[1:3])
+    assert f'<file path="{app}">' in wrote and f'<file path="{app}">' not in again
+    assert "has no test named after it" in again
+    assert '<file path="backend/test/unit/access/slice1.spec.ts">' in again
+
+
+def test_a_slice_may_change_a_test_file_of_an_earlier_one(chain: ProjectStore) -> None:
+    code, tests = rest()
+    first = slice_tests(1).files[0]
+    changed = first.model_copy(update={"content": first.content + "\n// a new argument\n"})
+    both = tests[0].model_copy(update={"files": [*tests[0].files, changed]})
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, OK],
+        std=[code_for(1), *code],
+        light=[slice_tests(1), FileChanges(needs=[first.path]), both, *tests[1:]],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1))
+    later_slices(sandbox)
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert result.stats["SL-02"]["red_attempts"] == 1
+
+
 def test_a_third_question_is_refused(chain: ProjectStore) -> None:
     code, tests = rest()
     models = Models(

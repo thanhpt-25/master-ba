@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from masterba.impl.env_names import HEADING, complete_example, settings_read
+from masterba.impl.env_names import HEADING, complete_example, settings_in_tests, settings_read
 from masterba.impl.stack import STACKS_DIR
 
 STACKS = ["nestjs-react", "fastapi-react"]
@@ -76,3 +76,21 @@ def test_the_scaffold_passes_every_setting_to_the_backend(stack: str) -> None:
     ]
     example = (root / ".env.example").read_text(encoding="utf-8")
     assert all(f"{name}=" in example for name in settings_read(root, code))
+
+
+def test_the_settings_show_what_a_test_gives_them_but_no_secret(tmp_path: Path) -> None:
+    """RUN-0005 SL-14: the format of the fixed clock and the first account were guessed."""
+    clock, seed, spec = "src/clock.ts", "src/seed.ts", "test/it/site.it-spec.ts"
+    for rel, text in {
+        clock: "const now = process.env.SYSTEM_FIXED_NOW;",
+        seed: "const p = process.env['INITIAL_ADMIN_PASSWORD']; const n = process.env.ADMIN_NAME;",
+        spec: "process.env.SYSTEM_FIXED_NOW = '2027/01/10 09:00:00';\n"
+        "Object.assign(process.env, { INITIAL_ADMIN_PASSWORD: 'Aa1-hidden' });\n",
+    }.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    assert settings_in_tests(tmp_path, [clock, seed], [spec]) == [
+        f"- ADMIN_NAME: read by {seed}",
+        f"- INITIAL_ADMIN_PASSWORD: read by {seed}; {spec} gives a secret",
+        f"- SYSTEM_FIXED_NOW: read by {clock}; {spec} gives `2027/01/10 09:00:00`",
+    ]

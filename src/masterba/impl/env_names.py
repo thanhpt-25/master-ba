@@ -37,6 +37,31 @@ def settings_read(workspace: Path, files: Iterable[str]) -> dict[str, bool]:
     return {name: found[name] for name in sorted(found) if name not in GIVEN}
 
 
+_SECRET = re.compile(r"PASSWORD|SECRET|TOKEN|KEY")
+
+
+def settings_in_tests(workspace: Path, files: Iterable[str], tests: Iterable[str]) -> list[str]:
+    """One line per setting the code reads: who reads it, and a value a test gives it.
+
+    Spec 47 section 6.17: a test writer that sees them does not guess a format or an account.
+    """
+    readers: dict[str, str] = {}
+    for rel in files:
+        for name in settings_read(workspace, [rel]):
+            readers.setdefault(name, rel)
+    texts = {t: (workspace / t).read_text(encoding="utf-8", errors="replace") for t in tests}
+    lines = []
+    for name, reader in sorted(readers.items()):
+        given = re.compile(rf"\b{name}\b['\"\]]*\s*[=:,]\s*(['\"])([^'\"\n]+)\1")
+        found = next(((t, m.group(2)) for t, x in texts.items() if (m := given.search(x))), None)
+        line = f"- {name}: read by {reader}"
+        if found:
+            value = "a secret" if _SECRET.search(name) else f"`{found[1]}`"
+            line += f"; {found[0]} gives {value}"
+        lines.append(line)
+    return lines
+
+
 def example_values(workspace: Path, names: Iterable[str]) -> dict[str, str]:
     """The values `.env.example` gives to these settings (spec 47 section 6.15)."""
     path = workspace / EXAMPLE
