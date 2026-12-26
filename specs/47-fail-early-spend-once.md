@@ -377,6 +377,13 @@ Finding of the car booking project (RUN-0005, 2026-12-26). SL-15 used 905,063 to
 - The failure names the test files that hold the failing cases, so the brief of the coder shows them.
 - **Coverage that tests do not raise goes to the coder.** The first time, the test writer adds tests, as before. When the coverage of the same files has not risen after that, the uncovered code is not reached by what the tests call; only the coder can change it. In SL-15 the test writer was called three times (about 110,000 tokens) for a wrapper only the coder could remove.
 
+### 6.19 The scout knows who reads
+
+Finding of SL-16 to SL-18 (RUN-0005, 2026-12-26). The first call of the test writer asked for 10 or 11 files in every slice, about 43,000 tokens each time, and none of them was among the 12 the scout had picked. The scout had named mostly production files, whose signatures the brief shows anyway; the test writer needed the existing tests of the same screen and service, their fakes, the reset of the database and the test that fixes the clock.
+
+- The brief of the scout says that its picks are for a **test writer**: existing tests and helpers come first, at most four production files after them.
+- The helpers that a picked test imports are given with it, by code, as far as the budget for asked files allows.
+
 ## 7. The harness is tested without paid runs (PR 47.5)
 
 ### 7.1 Recorded runs

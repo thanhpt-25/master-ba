@@ -234,15 +234,13 @@ def _write(ctx: ImplContext, work: _Work, ids: Sequence[str]) -> None:
     work.state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
 
 
-def _early_st(
-    ctx: ImplContext, work: _Work, ids: Sequence[str], back: Collection[str] = ()
-) -> list[str]:
+def _early_st(ctx: ImplContext, work: _Work, ids: Sequence[str]) -> list[str]:
     """Write and run the ST cases that are ready; the cases left to the system step."""
     if not ids:
         return []
     named = _named_in(ctx)
     changed = ctx.change.changed_tests if ctx.change else frozenset()
-    new = [tc for tc in ids if tc not in named or tc in changed or tc in back]
+    new = [tc for tc in ids if tc not in named or tc in changed]
     if new:
         saved = snapshot(ctx.workspace, workspace_files(ctx.workspace))
         try:
@@ -315,7 +313,11 @@ def _run_ready(
             del ctx.waiting[tc]
         ids = [tc for tc in ready_cases(ctx, item, done, Level.ST) if tc not in ctx.waiting]
         ids = [*back, *(tc for tc in ids if tc not in back)]
-        left = _early_st(ctx, work, ids, back)
+        try:
+            left = _early_st(ctx, work, ids)
+        except BaseException:  # a stop, also by Ctrl-C: the resume runs them again
+            ctx.waiting = {**dict.fromkeys(back, item.id), **ctx.waiting}
+            raise
         _leave(work, left)
         waits = [tc for tc in ids if tc in ctx.waiting]
         if waits:
