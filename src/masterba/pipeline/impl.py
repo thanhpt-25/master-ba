@@ -1037,6 +1037,7 @@ def run_impl(
         readiness=readiness,
         smoke=saved_progress.smoke,
         green=green,
+        waiting=dict(saved_progress.waiting),
         leftover=leftover,
         calls=ledger,
     )

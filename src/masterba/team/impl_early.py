@@ -116,15 +116,26 @@ def _failing(
 
 
 def _ask_writer(ctx: ImplContext, work: _Work, cases: Sequence[str], text: str) -> tuple[str, bool]:
-    """The e2e writer reads a failure first: its note, and whether it changed the tests."""
-    before = dict(work.state.test_hashes)
+    """The e2e writer reads a failure first: its note, and whether it changed the tests or put a
+    case off."""
+    before = (dict(work.state.test_hashes), dict(ctx.waiting))
     question = (
         "This test fails against the running app. When the test and the app disagree on a title, "
         "a format or a value the design does not fix, correct the test to match the app. Keep "
         f"what the case checks.\n{text}"
     )
-    asked = [CoderQuestion(test_id=tc, question=question) for tc in cases[:1]]
-    note = _answer(
+    asked = [
+        CoderQuestion(test_id=tc, question=question if n == 0 else "The same run; see above.")
+        for n, tc in enumerate(cases)
+    ]
+    note = _to_writer(ctx, work, cases, asked)
+    return note, (work.state.test_hashes, ctx.waiting) != before
+
+
+def _to_writer(
+    ctx: ImplContext, work: _Work, cases: Sequence[str], asked: Sequence[CoderQuestion]
+) -> str:
+    return _answer(
         ctx,
         SystemStats(),  # not counted in the questions of the system step
         work.state,
@@ -132,13 +143,14 @@ def _ask_writer(ctx: ImplContext, work: _Work, cases: Sequence[str], text: str) 
         sorted({*_named_in(ctx), *cases}),
         brief=early_e2e_brief(ctx, cases, [work.item]),
     )
-    return note, work.state.test_hashes != before
 
 
 def _fix(ctx: ImplContext, work: _Work, feedback: list[str]) -> bool:
     """One turn of the coder; False when the slice did not come back green and was put back."""
     saved = snapshot(ctx.workspace, workspace_files(ctx.workspace))
     work.state.gate_counts.clear()
+    # Spec 47 5.6: the test writer may not change an end-to-end test.
+    work.state.ask_st = lambda asked: _to_writer(ctx, work, [q.test_id for q in asked], asked)
     try:
         _green(ctx, work.item, work.stats, work.state, work.required, feedback, scout=True)
     except _Stop as stop:
@@ -148,6 +160,8 @@ def _fix(ctx: ImplContext, work: _Work, feedback: list[str]) -> bool:
         work.state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
         ctx.team.log("early-undone", str(stop))
         return False
+    finally:
+        work.state.ask_st = None
     if work.state.green is not None:  # inside a slice: a stop from here on keeps this state
         work.state.green = snapshot(ctx.workspace, workspace_files(ctx.workspace))
     return True
@@ -169,6 +183,9 @@ def _prove(
     writer = asks > 0
     told: list[str] = []
     while True:
+        ids = [tc for tc in ids if tc not in ctx.waiting]
+        if not ids:
+            return [], {}
         left, text, messages = _failing(ctx, step, ids)
         if not left or not fixes:
             return left, messages
@@ -205,13 +222,15 @@ def _write(ctx: ImplContext, work: _Work, ids: Sequence[str]) -> None:
     work.state.test_hashes = hashes(ctx.workspace, _test_layer(ctx))
 
 
-def _early_st(ctx: ImplContext, work: _Work, ids: Sequence[str]) -> list[str]:
+def _early_st(
+    ctx: ImplContext, work: _Work, ids: Sequence[str], back: Collection[str] = ()
+) -> list[str]:
     """Write and run the ST cases that are ready; the cases left to the system step."""
     if not ids:
         return []
     named = _named_in(ctx)
     changed = ctx.change.changed_tests if ctx.change else frozenset()
-    new = [tc for tc in ids if tc not in named or tc in changed]
+    new = [tc for tc in ids if tc not in named or tc in changed or tc in back]
     if new:
         saved = snapshot(ctx.workspace, workspace_files(ctx.workspace))
         try:
@@ -244,12 +263,19 @@ def early_cases(
     passed: dict[SandboxStep, list[str]] = {}
     stage = ctx.ledger.stage
     ctx.ledger.at("early", item.id)
+    ctx.unbuilt = _unbuilt(ctx, {*done, item.id})
     try:
         _run_ready(ctx, work, done, passed)
     except _Lost as lost:  # the slice is green: its work is kept, the system step runs the cases
         ctx.team.log("early-lost", str(lost))
+    finally:
+        ctx.unbuilt = ()
     ctx.ledger.at(stage, item.id)
     return passed
+
+
+def _unbuilt(ctx: ImplContext, built: Collection[str]) -> tuple[Slice, ...]:
+    return tuple(s for s in ctx.architecture.plan.slices if s.id not in built)
 
 
 def _run_ready(
@@ -269,10 +295,17 @@ def _run_ready(
         passed[SandboxStep.TEST_IT] = [tc for tc in ids if tc not in left]
     path = ctx.architecture.plan.first_path
     if path and ctx.frontend and ctx.smoke:  # before the smoke case there is nothing to sign in to
-        ids = ready_cases(ctx, item, done, Level.ST)
-        left = _early_st(ctx, work, ids)
+        back = [tc for tc, slice_id in ctx.waiting.items() if slice_id == item.id]
+        for tc in back:
+            del ctx.waiting[tc]
+        ids = [tc for tc in ready_cases(ctx, item, done, Level.ST) if tc not in ctx.waiting]
+        ids = [*back, *(tc for tc in ids if tc not in back)]
+        left = _early_st(ctx, work, ids, back)
         _leave(work, left)
-        passed[SandboxStep.TEST_ST] = [tc for tc in ids if tc not in left]
+        waits = [tc for tc in ids if tc in ctx.waiting]
+        if waits:
+            work.stats.advise([f"{tc} waits for {ctx.waiting[tc]}" for tc in waits])
+        passed[SandboxStep.TEST_ST] = [tc for tc in ids if tc not in {*left, *waits}]
 
 
 def run_again(
@@ -337,9 +370,12 @@ def run_first_path(ctx: ImplContext, done: Collection[str], required: list[str])
         ready = [
             tc
             for tc in level_ids(ctx, Level.ST)
-            if (owners := {s.id for s in _owners(ctx, [tc])}) and owners <= {s.id for s in built}
+            if tc not in ctx.waiting
+            and (owners := {s.id for s in _owners(ctx, [tc])})
+            and owners <= {s.id for s in built}
         ]
-        if len(built) < len(ctx.architecture.plan.slices):  # else the system step runs them all
+        ctx.unbuilt = _unbuilt(ctx, {s.id for s in built})
+        if ctx.unbuilt:  # else the system step runs them all
             _leave(work, _early_st(ctx, work, ready))
         if _production(ctx) != production:
             _refactor(ctx, item, stats, state, required, [])
@@ -350,6 +386,8 @@ def run_first_path(ctx: ImplContext, done: Collection[str], required: list[str])
         _put_back(ctx, {**state.before, **snapshot(ctx.workspace, _e2e_files(ctx))})
         ctx.checkpoint(item, ctx.stats)  # the tests stay for the resume
         raise
+    finally:
+        ctx.unbuilt = ()
     ctx.smoke = True
     ctx.checkpoint(item, ctx.stats)
     ctx.team.post(

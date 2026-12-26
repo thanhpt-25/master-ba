@@ -141,6 +141,21 @@ The system step writes the ST cases that no slice made ready, runs everything, a
 
 The calls that these runs cause are in the ledger under the stage `early`.
 
+### 5.6 An ST case waits for the slice that builds its data
+
+Finding of the car booking project (RUN-0005, 2026-12-26). SL-10 builds the search for free vehicles. Its case TC-ST-0010 verifies only that search, so it was ready by the rule of 5.2; its precondition is "V2 is reserved", and SL-14 builds the reservation. The e2e writer said so in its first answer, wrote a test that fails on purpose, because every case must have one, and the harness paid for fixes: 11 calls and 520,812 tokens in the early step of one slice, part of them on two real faults. The coder asked twice to put the case off. Both questions went to the test writer, which agreed and changed the end-to-end test; that change was refused, because end-to-end tests are not its files. By the preconditions in the test specification, at least seven more cases of the same plan would have met the same.
+
+Trace links say what a case verifies, not what data it needs. The role that writes the test reads both, so it decides, and code checks the answer:
+
+- The brief of an early ST case lists the slices that are not built yet. A case that needs data or a function only one of them builds is returned in `later`, with the id of the last slice it needs, and gets no test now. An id that is not in the list is sent back.
+- Such a case is not run and nobody is asked to fix it. When the slice it waits for is green, the case is written and run with the cases of that slice. A case whose slice is split or never comes is left to the system step, which writes every case without a test.
+- The e2e writer may also put a case off when it is shown the failure. The test it has is then written again when the slice is there.
+- **A question of the coder about an ST case goes to the e2e writer**, in the early step as in the system step.
+- The smoke case and the system step know no `later`: every ST case has a test that ran, or its failure is in the report.
+- The cases that wait are kept in the checkpoint.
+
+**A stopped process is an interrupt.** `masterba run impl` treats SIGTERM like Ctrl-C, so what 5.2 keeps is kept: the same run was stopped by SIGTERM and lost a green slice of 202,633 tokens.
+
 ## 6. The system step spends by cause (PR 47.4)
 
 ### 6.1 Causes

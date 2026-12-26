@@ -21,7 +21,14 @@ from implhelpers import (
     system_green,
     ut,
 )
-from masterba.impl.agents import ArchitectDraft, CodeChanges, FileChanges, FilePicks, FileWrite
+from masterba.impl.agents import (
+    ArchitectDraft,
+    CodeChanges,
+    CoderQuestion,
+    FileChanges,
+    FilePicks,
+    FileWrite,
+)
 from masterba.impl.architecture import (
     Architecture,
     apply_split,
@@ -335,6 +342,83 @@ def test_the_smoke_case_runs_before_the_next_slice_and_st_cases_with_theirs(
     assert all(c.test_id != SMOKE_ID for c in report.cases)
     assert SMOKE_ID not in str(result.system["results"])
     assert report.totals["ST"]["passed"] == len(ST_IDS)
+
+
+def later(*ids: str, slice_id: str = "SL-03") -> FileChanges:
+    return FileChanges(files=[], note="needs an order", later=dict.fromkeys(ids, slice_id))
+
+
+def test_a_case_waits_for_the_slice_that_builds_its_data(chain: ProjectStore) -> None:
+    """Spec 47 5.6: no test, no run and no fix before SL-03; then it runs with the case of SL-03."""
+    models = happy_models()
+    models.fakes["strong"].responses = [with_screen(), *[OK] * 4]
+    models.fakes["light"].responses = [
+        slice_tests(1),
+        smoke(),
+        st_file("signin", "TC-ST-0001"),
+        slice_tests(2),
+        later("TC-ST-0002", slice_id="SL-01"),  # it is built already: sent back
+        later("TC-ST-0002"),
+        slice_tests(3, "order-history"),
+        st_file("orders", "TC-ST-0002", "TC-ST-0004"),
+        st_file("rest", "TC-ST-0003"),
+    ]
+    sandbox = screen_sandbox()
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    asked = [ids for step, ids in sandbox.probes if step is ST]
+    assert asked == [(SMOKE_ID,), ("TC-ST-0001",), ("TC-ST-0002", "TC-ST-0004")]
+    briefs = [c.user for c in models.fakes["light"].calls]
+    assert "not built yet" not in briefs[1]  # the smoke case cannot wait
+    open_slices = briefs[4].split("## Slices that are not built yet")[1].split("##")[0]
+    assert "- SL-03 " in open_slices and "- SL-02 " not in open_slices
+    assert "TC-ST-0002 waits for SL-01" in briefs[5]
+    assert "TC-ST-0002 waits for SL-03" in str(result.stats["SL-02"]["advisories"])
+    assert "not built yet" not in briefs[8]  # the system step
+
+
+def test_a_question_of_the_coder_on_an_st_case_goes_to_the_e2e_writer(chain: ProjectStore) -> None:
+    """Spec 47 5.6: the test writer may not change an end-to-end test."""
+    models = happy_models()
+    models.fakes["strong"].responses = [with_screen(), *[OK] * 4]
+    question = CoderQuestion(test_id="TC-ST-0002", question="Can it wait for the orders?")
+    models.fakes["std"].responses = [
+        code_for(1),
+        code_for(2),
+        code_for(2).model_copy(update={"questions": [question]}),
+        code_for(3, "order-history"),
+    ]
+    models.fakes["light"].responses = [
+        slice_tests(1),
+        smoke(),
+        st_file("signin", "TC-ST-0001"),
+        slice_tests(2),
+        st_file("reset", "TC-ST-0002"),
+        KEEP,
+        later("TC-ST-0002"),
+        slice_tests(3, "order-history"),
+        st_file("orders", "TC-ST-0002", "TC-ST-0004"),
+        st_file("rest", "TC-ST-0003"),
+    ]
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1))
+    sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2), *green(1, 2))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3))
+    sandbox.add(*[run(SandboxStep.TYPECHECK)] * 5)
+    sandbox.add(run(IT, passed=IT_IDS), run(ST, passed=[*ST_IDS, SMOKE_ID]))
+    sandbox.add_probe(
+        run(IT, passed=READY_IT),
+        run(ST, passed=[SMOKE_ID]),
+        run(ST, passed=["TC-ST-0001"]),
+        run(IT, passed=["TC-IT-0003"]),
+        causes(ST, {"TC-ST-0002": "it needs an order"}),
+    )
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    answer = models.fakes["light"].calls[6]
+    assert "Can it wait for the orders?" in answer.user and "end-to-end" in answer.system
+    asked = [ids for step, ids in sandbox.probes if step is ST]
+    assert asked[2:] == [("TC-ST-0002",), ("TC-ST-0002", "TC-ST-0004")]
 
 
 def path_run(chain: ProjectStore, light: list[object], *probes: SandboxResult) -> ImplResult:

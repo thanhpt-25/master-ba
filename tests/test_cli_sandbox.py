@@ -2,13 +2,16 @@
 
 import argparse
 import json
+import os
+import signal
+import time
 from pathlib import Path
 
 import pytest
 
 from impl.test_docker_sandbox import FakeEngine
 from masterba.cli import main
-from masterba.cli_sandbox import dispatch_sandbox
+from masterba.cli_sandbox import _stop_is_interrupt, dispatch_sandbox
 from masterba.impl.docker_sandbox import SandboxUnavailableError
 from masterba.impl.stack import STACKS_DIR
 
@@ -47,3 +50,12 @@ def test_an_unsupported_docker_host_is_unavailable(monkeypatch: pytest.MonkeyPat
     with pytest.raises(SandboxUnavailableError, match="unsupported"):
         DockerEngine("ssh://somewhere")
     assert DockerEngine("tcp://127.0.0.1:9") is not None
+
+
+def test_sigterm_ends_a_run_like_an_interrupt() -> None:
+    """Spec 47 5.6: the pipeline keeps a green slice on KeyboardInterrupt."""
+    before = signal.getsignal(signal.SIGTERM)
+    with pytest.raises(KeyboardInterrupt), _stop_is_interrupt():
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(1)
+    assert signal.getsignal(signal.SIGTERM) is before

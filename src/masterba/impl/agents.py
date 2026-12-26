@@ -107,8 +107,11 @@ class FileChanges(FrozenModel):
     note: str = ""
     # Files to see in full before answering (spec 47 section 6.4).
     needs: list[str] = Field(default_factory=list)
+    # The end-to-end writer only: a case that cannot be set up yet, and the id of the slice it
+    # waits for (spec 47 section 5.6).
+    later: dict[str, str] = Field(default_factory=dict)
 
-    @field_validator("files", "delete", "needs", mode="before")
+    @field_validator("files", "delete", "needs", "later", mode="before")
     @classmethod
     def _json_text(cls, value: object) -> object:
         return _read_json_text(value)
