@@ -72,6 +72,12 @@ The reader also gets the conventions of the chosen stack. What the stack fixes (
 
 **Where it runs.** Inside the run, after it is opened and before the architect, so its tokens are in the budget and in the ledger (stage `readiness`). The result is kept in the checkpoint; the review is not repeated on a resume. A run started for a Decision Record on finished code does not repeat it either: it takes the manual cases from the last report.
 
+**Data from before a change is a manual kind too** (`earlier_data`, added 2026-12-26). Finding of the car booking project (RUN-0034): a Decision Record adds the number of passengers to a booking, and the system test TC-ST-0036 checks that bookings registered before the introduction keep it empty. Every system test starts on an empty database, the application refuses a booking without the number, and a test may not write to the database. The end-to-end writer said exactly this and wrote no test; the harness answered "TC-ST-0036 has no test named after it" (70,000 tokens) and would have asked until the run stopped.
+
+- Only an ST case can be of this kind: an integration test can insert the old row itself. Code checks that the text of the case speaks of data from before the introduction, a migration or a release; the word of a model is not enough.
+- The design reader may name it, and so may the **end-to-end writer** (`manual` in its answer: case id to reason), because a run for a Decision Record has no design review. What code refuses goes back to the writer with the reason.
+- The case then counts as every manual case: no test is asked for, the reason is in the report and in the test specification, the checkpoint keeps it.
+
 **Gaps.** A run with gaps stops with one reason per gap (`design readiness: design gap: ...`, class `design`). The decision agent then settles them **in one decision step**: it answers every gap, and code applies the fail-closed checks of spec 45 to each answer.
 
 - An answer "this is no gap" drops that gap: the second reading wins.
@@ -397,6 +403,16 @@ Finding of the car booking project (RUN-0005, 2026-12-26). After a fix of the fi
 
 - **When every test that ran passed and the runner ended with an error, the text says that**, and each line of the output is given once (lines that differ only in numbers are the same line). The cause and the name of the file are then in it.
 - The conventions of the NestJS stack say that nothing a test file starts runs on after it, and how a start that must fail is tested.
+
+### 6.22 A change costs what it changes
+
+Finding of the car booking project (RUN-0034, 2026-12-26). One new input field, about 400 changed lines, used 1,313,174 tokens and was not finished: SL-03 250,000, SL-10 601,000, SL-14 463,000 up to its stop, SL-15 not begun. 24 % went to five answers that only asked for files. Three causes are repaired here:
+
+- **A slice whose design did not change has nothing to code.** SL-15 is affected only because one step of an integration case was worded for the new field; none of its design items changed. When a slice is done again and no design item of it was changed or added, its steps and gates run first, and the coder is called only when they fail, with that failure. When the slice changed no file at all, there is no diff and no review. An added design item is therefore listed in the change notes like a changed one.
+- **A stored value has a writer and a reader.** The scout named the record of a booking in SL-10 and SL-14 and not the repository that fills it; the coder asked for that file both times (64,000 and 83,000 tokens). In a slice that is done again, the infrastructure files that import an infrastructure file shown to the coder are shown with it, by code. The prompt of the scout says to follow a new or changed field from the screen to the table.
+- **A request that becomes invalid breaks the tests of other slices.** The number of passengers is required, so every test that books without it gets status 400. This was found by the early IT and ST of SL-10 and cost five calls (about 310,000 tokens). The brief of the scout for the test writer, and what the test writer reads about the change, now say to correct the existing tests and helpers that send the old request in the same answer. End-to-end tests stay with their own writer.
+
+Not changed here: the slices of one Decision Record still run one after the other, each with its own tests, code and review.
 
 ## 7. The harness is tested without paid runs (PR 47.5)
 
