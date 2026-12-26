@@ -126,6 +126,8 @@ class _SliceState:
     test_hashes: dict[str, str] = field(default_factory=dict)
     gate_counts: list[int] = field(default_factory=list)
     test_fixes: int = 0
+    # spec 47 section 5.2: the questions asked before the early cases, which have their own
+    asked_before: int = 0
     # spec 47 section 6.10: the failures of test files the test writer was already asked about
     asked_fixes: set[str] = field(default_factory=set)
     # spec 44 10.46: the failing cases of the last green run (case, head of message), and those
@@ -645,7 +647,7 @@ def _answer(
         told = state.ask_st(st)
         rest = [q for q in questions if q not in st]
         return f"{told} {_answer(ctx, item, stats, state, rest, counted)}" if rest else told
-    if counted and stats.questions >= MAX_QUESTIONS:
+    if counted and stats.questions - state.asked_before >= MAX_QUESTIONS:
         return (
             f"No more questions on {item.id} ({MAX_QUESTIONS} were asked); "
             "make the tests pass as they are."
@@ -1131,6 +1133,8 @@ def _refactor(
             required,
             ["The reviewer found these blocking issues; change the code:", *lines],
         )
+        if state.green is not None:  # a stop from here on keeps the correction (47 section 5.2)
+            state.green = snapshot(ctx.workspace, workspace_files(ctx.workspace))
 
 
 class ImplProgress(FrozenModel):

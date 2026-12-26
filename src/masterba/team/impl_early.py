@@ -260,6 +260,7 @@ def early_cases(
 ) -> dict[SandboxStep, list[str]]:
     """Run what this green slice makes ready; returns the cases that pass, per step."""
     work = _Work(item, stats, state, required)
+    state.asked_before = stats.questions
     passed: dict[SandboxStep, list[str]] = {}
     stage = ctx.ledger.stage
     ctx.ledger.at("early", item.id)
@@ -270,6 +271,8 @@ def early_cases(
         ctx.team.log("early-lost", str(lost))
     finally:
         ctx.unbuilt = ()
+    if state.green is not None:  # with the tests written here
+        state.green = snapshot(ctx.workspace, workspace_files(ctx.workspace))
     ctx.ledger.at(stage, item.id)
     return passed
 

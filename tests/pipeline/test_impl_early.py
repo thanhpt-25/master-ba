@@ -40,6 +40,7 @@ from masterba.impl.changes import read_slice_plan
 from masterba.impl.report import get_report
 from masterba.impl.sandbox import FakeSandbox, SandboxResult, SandboxStep
 from masterba.impl.stops import reason_of, stop_class
+from masterba.llm import LLMError
 from masterba.models.enums import TeamRunStatus
 from masterba.pipeline import Resume, run_impl
 from masterba.pipeline.impl import ImplResult
@@ -249,6 +250,79 @@ def test_the_scout_picks_the_files_of_a_failing_it_case(chain: ProjectStore) -> 
     first, fix = (c.user for c in models.fakes["std"].calls[:2])
     assert f'<file path="{main}">' not in first and f'<file path="{main}">' in fix
     assert "nowhere.ts" not in fix
+
+
+def test_the_early_cases_have_questions_of_their_own(chain: ProjectStore) -> None:
+    """RUN-0005 SL-14: the test signed in with the wrong account and nobody was told."""
+
+    def asks(text: str) -> CodeChanges:
+        question = CoderQuestion(test_id="TC-IT-0002", question=text)
+        return code_for(1).model_copy(update={"questions": [question]})
+
+    fixed = slice_tests(1)
+    fixed = fixed.model_copy(
+        update={
+            "files": [
+                f.model_copy(update={"content": f.content + "\n// the first administrator\n"})
+                for f in fixed.files
+            ]
+        }
+    )
+    models = Models(
+        strong=[demo_architecture(), code_for(1), OK, OK, OK, OK],
+        std=[
+            asks("One?"),
+            asks("Two?"),
+            asks("Wrong account."),
+            code_for(2),
+            code_for(3, "order-history"),
+        ],
+        light=[
+            slice_tests(1),
+            KEEP,
+            KEEP,
+            fixed,
+            slice_tests(2),
+            slice_tests(3, "order-history"),
+            e2e_tests(),
+        ],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)))
+    sandbox.add(*[*green(1)[:2], run(UNIT, failed=ut(1))] * 2, *green(1) * 2)
+    sandbox.add(run(UNIT, passed=ut(1), failed=ut(2)), *green(1, 2))
+    sandbox.add(run(UNIT, passed=ut(1, 2), failed=ut(3)), *green(1, 2, 3), *system_green())
+    sandbox.add_probe(failing_it("TC-IT-0002"), run(IT, passed=READY_IT))
+    result = run_impl(chain, models.picker(), sandbox, stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    assert "Wrong account." in models.fakes["light"].calls[3].user
+    assert result.stats["SL-01"]["questions"] == 3
+    assert result.stats["SL-01"]["advisories"] == []
+
+
+def test_a_stop_in_the_review_keeps_the_correction(chain: ProjectStore) -> None:
+    """RUN-0005 SL-14: what the review had repaired was thrown away by the stop."""
+    better = code_for(1)
+    better = better.model_copy(
+        update={
+            "files": [
+                f.model_copy(update={"content": f.content + "// outside the transaction\n"})
+                for f in better.files
+            ]
+        }
+    )
+    path = better.files[0].path
+    models = Models(
+        strong=[demo_architecture(), blocker(path), LLMError("unreachable")],
+        std=[code_for(1), better],
+        light=[slice_tests(1)],
+    )
+    sandbox = FakeSandbox()
+    sandbox.add(run(UNIT, failed=ut(1)), *green(1) * 2)
+    with pytest.raises(LLMError):
+        run_impl(chain, models.picker(), sandbox, stack=NEST)
+    code = next(chain.path.rglob("slice1.service.ts"))
+    assert "outside the transaction" in code.read_text(encoding="utf-8")
 
 
 def test_a_green_slice_survives_a_stop_for_the_budget(chain: ProjectStore) -> None:

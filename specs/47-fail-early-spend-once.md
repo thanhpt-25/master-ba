@@ -108,6 +108,10 @@ A case that still fails is left to the system step and named in the advisories o
 
 **What a stop keeps.** When a slice is green (unit tests and gates) and the run then stops for the token budget, an unreachable model or an interrupt, during its early cases or its review, the workspace goes back to the last green state of the slice, which is committed and named in the checkpoint. A resume goes on with the early cases of that slice; its tests and code are not paid for again. Any other stop drops the slice as before. Finding of RUN-0025 on a copy (2026-12-24): SL-21 was green twice and lost twice, 491,000 and 210,000 tokens.
 
+What the early cases and the review add is kept in the same way: the end-to-end tests written for the slice, and each correction for the reviewer that came back green. RUN-0005 (2026-12-26) was stopped after four ST cases of SL-14 had passed and a blocker of the review was repaired; both went back to the state before.
+
+**The early cases have questions of their own.** The limit of two questions per slice counts from the start of the early cases again. The coder of SL-14 had asked its two while it wrote the slice. Then TC-IT-0011 failed because the test signed in with the wrong account; the coder said so twice and was told that no more questions are read, so nobody corrected the test (141,000 tokens for two answers without a change).
+
 ### 5.3 The smoke case
 
 When the slices of the first path are done, the e2e writer writes the shared helpers and one **smoke case**: sign in with every role the application has an account for, and create the start data the ST cases need, as far as the application can do it already. It has the reserved id `TC-ST-0000`, which no test specification uses, so it is run and read like any other case. It is in no count of the report.
