@@ -1,8 +1,11 @@
 """Spec 47 section 6.4: small briefs, files on request, and what a retry leaves out."""
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+
+import pytest
 
 from implhelpers import (
     OK,
@@ -86,6 +89,33 @@ def test_a_file_the_coder_asks_for_is_shown_in_full_in_the_same_attempt(
     rows = RunLedger(chain.path / "runs" / result.run_id).calls()
     results = [r["result"] for r in rows if r["role"] == "coder"]
     assert results == ["accepted", "asked for files", "accepted", "accepted"]
+
+
+def test_files_asked_for_are_added_to_those_shown_before(
+    chain: ProjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SL-11 of RUN-0005: the asked files used the budget and pushed out the first ones."""
+    monkeypatch.setattr("masterba.team.impl_briefs.FULL_BUDGET", 650)
+    models = Models(
+        strong=[demo_architecture(), OK, OK, OK, OK],
+        std=[code_for(1), code_for(2), CodeChanges(needs=[FIRST]), code_for(3, "order-history")],
+        light=[slice_tests(1), slice_tests(2), slice_tests(3, "order-history"), e2e_tests()],
+    )
+    result = run_impl(chain, models.picker(), sandbox_for_three(), stack=NEST)
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    first, second = (
+        set(re.findall(r'<file path="([^"]+)">', c.user)) for c in models.fakes["std"].calls[2:4]
+    )
+    assert "backend/src/app.module.ts" in first and FIRST not in first
+    assert first | {FIRST} <= second
+
+
+def test_the_scout_looks_first_in_a_new_slice_that_builds_on_another(chain: ProjectStore) -> None:
+    models, result = run_three(chain, [code_for(2)])
+    assert result.status is TeamRunStatus.DONE, result.escalations
+    # only SL-02 builds on another slice: the first call of its test writer and of its coder
+    asked = [c.user.splitlines()[0] for c in models.fakes["scout"].calls]
+    assert len(asked) == 2 and all("SL-02" in line for line in asked)
 
 
 def test_a_file_not_seen_in_full_is_not_overwritten(chain: ProjectStore) -> None:

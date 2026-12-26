@@ -86,7 +86,7 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
                         if _is_redo(ctx, item)
                         else "The tests of this slice fail; write the code that makes them pass."
                     ],
-                    scout=_is_redo(ctx, item),
+                    scout=_is_redo(ctx, item) or bool(item.depends_on),
                 )
             )
             state.green = snapshot(ctx.workspace, workspace_files(ctx.workspace))
@@ -94,7 +94,8 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
             team.set_status(code_task, TaskStatus.DONE)
             team.set_status(review_task, TaskStatus.IN_PROGRESS)
             code = snapshot(ctx.workspace, workspace_files(ctx.workspace))
-            _refactor(ctx, item, stats, state, required, advisories)
+            later = [s for s in ctx.architecture.plan.slices if s.id not in {*done, item.id}]
+            _refactor(ctx, item, stats, state, required, advisories, later)
             if snapshot(ctx.workspace, workspace_files(ctx.workspace)) != code:
                 run_again(ctx, stats, passed)
         except _Stop as stop:
@@ -108,6 +109,7 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
         team.set_status(review_task, TaskStatus.DONE)
         done.append(item.id)
         ctx.green = {}
+        ctx.handed.pop(item.id, None)
         last_redo = _is_redo(ctx, item) and ctx.change and set(ctx.change.redo) <= set(done)
         if item.id in ctx.architecture.plan.first_path or last_redo:
             ctx.smoke = False  # built now, or a DR may have changed an account or the start data

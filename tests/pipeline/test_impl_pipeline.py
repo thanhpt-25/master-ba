@@ -128,6 +128,7 @@ def test_a_fake_run_goes_red_then_green_per_slice_and_commits(
     assert all(u.status is ItemStatus.ACTIVE for u in units.values())
     assert result.code_units == len(units)
     assert result.tokens_by_model == {
+        "scout": 300,
         "strong": 750,
         "light": 600,
         "std": 450,

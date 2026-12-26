@@ -1038,6 +1038,7 @@ def run_impl(
         smoke=saved_progress.smoke,
         green=green,
         waiting=dict(saved_progress.waiting),
+        handed={k: list(v) for k, v in saved_progress.handed.items()},
         leftover=leftover,
         calls=ledger,
     )
