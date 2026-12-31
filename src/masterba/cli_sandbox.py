@@ -23,6 +23,7 @@ from masterba.impl.stack import STACKS_DIR, list_profiles, load_profile
 from masterba.impl.stops import ADVICE
 from masterba.impl.tiers import ModelPicker
 from masterba.llm import LLM
+from masterba.llm.replay import ReplayLLM, ReplayStop, read_record
 from masterba.models import StackChoice
 from masterba.models.enums import TeamRunStatus
 from masterba.pipeline.impl import (
@@ -116,6 +117,14 @@ def add_impl_parser(stages: Any, project_id: Callable[[str], str]) -> None:
         metavar="DR-####",
         help="apply a propagated Decision Record: re-run only the slices it affects",
     )
+    impl.add_argument(
+        "--replay",
+        default=None,
+        type=Path,
+        metavar="DIR",
+        help="with --resume, on a copy: answer every model call from the transcripts of a "
+        "later copy of the run, in DIR; no model is called (spec 53)",
+    )
 
 
 def add_impl_check_parser(commands: Any, project_id: Callable[[str], str]) -> None:
@@ -175,6 +184,9 @@ def run_impl_cli(
         raise ValueError("--reopen-system needs --resume RUN-####")
     if choice is None and args.option:
         raise ValueError("--option needs --stack")
+    replay = _replay(args, store)
+    if replay is not None:
+        llm_factory = replay.factory  # one record answers every model of the run
     profile_id = choice.profile if choice else stack_of(store)
     profile = load_profile(stacks_dir, profile_id)
     try:
@@ -205,6 +217,9 @@ def run_impl_cli(
                 from_dr=args.resume_from_dr,
                 before_open=lambda: check_models(picker),
             )
+    except ReplayStop as stop:
+        assert replay is not None
+        return _replay_done(replay, store, args.resume, str(stop))
     except NothingToRerunError as error:
         _emit({"stage": "CODE", "status": "nothing_to_rerun", "reason": str(error)})
         return 0
@@ -221,4 +236,35 @@ def run_impl_cli(
         )
         return 1
     _emit(impl_summary(result))
+    if replay is not None:
+        return _replay_done(replay, store, args.resume, "")
     return 3 if result.status is TeamRunStatus.ESCALATED else 0
+
+
+def _replay(args: argparse.Namespace, store: ProjectStore) -> ReplayLLM | None:
+    """The record that answers a replayed resume (spec 53), or None for a paid run."""
+    source: Path | None = getattr(args, "replay", None)
+    if source is None:
+        return None
+    if not args.resume:
+        raise ValueError("--replay needs --resume RUN-####")
+    own = store.path / "runs" / args.resume / "transcripts"
+    if not source.is_dir():
+        raise ValueError(f"--replay: {source} is not a folder of transcripts")
+    if own.is_dir() and source.resolve() == own.resolve():
+        raise ValueError("--replay: DIR is the run's own transcripts, which the replay writes")
+    numbers = [int(p.name.split("-", 1)[0]) for p in own.glob("[0-9]*-round-*.txt")]
+    after = max(numbers, default=0)
+    return ReplayLLM(read_record(source, after=after), source=str(source))
+
+
+def _replay_done(replay: ReplayLLM, store: ProjectStore, run_id: str, stop: str) -> int:
+    """Write and print what the replay found; 3 when the run went another way (spec 53)."""
+    path = replay.write_report(store.path / "runs" / run_id)
+    report = replay.report()
+    summary = {k: v for k, v in report.items() if k != "calls"}
+    out: dict[str, Any] = {"stage": "CODE", "replay": summary, "report": str(path)}
+    if stop:
+        out["stop"] = stop
+    _emit(out)
+    return 3 if report["ended"] == "diverged" else 0
