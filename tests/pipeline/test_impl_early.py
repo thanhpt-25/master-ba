@@ -165,8 +165,29 @@ def test_a_failing_it_case_is_fixed_with_the_brief_of_its_slice(chain: ProjectSt
 
 
 def test_a_case_that_still_fails_is_left_to_the_system_step(chain: ProjectStore) -> None:
-    _, result = early_it(chain, *[failing_it("TC-IT-0002")] * 3, fixes=2)
+    """Spec 54: a turn of the coder that leaves the same cause ends the fixes."""
+    _, result = early_it(chain, *[failing_it("TC-IT-0002")] * 2, fixes=1)
     assert result.stats["SL-01"]["advisories"] == ["left to the system step: TC-IT-0002"]
+    log = sorted((chain.path / "runs" / result.run_id / "transcripts").glob("*early-no-gain*"))
+    assert len(log) == 1 and "SL-01" in log[0].read_text()
+
+
+def it_failing(message: str) -> SandboxResult:
+    passed = [tc for tc in READY_IT if tc != "TC-IT-0002"]
+    return causes(IT, {"TC-IT-0002": message}, passed=passed)
+
+
+def test_a_fix_that_changes_the_cause_gets_the_next_turn(chain: ProjectStore) -> None:
+    """Spec 54: another message after a turn is progress, so the next turn is paid as before."""
+    first, second = it_failing("expected 200, got 500"), it_failing("expected 200, got 403")
+    _, result = early_it(chain, first, second, second, fixes=2)
+    assert result.stats["SL-01"]["advisories"] == ["left to the system step: TC-IT-0002"]
+
+
+def test_a_fix_that_changes_the_cause_and_then_passes(chain: ProjectStore) -> None:
+    first, second = it_failing("expected 200, got 500"), it_failing("expected 200, got 403")
+    _, result = early_it(chain, first, second, run(IT, passed=READY_IT), fixes=2)
+    assert result.stats["SL-01"]["advisories"] == []
 
 
 def test_a_fix_that_breaks_the_slice_is_undone(chain: ProjectStore) -> None:

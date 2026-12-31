@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from functools import partial
 
 from masterba.impl.agents import CoderQuestion
+from masterba.impl.causes import Signature, signature
 from masterba.impl.code_gates import hashes, snapshot
 from masterba.impl.docker_sandbox import SandboxUnavailableError, unset_settings
 from masterba.impl.paths import layer_of
@@ -181,18 +182,39 @@ def _unset_note(names: Sequence[str]) -> str:
     )
 
 
+def _causes(left: Sequence[str], messages: dict[str, str]) -> frozenset[tuple[str, Signature]]:
+    """The failing cases with the cause of each (spec 54)."""
+    return frozenset((tc, signature(tc, messages.get(tc, ""))) for tc in left)
+
+
 def _prove(
-    ctx: ImplContext, work: _Work, step: SandboxStep, ids: Sequence[str], *, asks: int, fixes: int
+    ctx: ImplContext,
+    work: _Work,
+    step: SandboxStep,
+    ids: Sequence[str],
+    *,
+    asks: int,
+    fixes: int,
+    no_gain_ends: bool = True,
 ) -> tuple[list[str], dict[str, str]]:
-    """Run `ids` and fix what fails, the e2e writer and the coder in turn; what still fails."""
+    """Run `ids` and fix what fails, the e2e writer and the coder in turn; what still fails.
+
+    `no_gain_ends`: a turn of the coder that leaves the same cases failing for the same causes
+    ends the fixes (spec 54); the smoke case keeps its turns, because its failure stops the run.
+    """
     writer = asks > 0
     told: list[str] = []
+    fixed: frozenset[tuple[str, Signature]] | None = None  # what failed before the coder's turn
     while True:
         ids = [tc for tc in ids if tc not in ctx.waiting and is_automatic(ctx, tc)]
         if not ids:
             return [], {}
         left, text, messages = _failing(ctx, step, ids)
         if not left or not fixes:
+            return left, messages
+        now = _causes(left, messages)
+        if no_gain_ends and now == fixed:
+            ctx.team.log("early-no-gain", f"{work.item.id}: the same causes after a fix: {text}")
             return left, messages
         feedback = [text]
         # Spec 47 6.15: neither the test nor a second turn of the coder gives a setting its value.
@@ -206,9 +228,10 @@ def _prove(
             asks, writer = asks - 1, False
             note, changed = _ask_writer(ctx, work, left, text)
             if changed:
+                fixed = None  # the tests changed: the next run is not the coder's result
                 continue
             feedback.append(note)
-        fixes, writer = fixes - 1, True
+        fixes, writer, fixed = fixes - 1, True, now
         if not _fix(ctx, work, feedback):
             return left, messages
 
@@ -381,7 +404,7 @@ def run_first_path(ctx: ImplContext, done: Collection[str], required: list[str])
     try:
         if SMOKE_ID not in _named_in(ctx):
             _write(ctx, work, [SMOKE_ID])
-        prove = partial(_prove, ctx, work, SandboxStep.TEST_ST, [SMOKE_ID])
+        prove = partial(_prove, ctx, work, SandboxStep.TEST_ST, [SMOKE_ID], no_gain_ends=False)
         left, messages = prove(asks=SMOKE_FIXES, fixes=SMOKE_FIXES)
         if left:
             raise _path_stop(messages)
