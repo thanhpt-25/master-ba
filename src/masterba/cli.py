@@ -36,6 +36,7 @@ from masterba.cli_accounts import (
     dispatch_audit,
     dispatch_user,
 )
+from masterba.cli_bench import BENCH_ERRORS, add_bench_parsers, dispatch_bench
 from masterba.cli_guard import add_guard_parsers, dispatch_guard
 from masterba.cli_kb import KB_ERRORS, add_kb_parsers, dispatch_kb
 from masterba.cli_library import (
@@ -217,6 +218,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_stop_parser(stages, _project_id)
     _add_dr_parsers(commands)
     _add_question_parsers(commands)
+    add_bench_parsers(commands)
     quality = commands.add_parser("quality", help="quality report of the latest documents")
     quality.add_argument("--project", type=_project_id, required=True)
     quality.add_argument("--out", type=Path, default=None, help="write Markdown here")
@@ -713,6 +715,8 @@ BEFORE_READY: dict[str, Handler] = {
     "audit": lambda a, root, _: dispatch_audit(a, root),
     "sandbox": lambda a, *_: dispatch_sandbox(a),
     "doctor": lambda a, root, _: _doctor(a, root),
+    # spec 17: each run prepares its own scratch work tree
+    "bench": lambda a, _, llm: dispatch_bench(a, llm),
 }
 # Commands on the work tree as a whole.
 ON_ROOT: dict[str, Handler] = {
@@ -764,6 +768,7 @@ def main(argv: Sequence[str] | None = None, *, llm_factory: LLMFactory | None = 
         *KB_ERRORS,
         *LIBRARY_ERRORS,
         *REVIEW_ERRORS,
+        *BENCH_ERRORS,
         OSError,
         ValueError,
     ) as exc:

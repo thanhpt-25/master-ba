@@ -19,7 +19,9 @@ Spec numbers continue at 16. The number 14 is taken by work on the unmerged bran
 > | O8 (diagrams) | done, specs 31 and 34 |
 > | Phase 10 (code generation) | built as the Implementation phase, specs 44 to 52, on the owner's decision |
 >
-> Still open: the benchmark (Phase 17), a real company template and intake (A2, O3), import of existing workbooks (E2), the UAT stage (A8), backups and releases (C2, C5), and the pilot (Phase 22).
+> **Update 2027-01-01.** Phase 17 is built (spec 17: `masterba bench`, cases in `benchmarks/`); its baseline run with a real model and the supported-models table wait for the owner.
+>
+> Still open: the benchmark's baseline run (Phase 17), a real company template and intake (A2, O3), import of existing workbooks (E2), the UAT stage (A8), backups and releases (C2, C5), and the pilot (Phase 22).
 
 ## 1. Where the project stands
 

@@ -7,7 +7,8 @@ import pytest
 
 from factories import draft_for, qa_pass
 from masterba.agents import BrdDraft, QaIssue, QaReport
-from masterba.llm import FakeLLM
+from masterba.llm import FakeLLM, LLMOutputError
+from masterba.llm.replay import read_record
 from masterba.models.enums import DocType, TeamRunStatus
 from masterba.team import (
     PROGRESS,
@@ -164,6 +165,33 @@ def test_recording_llm_logs_request_and_response(store: ProjectStore) -> None:
     request = (team.transcripts_dir / names[0]).read_text("utf-8")
     assert "SYS" in request
     assert "USER" in request
+
+
+def test_recording_llm_marks_an_answer_that_could_not_be_read(store: ProjectStore) -> None:
+    team = open_team(store)
+    team.begin_round()
+    fake = FakeLLM([LLMOutputError("no tool call", 30, 5)])
+    with pytest.raises(LLMOutputError):
+        RecordingLLM(fake, team).generate(
+            system="SYS", user="USER", output=BrdDraft, tool_name="submit_brd"
+        )
+    names = sorted(p.name for p in team.transcripts_dir.iterdir())
+    assert names == ["001-round-1-submit_brd-request.txt", "002-round-1-submit_brd-unusable.txt"]
+    assert (team.transcripts_dir / names[1]).read_text("utf-8") == "no tool call\n"
+    calls = read_record(team.transcripts_dir)
+    assert [(c.tool, c.answer, c.text) for c in calls] == [
+        ("submit_brd", "unreadable", "no tool call")
+    ]
+
+
+def test_recording_llm_leaves_the_mark_to_the_implementation_loop(store: ProjectStore) -> None:
+    team = open_team(store)
+    fake = FakeLLM([LLMOutputError("no tool call")])
+    with pytest.raises(LLMOutputError):
+        RecordingLLM(fake, team, mark_unusable=False).generate(
+            system="s", user="u", output=BrdDraft, tool_name="t"
+        )
+    assert [p.name for p in team.transcripts_dir.iterdir()] == ["001-round-0-t-request.txt"]
 
 
 def test_qa_pass_helper_is_an_empty_report() -> None:

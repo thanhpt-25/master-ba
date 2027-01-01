@@ -24,3 +24,23 @@ def test_qa_issue_stats_counts_issues_but_not_downgrade_notes(tmp_path: Path) ->
         [sys.executable, str(SCRIPT), str(tmp_path)], capture_output=True, text=True, check=True
     )
     assert done.stdout.split() == ["2", "BASIC_DESIGN", "BD-03"]
+
+
+LARGE = Path(__file__).parents[1] / "scripts" / "make_large_intake.py"
+LARGE_INTAKE = Path(__file__).parents[1] / "benchmarks" / "cases" / "large-ja" / "intake.md"
+
+
+def test_make_large_intake_writes_the_committed_intake(tmp_path: Path) -> None:
+    out = tmp_path / "intake.md"
+    done = subprocess.run(
+        [sys.executable, str(LARGE), str(out)], capture_output=True, text=True, check=True
+    )
+    text = out.read_text("utf-8")
+    assert text == LARGE_INTAKE.read_text("utf-8"), "run scripts/make_large_intake.py"
+    lines = sum(1 for line in text.splitlines() if line.startswith("- "))
+    assert lines >= 300
+    assert done.stdout.strip().endswith(f"{lines} requirement lines")
+    usage = subprocess.run(
+        [sys.executable, str(LARGE), "a", "b"], capture_output=True, text=True, check=False
+    )
+    assert usage.returncode == 2

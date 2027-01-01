@@ -1,0 +1,7 @@
+{
+  "id": "hrm-employee-ja",
+  "title": "人事管理システム（従業員情報管理）: a small Japanese intake (16 lines)",
+  "intake": "intake.txt",
+  "language": "ja",
+  "config": {"team_token_budget": 300000}
+}
