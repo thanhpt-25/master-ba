@@ -29,6 +29,8 @@ from masterba.agents.unit_test_writer import (
     validate_unit_test_draft,
     write_unit_tests,
 )
+from masterba.impl.readiness import Readiness
+from masterba.impl.stack import STACKS_DIR
 from masterba.knowledge import open_session
 from masterba.llm import LLM
 from masterba.models import (
@@ -44,6 +46,7 @@ from masterba.models import (
 )
 from masterba.models.enums import DocType, Level, LinkType, ReviewStage, TeamRunStatus
 from masterba.pipeline.basic import DESIGN_DOC_ID
+from masterba.pipeline.design_reading import READER, gap_feedback, read_gaps, save_reading
 from masterba.pipeline.srs import SRS_DOC_ID
 from masterba.pipeline.stage import (
     KnowledgeOpener,
@@ -78,8 +81,10 @@ from masterba.team import (
     DesignTestStart,
     Question,
     RecordingLLM,
+    Team,
     run_design_test_team,
 )
+from masterba.team.models import MessageType
 from masterba.trace_store import (
     InvalidDocumentError,
     ProjectStore,
@@ -162,6 +167,62 @@ def assign_detail_ids(
     return DetailArtifacts(documents, tuple(unique_links(links)))
 
 
+Reading = tuple[Readiness | None, str]
+
+
+def _read(
+    store: ProjectStore,
+    team: Team,
+    outcome: DesignTestResult[DetailDesignDraft, UnitTestDraft],
+    basic: BasicDesignContent,
+    reader: LLM,
+    stacks_dir: Path,
+) -> Reading:
+    artifacts = assign_detail_ids(outcome, project_id=store.project_id)
+    (_, detail), (_, tests) = artifacts.documents
+    assert isinstance(detail, DetailDesignContent) and isinstance(tests, TestSpecContent)
+    return read_gaps(
+        store,
+        team,
+        reader,
+        basic=basic,
+        detail=detail,
+        unit_cases=tests.items,
+        stacks_dir=stacks_dir,
+    )
+
+
+def _read_and_revise(
+    store: ProjectStore,
+    team: Team,
+    hooks: DesignTestHooks[DetailDesignDraft, UnitTestDraft],
+    outcome: DesignTestResult[DetailDesignDraft, UnitTestDraft],
+    basic: BasicDesignContent,
+    reader: LLM,
+    stacks_dir: Path,
+) -> tuple[DesignTestResult[DetailDesignDraft, UnitTestDraft] | None, Reading]:
+    """Read the draft for gaps; with gaps, one more cycle of the writers, then read again.
+
+    The cycle runs only when a round and tokens are left, so the reading never makes the stage
+    escalate on its own (spec 63 section 3.2).
+    """
+    reading = _read(store, team, outcome, basic, reader, stacks_dir)
+    found = reading[0]
+    if found is None or not found.gaps:
+        return outcome, reading
+    if team.rounds >= team.max_rounds or team.budget_exhausted():
+        team.post(READER, "team", MessageType.FEEDBACK, None, "no round left to settle the gaps")
+        return outcome, reading
+    lines = tuple(gap_feedback(g) for g in found.gaps)
+    for line in lines:
+        team.post(READER, "designer", MessageType.FEEDBACK, None, line[:2000])
+    start = DesignTestStart(outcome.design, outcome.tests, lines, lines, outcome.unresolved)
+    revised = run_design_test_team(team, hooks, start)
+    if revised is None:
+        return None, reading
+    return revised, _read(store, team, revised, basic, reader, stacks_dir)
+
+
 def _srs_text(store: ProjectStore) -> str:
     """The active SRS items, or "" when the project has no SRS (spec 33 section 4)."""
     if not document_exists(store, SRS_DOC_ID):
@@ -179,6 +240,7 @@ def run_detail_design(
     qa_llm: LLM | None = None,
     resume: Resume | None = None,
     knowledge: KnowledgeOpener = open_session,
+    stacks_dir: Path = STACKS_DIR,
 ) -> StageResult:
     """Run the Detail Design stage as a three-member team; artifacts are written only when done."""
     check_stage_start(store, ReviewStage.DETAIL)  # before the team opens (spec 15 3.2)
@@ -321,6 +383,13 @@ def run_detail_design(
     outcome = run_design_test_team(team, hooks, start)
     if outcome is None:
         return stage_result(team, team.finish(TeamRunStatus.ESCALATED))
+    reading: tuple[Readiness | None, str] | None = None
+    if get_config(store).detail_readiness:  # spec 63 section 3
+        outcome, reading = _read_and_revise(
+            store, team, hooks, outcome, content, reviewer, stacks_dir
+        )
+        if outcome is None:
+            return stage_result(team, team.finish(TeamRunStatus.ESCALATED))
 
     artifacts = assign_detail_ids(outcome, project_id=store.project_id)
     for document, doc_content in artifacts.documents:
@@ -330,6 +399,8 @@ def run_detail_design(
     paths = [
         render_to_project(store, document.id, templates_root) for document, _ in artifacts.documents
     ]
+    if reading is not None and reading[0] is not None:
+        save_reading(store, team.run_id, reading[1], reading[0])
     run = team.finish(TeamRunStatus.DONE)
     return stage_result(
         team,

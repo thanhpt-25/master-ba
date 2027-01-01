@@ -22,7 +22,7 @@ from masterba.change.conflicts import (
 )
 from masterba.change.diffview import diff_versions
 from masterba.change.impact import Impact
-from masterba.change.lifecycle import LifecycleError, mark_propagated
+from masterba.change.lifecycle import LifecycleError, mark_propagated, order_key
 from masterba.change.links import links_for_document, missing_links
 from masterba.change.patch import (
     PatchContext,
@@ -154,8 +154,9 @@ def unsettled_before(
     """
     wanted = set(documents)
     found: list[tuple[str, list[str]]] = []
-    for other in sorted(list_decision_records(store), key=lambda d: d.id):
-        if before is not None and other.id >= before:
+    limit = order_key(store, before) if before is not None else None
+    for other in sorted(list_decision_records(store), key=lambda d: order_key(store, d.id)):
+        if limit is not None and (order_key(store, other.id) >= limit or other.id == before):
             continue
         shared = sorted(wanted & set(other.affected_documents))
         if other.status is DrStatus.APPROVED and shared:
@@ -164,7 +165,15 @@ def unsettled_before(
 
 
 def order_problem(store: ProjectStore, dr: DecisionRecord) -> str | None:
-    """Why `dr` may not be propagated yet, or None (spec 07 section 5.3)."""
+    """Why `dr` may not be propagated yet, or None (spec 07 section 5.3).
+
+    Customer answers it waits for are merged into one DR first (spec 63 section 2.3).
+    """
+    from masterba.questions.merge import merge_answers  # questions.answer imports change
+
+    older = [d for d, _ in unsettled_before(store, dr.affected_documents, before=dr.id)]
+    if len(older) > 1:
+        merge_answers(store, among=older)
     waiting = unsettled_before(store, dr.affected_documents, before=dr.id)
     if not waiting:
         return None

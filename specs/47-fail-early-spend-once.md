@@ -72,6 +72,8 @@ The reader also gets the conventions of the chosen stack. What the stack fixes (
 
 **Where it runs.** Inside the run, after it is opened and before the architect, so its tokens are in the budget and in the ledger (stage `readiness`). The result is kept in the checkpoint; the review is not repeated on a resume. A run started for a Decision Record on finished code does not repeat it either: it takes the manual cases from the last report.
 
+Spec 63 section 3: with `detail_readiness`, the same reading runs at the end of the Detail Design stage and its gaps go back to the writers there; a run whose reading would be the same (same design, IT and ST cases, conventions and decisions) takes that reading and makes no call.
+
 **Data from before a change is a manual kind too** (`earlier_data`, added 2026-12-26). Finding of the car booking project (RUN-0034): a Decision Record adds the number of passengers to a booking, and the system test TC-ST-0036 checks that bookings registered before the introduction keep it empty. Every system test starts on an empty database, the application refuses a booking without the number, and a test may not write to the database. The end-to-end writer said exactly this and wrote no test; the harness answered "TC-ST-0036 has no test named after it" (70,000 tokens) and would have asked until the run stopped.
 
 - Only an ST case can be of this kind: an integration test can insert the old row itself. Code checks that the text of the case speaks of data from before the introduction, a migration or a release; the word of a model is not enough.

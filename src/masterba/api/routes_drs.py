@@ -36,6 +36,7 @@ from masterba.change import (
 from masterba.guard.scrub import scrub
 from masterba.models import DecisionRecord
 from masterba.models.enums import DrStatus
+from masterba.questions.merge import to_propagate
 from masterba.trace_store import (
     ProjectStore,
     get_decision_record,
@@ -131,7 +132,11 @@ def auto_propagation(
     dr = get_decision_record(store, dr_id)
     if not auto_propagates(store, dr):
         return {}
-    waiting = order_problem(store, dr)
+    target, held = to_propagate(store, dr_id)  # spec 63: answers go in together
+    if target is None:
+        return {"propagation_note": held}
+    dr_id = target
+    waiting = order_problem(store, get_decision_record(store, dr_id))
     if waiting is not None:
         return {"propagation_note": waiting}
     limit = limit_detail(state_of(request), user)

@@ -9,10 +9,11 @@ from api_support import BlockingLLM, ClientFor, Script, clients, make_app, wait_
 from factories import qa_pass
 from masterba.agents import QaIssue, QaReport
 from masterba.change import PatchOp, RevisionPatch
+from masterba.change.lifecycle import MERGES
 from masterba.models import QuestionDraft
 from masterba.models.enums import DocType, PropagationMode
 from masterba.questions import record_questions
-from masterba.trace_store import get_config, open_project, set_config
+from masterba.trace_store import get_config, get_dr_extra, open_project, set_config
 
 P = "/api/projects/PRJ-001"
 BRD2 = "DOC-BRD-0001#item.2"
@@ -180,3 +181,38 @@ def test_a_document_waiting_for_an_answer_ends_the_job_waiting_for_input(
     assert approver.get(f"{P}/drs/{dr_id}").json()["dr"]["status"] == "approved"
     open_questions = approver.get(f"{P}/questions?status=open").json()
     assert doc["question_ids"][0] in [q["id"] for q in open_questions]
+
+
+def test_in_auto_mode_the_last_answer_propagates_all_of_them_once(
+    seeded_root: Path, seeded_app: FastAPI, script: Script
+) -> None:
+    set_auto(seeded_root)
+    store = open_project(seeded_root / "projects", "PRJ-001")
+    first, second = record_questions(
+        store,
+        "RUN-0009",
+        DocType.SRS,
+        [
+            QuestionDraft(refs=["REQ-0002"], text="Does the limit count business days?"),
+            QuestionDraft(refs=["REQ-0002"], text="Who may reset it?"),
+        ],
+    ).ids
+    approver = clients(seeded_app)("approver")
+
+    held = approver.post(f"{P}/questions/{first}/answer", json={"answer": "Business days."})
+    assert held.status_code == 200, held.text
+    body = held.json()
+    assert "job" not in body
+    assert f"waits for the answers to {second}" in body["propagation_note"]
+
+    script.add(*[EMPTY] * 7)
+    last = approver.post(f"{P}/questions/{second}/answer", json={"answer": "Only the user."})
+    assert last.status_code == 200, last.text
+    job = wait_for(seeded_app, approver, last.json()["job"]["id"])
+    merged = job["kind"].removeprefix("propagate:")
+    assert job["status"] == "done"
+    assert (get_dr_extra(store, merged, MERGES) or {})["drs"] == [
+        held.json()["dr"]["id"],
+        last.json()["dr"]["id"],
+    ]
+    assert approver.get(f"{P}/drs/{merged}").json()["dr"]["status"] == "propagated"

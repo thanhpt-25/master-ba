@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from masterba.change.lifecycle import LifecycleError
+from masterba.change.lifecycle import MERGES, LifecycleError, order_key
 from masterba.change.propagate import PropagationResult, propagate_dr
 from masterba.llm import LLM
 from masterba.models.enums import DrStatus
@@ -103,11 +103,22 @@ def propagate_many(
     qa_llm: LLM | None = None,
     stop: StopHook | None = None,
 ) -> BatchResult:
-    """Propagate the DRs in id order; a stopped DR only holds back DRs on the same documents."""
+    """Propagate the DRs in order; a stopped DR only holds back DRs on the same documents.
+
+    Customer answers among them are merged into one DR first (spec 63 section 2.3), which takes
+    the place of its oldest answer in the order.
+    """
+    from masterba.questions.merge import merge_answers  # questions.answer imports change
+
+    wanted = set(dr_ids)
+    for merged in merge_answers(store, among=wanted):
+        held = [str(d) for d in (get_dr_extra(store, merged.id, MERGES) or {}).get("drs", [])]
+        wanted = (wanted - set(held)) | {merged.id}
+        _say(f"{merged.id}: merges the answers {', '.join(held)}")
     entries: list[BatchEntry] = []
     unsettled: dict[str, str] = {}  # document id -> the DR that stopped or failed on it
     stop_reason: str | None = None
-    ordered = sorted(set(dr_ids))
+    ordered = sorted(wanted, key=lambda d: (order_key(store, d), d))
     for index, dr_id in enumerate(ordered, start=1):
         if stop_reason is None and stop is not None:
             stop_reason = stop()
