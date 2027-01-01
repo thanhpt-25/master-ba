@@ -116,6 +116,8 @@ With `--against`, a table per case puts the other batch's figures, this batch's 
 3. A run recorded with `--transcripts` replays with no model call, every stage `finished` with the recorded status; a harness change that adds a call is reported as `diverged` with the call it asked.
 4. **Baseline, waiting for the owner's yes:** `bench run --all --repeat 3` of the current `main` on the model the owner chooses, about 2.5 million tokens for the two Japanese cases of the 2026-11-03 size (421,345 tokens per chain, 3 runs each), more with `expense-en` and `large-ja`; the batch and its report committed under `benchmarks/results/`, one run per case kept as a recording under `benchmarks/recordings/`, the reviewer's scores filled in. After it, the supported-models table of the README (gap B4) is filled from the batch.
 
+Acceptance 1 to 3 were checked on 2027-01-01 with scripted models (`tests/bench/`, `tests/test_cli_bench.py`); 4 waits for the owner.
+
 ## 9. Open points
 
 1. Scripted rejections: a case could list a gate's comments, so the revision run of spec 15 is measured too.
