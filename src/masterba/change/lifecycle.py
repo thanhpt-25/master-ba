@@ -14,6 +14,7 @@ from masterba.trace_store import (
     ProjectStore,
     add_decision_record,
     get_decision_record,
+    get_dr_extra,
     known_nodes,
     list_decision_records,
     save_decision_record,
@@ -24,8 +25,21 @@ _REF = re.compile(ITEM_REF_PATTERN.strip("^$"))
 _REQ = re.compile(REQ_ID_PATTERN.strip("^$"))
 
 
+# Spec 63: a DR that holds several customer answers, and where each of them went.
+MERGES = "merges"
+MERGED_INTO = "merged_into"
+
+
 class LifecycleError(Exception):
     """An action is not allowed in the DR's current state or its input is incomplete."""
+
+
+def order_key(store: ProjectStore, dr_id: str) -> str:
+    """Where a DR stands in the order of spec 07 section 5.3: its id, or for a DR that merged
+    customer answers the id of the oldest answer it holds (spec 63 section 2.2)."""
+    merged = get_dr_extra(store, dr_id, MERGES)
+    drs = [str(d) for d in (merged or {}).get("drs", [])]
+    return min([dr_id, *drs])
 
 
 def next_dr_id(store: ProjectStore) -> str:

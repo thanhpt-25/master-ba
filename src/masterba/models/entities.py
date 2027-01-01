@@ -205,6 +205,12 @@ class ProjectConfig(FrozenModel):
     # Spec 45 section 2: Decision Records the decision agent may make in one implementation run
     # (0 turns it off: an escalation then stops the run as before).
     autonomous_dr_limit: int = Field(default=10, ge=0, le=50)
+    # Spec 63 section 2: customer answers waiting for the same documents are merged into one DR
+    # before they are propagated (false: each answer is propagated on its own, as before).
+    merge_answers: bool = True
+    # Spec 63 section 3: the Detail Design stage reads its design for gaps before it is stored,
+    # and its writers fix them in one more cycle.
+    detail_readiness: bool = False
 
     @field_validator("time_zone")
     @classmethod

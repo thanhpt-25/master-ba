@@ -81,6 +81,7 @@ from masterba.pipeline import (
 )
 from masterba.quality.report import project_quality, to_markdown
 from masterba.questions.answer import answer_question, withdraw_question
+from masterba.questions.merge import to_propagate
 from masterba.reference import create_reference_project
 from masterba.rendering import RenderError, markdown_filename, render_bytes, render_markdown
 from masterba.rendering.code_report import code_report_bytes, code_report_filename
@@ -399,10 +400,13 @@ def _auto_propagate(
     dr = get_decision_record(store, dr_id)
     if not auto_propagates(store, dr):
         return None
-    waiting = order_problem(store, dr)
+    target, held = to_propagate(store, dr_id)  # spec 63: answers go in together
+    if target is None:
+        return {"propagation_note": held}
+    waiting = order_problem(store, get_decision_record(store, target))
     if waiting is not None:
         return {"propagation_note": waiting}
-    result = _propagate(args, store, root, llm_factory, dr_id)
+    result = _propagate(args, store, root, llm_factory, target)
     return result.to_json()
 
 

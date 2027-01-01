@@ -94,6 +94,7 @@ from masterba.models.enums import (
 )
 from masterba.models.sandbox_clock import SandboxClock
 from masterba.pipeline.basic import DESIGN_DOC_ID, IT_DOC_ID, ST_DOC_ID
+from masterba.pipeline.design_reading import reading_key, stored_reading, time_zone_line
 from masterba.pipeline.detail import DETAIL_DOC_ID, UT_DOC_ID
 from masterba.pipeline.impl_decisions import (
     charged,
@@ -103,7 +104,7 @@ from masterba.pipeline.impl_decisions import (
     source_run,
     unfinished_dr,
 )
-from masterba.pipeline.impl_readiness import manual_cases, read_design, settle
+from masterba.pipeline.impl_readiness import READER, manual_cases, read_design, settle
 from masterba.pipeline.stage import Resume, document_exists
 from masterba.rendering.project import render_to_project
 from masterba.review.gates import ReviewError, phase_state
@@ -821,9 +822,7 @@ def run_impl(
     inputs = load_inputs(store)
     lines = design_lines(inputs)
     config = get_config(store)
-    stack_conventions = conventions(stacks_dir, profile.id) + (
-        f"\n- The time zone of this project is {config.time_zone}.\n"  # spec 49 section 3
-    )
+    stack_conventions = conventions(stacks_dir, profile.id) + time_zone_line(store)  # spec 49 3
     change: ChangePlan | None = None
     if from_dr is not None and resume is None:
         change = _checked_change(store, from_dr)
@@ -875,18 +874,35 @@ def run_impl(
         # a DR on finished code: the design was read by the run that built it
         readiness = Readiness(gaps=[], settled=True, manual=manual_cases(store))
     elif readiness is None and from_dr is None and split is None:
-        readiness, reasons = read_design(
-            team,
-            ledger,
-            picker,
-            design="\n".join(lines.values()),
-            cases=inputs.cases,
-            conventions=stack_conventions,
-            decisions=full_decisions(store),
-            known=set(lines),
-            tokens_by_model=tokens_by_model,
-            tokens_by_role=tokens_by_role,
+        design = "\n".join(lines.values())
+        decisions = full_decisions(store)
+        kept = stored_reading(
+            store, reading_key(design, inputs.cases, stack_conventions, decisions)
         )
+        reasons: list[str] = []
+        if kept is not None:  # spec 63 section 3.3: read at the end of the Detail Design
+            readiness, read_by = kept
+            team.post(
+                READER,
+                "team",
+                MessageType.DONE,
+                None,
+                f"the design was read by {read_by} at the end of the Detail Design and has not "
+                f"changed: {len(readiness.gaps)} gap(s), {len(readiness.manual)} manual case(s)",
+            )
+        else:
+            readiness, reasons = read_design(
+                team,
+                ledger,
+                picker,
+                design=design,
+                cases=inputs.cases,
+                conventions=stack_conventions,
+                decisions=decisions,
+                known=set(lines),
+                tokens_by_model=tokens_by_model,
+                tokens_by_role=tokens_by_role,
+            )
         stops = readiness is None or bool(readiness.open_gaps)
         if stops and not stack_path.is_file():  # the resume reads its stack from here
             _write_json(stack_path, choice.model_dump(mode="json"))

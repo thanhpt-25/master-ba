@@ -46,6 +46,11 @@
       "title": "Company Id",
       "type": "string"
     },
+    "detail_readiness": {
+      "default": false,
+      "title": "Detail Readiness",
+      "type": "boolean"
+    },
     "document_language": {
       "$ref": "#/$defs/DocLanguage",
       "default": "ja"
@@ -131,6 +136,11 @@
       "maxItems": 200,
       "title": "Masking Terms",
       "type": "array"
+    },
+    "merge_answers": {
+      "default": true,
+      "title": "Merge Answers",
+      "type": "boolean"
     },
     "pii_masking": {
       "default": true,

@@ -88,6 +88,8 @@ The steps are separate commits, so a failure between them leaves the DR in the s
 
 `dr propagate` stays a separate, explicit step (`manual_gate`, spec 07) unless the project's `propagation_mode` is `auto` (spec 07 section 5.1), in which case answering starts it: it revises the documents the DR reaches, if any exist. When the stage escalated and no document exists yet, the DR has no affected documents and simply records the decision; the next run uses it (section 5).
 
+Spec 63 section 2: answers that wait for the same documents are merged into one approved DR before they are propagated (in a batch, when a DR waits for them, and in `auto` mode once no other open question reaches those documents), so each document is revised once for all of them; each answer stays a confirmed fact of its own DR.
+
 `withdraw_question(store, question_id)` moves an `open` question to `withdrawn` without a DR, for a question that no longer applies. It takes no name: the question has no field for who withdrew it, and the git history of the commit is the record.
 
 Who may answer: approver or admin. The person at the keyboard is often a business analyst writing down what the product owner said, which is why `source` exists. In the API the recorded name is the signed-in user, never a field the client sends (as for `dr approve`). Separating the answerer from the approver is possible with the `dr` commands by hand and is outside this spec.
