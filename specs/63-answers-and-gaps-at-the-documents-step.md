@@ -84,6 +84,6 @@ The last reading is written to `projects/<id>/design-readiness.json` with the ru
 
 ## 6. Done when
 
-- [ ] The tests of section 5 pass, with the full suite, ruff, mypy strict and the schema export.
-- [ ] `docs/architecture/11-code-map.md`, `CLAUDE.md` and the spec 13 and spec 47 notes name the change.
+- [x] The tests of section 5 pass, with the full suite, ruff, mypy strict and the schema export.
+- [x] `docs/architecture/11-code-map.md`, `CLAUDE.md` and the spec 13 and spec 47 notes name the change.
 - [ ] A real run: answers of a project merged before a change DR and the Detail Design read at its end, with the tokens compared to the car booking run.
