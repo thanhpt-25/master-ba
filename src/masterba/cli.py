@@ -50,9 +50,11 @@ from masterba.cli_sandbox import (
     add_impl_check_parser,
     add_impl_parser,
     add_sandbox_parsers,
+    add_stop_parser,
     dispatch_sandbox,
     impl_check_cli,
     run_impl_cli,
+    stop_cli,
 )
 from masterba.doctor import init_root, run_checks
 from masterba.llm import DEFAULT_MODEL, LLM, LLMError, make_llm
@@ -208,6 +210,7 @@ def build_parser() -> argparse.ArgumentParser:
             "--rounds", type=int, default=None, help="with --resume: rounds to add"
         )
     add_impl_parser(stages, _project_id)
+    add_stop_parser(stages, _project_id)
     _add_dr_parsers(commands)
     _add_question_parsers(commands)
     quality = commands.add_parser("quality", help="quality report of the latest documents")
@@ -658,6 +661,8 @@ def _quality(args: argparse.Namespace, store: ProjectStore) -> int:
 def _run_stage(
     args: argparse.Namespace, store: ProjectStore, root: Path, llm_factory: LLMFactory
 ) -> int:
+    if args.stage == "stop":
+        return stop_cli(args, store)
     if args.stage == "impl":
         return run_impl_cli(args, store, llm_factory, templates_root=root / "templates")
     model = args.model or os.environ.get("MASTERBA_MODEL") or DEFAULT_MODEL

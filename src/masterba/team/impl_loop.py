@@ -28,6 +28,14 @@ from masterba.impl.agents import (
     write_code,
     write_tests,
 )
+from masterba.impl.budget import (
+    REDO,
+    TokenLimits,
+    part_of,
+    part_stop,
+    read_limits,
+    spent_by_part,
+)
 from masterba.impl.code_gates import (
     GateReport,
     check_auth_contract,
@@ -185,8 +193,61 @@ def run_step(ctx: ImplContext, step: SandboxStep, cases: Sequence[str] = ()) -> 
     return result
 
 
+def _part(ctx: ImplContext) -> str | None:
+    """The part of the run the next call belongs to (spec 55 section 2)."""
+    stage, slice_id = ctx.ledger.stage, ctx.ledger.slice_id
+    part = part_of(stage, slice_id)
+    if stage == "early" and ctx.change is not None and slice_id in ctx.change.redo:
+        part = slice_id + REDO
+    return part
+
+
+def _parts(ctx: ImplContext) -> dict[str, int]:
+    if ctx.parts is None:  # a resumed run counts on from its ledger
+        redo = ctx.change.redo if ctx.change is not None else frozenset()
+        ctx.parts = spent_by_part(ctx.ledger.calls(), redo)
+    return ctx.parts
+
+
+def limits_now(ctx: ImplContext) -> TokenLimits:
+    """The limits of `project.json` as it is now (spec 55 section 4); a change is logged."""
+    team = ctx.team
+    limits = read_limits(team.store)
+    before, ctx.token_limits = ctx.token_limits, limits
+    team.set_budget(limits.run)
+    if before is not None and limits != before:
+        changes = limits.changes(before)
+        team.log("token-limits", "\n".join(changes))
+        others = [c for c in changes if not c.startswith("impl_token_budget ")]
+        if others:
+            team.emit(f"{team.run_id} token limits read again: {'; '.join(others)}")
+    return limits
+
+
+def _check_limits(ctx: ImplContext, estimate: int) -> None:
+    """Stop before a call that would pass a limit of the run or of its part (specs 37, 55)."""
+    team = ctx.team
+    limits = limits_now(ctx)
+    if team.budget_exhausted():
+        raise _Stop(f"token budget exhausted ({team.tokens_used}/{team.token_budget})")
+    if team.token_budget is not None and team.tokens_used + estimate > team.token_budget:
+        raise _Stop(
+            f"token budget would be exceeded ({team.tokens_used} + ~{estimate} > "
+            f"{team.token_budget})"
+        )
+    part = _part(ctx)
+    if part is not None:
+        reason = part_stop(part, _parts(ctx).get(part, 0), estimate, limits)
+        if reason:
+            raise _Stop(reason)
+
+
 def _spend(ctx: ImplContext, role: Role, model: str, spent: int) -> None:
     ctx.team.charge(spent)
+    part = _part(ctx)
+    if part is not None:
+        parts = _parts(ctx)
+        parts[part] = parts.get(part, 0) + spent
     ctx.tokens_by_model[model] = ctx.tokens_by_model.get(model, 0) + spent
     ctx.tokens_by_role[role.value] = ctx.tokens_by_role.get(role.value, 0) + spent
     ctx.last_cost[role.value] = spent
@@ -204,14 +265,8 @@ def _call(
     ask: Callable[[LLM], LLMResult[_T]],
 ) -> _T | None:
     team = ctx.team
-    if team.budget_exhausted():
-        raise _Stop(f"token budget exhausted ({team.tokens_used}/{team.token_budget})")
-    estimate = ctx.last_cost.get(role.value, 0)
-    if team.token_budget is not None and team.tokens_used + estimate > team.token_budget:
-        raise _Stop(
-            f"token budget would be exceeded ({team.tokens_used} + ~{estimate} > "
-            f"{team.token_budget})"
-        )
+    _parts(ctx)  # read before the call: the ledger gets its line during it
+    _check_limits(ctx, ctx.last_cost.get(role.value, 0))
     model, llm = ctx.picker.llm(role, upgraded)
     try:
         result = ask(RecordingLLM(ctx.ledger.wrap(llm, role.value, model), team))

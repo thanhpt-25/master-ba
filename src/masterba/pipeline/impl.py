@@ -26,6 +26,7 @@ from masterba.impl.architecture import (
     path_first,
     with_first_path,
 )
+from masterba.impl.budget import cancel_stop
 from masterba.impl.causes import cause_lines
 from masterba.impl.changes import (
     ChangePlan,
@@ -503,6 +504,7 @@ def _architect(
     feedback: list[str] = []
     for _ in range(ARCHITECT_ATTEMPTS):
         team.begin_round()
+        team.set_budget(get_config(team.store).impl_token_budget)  # spec 55 section 4
         if team.budget_exhausted():
             return None, [f"token budget exhausted ({team.tokens_used}/{team.token_budget})"]
         model, llm = picker.llm(Role.ARCHITECT)
@@ -619,6 +621,7 @@ def _split(
     feedback: list[str] = []
     for _ in range(ARCHITECT_ATTEMPTS):
         team.begin_round()
+        team.set_budget(get_config(team.store).impl_token_budget)  # spec 55 section 4
         if team.budget_exhausted():
             return None, [f"token budget exhausted ({team.tokens_used}/{team.token_budget})"]
         model, llm = picker.llm(Role.ARCHITECT)
@@ -1363,6 +1366,7 @@ def run_impl_autonomously(
     is outside the team (section 4), a fail-closed check refuses, `autonomous_dr_limit` DRs were
     made, or the run stalls again after its re-plan.
     """
+    cancel_stop(store)  # spec 55 section 5: a request from before this run stops no run
     result = run_impl(store, picker, sandbox, **options)
     options = {**options, "before_open": None}  # the models were asked once, before the first run
     limit = get_config(store).autonomous_dr_limit

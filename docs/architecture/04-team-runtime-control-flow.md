@@ -229,6 +229,12 @@ The loops collect what only the customer can settle and give back what the custo
 `pipeline/impl.py` `run_impl` opens a `Team` with stage `CODE` and its own budget
 (`impl_token_budget`) and runs `team/impl_loop.py`:
 
+Before every model call the run reads `project.json` again (spec 55): a changed budget applies at once,
+and the optional limits per slice (`impl_slice_token_limit`), for the average of the last slices
+(`impl_slice_average_limit`, checked after a green slice) and for the system step
+(`impl_system_token_limit`) stop the run as a budget stop. `masterba run stop` asks the run to stop
+before its next slice, or before the next fix or review of the system step.
+
 Before the run is opened, a **preflight** sends one small request to every model and checks the sandbox,
 so an unreachable one costs nothing (spec 47 section 3).
 

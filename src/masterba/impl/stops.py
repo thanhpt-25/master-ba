@@ -8,10 +8,16 @@ import re
 from collections.abc import Sequence
 from typing import Literal
 
-StopReason = Literal["budget", "unreachable", "credential", "safety_limit", "no_progress"]
+StopReason = Literal[
+    "budget", "unreachable", "credential", "safety_limit", "no_progress", "requested"
+]
 # Spec 47 section 3: what the stop was about, for the count of causes.
-StopClass = Literal["test", "code", "design", "environment", "model", "harness limit", "unknown"]
+StopClass = Literal[
+    "test", "code", "design", "environment", "model", "harness limit", "request", "unknown"
+]
 
+# Spec 55 section 5: a person asked the run to stop at its next safe point.
+_REQUESTED = re.compile(r"^stopped on request\b")
 _BUDGET = re.compile(r"token budget|budget would be exceeded", re.IGNORECASE)
 _UNREACHABLE = re.compile(
     r"sandbox|docker|could not be read|unusable|no answer|gateway|rate limit|usage limit|"
@@ -39,16 +45,19 @@ READINESS_GAP = "design readiness: design gap:"
 FIRST_PATH = "first path:"
 
 ADVICE: dict[StopReason, str] = {  # whole literals: the web app matches them (api.js)
-    "budget": "raise impl_token_budget in the project settings, then resume the run",
+    "budget": "raise the limit the stop names (impl_token_budget, impl_slice_token_limit, impl_slice_average_limit or impl_system_token_limit) in the project settings; a running run reads them again at its next model call, a stopped one goes on when resumed",  # noqa: E501
     "unreachable": "check the sandbox, Docker and the model gateway with `masterba doctor`, then resume the run",  # noqa: E501
     "credential": "give the project the key or credential the step needs, then resume the run",
     "safety_limit": "review the known gap and the decisions made by MasterBA in the run report; approve a Decision Record yourself or raise autonomous_dr_limit, then resume the run",  # noqa: E501
     "no_progress": "the team made no progress, after a re-plan where one was possible; review the run's log and where it stopped, then resume the run",  # noqa: E501
+    "requested": "the run stopped where it was asked to; resume it when it should go on",
 }
 
 
 def reason_of(text: str) -> StopReason:
     """The reason of one escalation text; `no_progress` when nothing else applies."""
+    if _REQUESTED.search(text):
+        return "requested"
     if text.startswith(READINESS_GAP):  # what follows is prose about the design, any word goes
         return "safety_limit"
     if text.startswith(FIRST_PATH):
@@ -69,7 +78,7 @@ def reason_of(text: str) -> StopReason:
 def stop_reason(escalations: Sequence[str], known_gap: str | None = None) -> StopReason:
     """One reason for a stopped run: the outside causes first, then the safety limits."""
     reasons = [reason_of(e) for e in escalations]
-    first: tuple[StopReason, ...] = ("budget", "credential", "unreachable")
+    first: tuple[StopReason, ...] = ("requested", "budget", "credential", "unreachable")
     for wanted in first:
         if wanted in reasons:
             return wanted
@@ -81,13 +90,15 @@ def stop_reason(escalations: Sequence[str], known_gap: str | None = None) -> Sto
 
 
 def outside(escalations: Sequence[str]) -> bool:
-    """True when a reason outside the team stopped the run (budget, sandbox, model, key)."""
-    return any(reason_of(e) in {"budget", "unreachable", "credential"} for e in escalations)
+    """True when something outside the team stopped the run (budget, sandbox, model, key, asked)."""
+    kinds = {"budget", "unreachable", "credential", "requested"}
+    return any(reason_of(e) in kinds for e in escalations)
 
 
 # In order: the first pattern found names the class. The stops of the team come first, because
 # what follows their head is the text of a reviewer or a gate and may hold any word.
 _CLASSES: tuple[tuple[StopClass, re.Pattern[str]], ...] = (
+    ("request", _REQUESTED),
     ("test", re.compile(r"^[^:]+: the (?:test|e2e) writer did not (?:reach|cover)", re.I)),
     ("design", re.compile(r"^[^:]+: design gap", re.I)),
     ("code", re.compile(r"^(?:SL-\d+|system|first path): (?:no progress|blockers remain)", re.I)),

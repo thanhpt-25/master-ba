@@ -1,5 +1,6 @@
 """The loop over the slices of the plan (spec 44 section 4)."""
 
+from masterba.impl.budget import REDO, average_stop, take_stop
 from masterba.impl.code_gates import hashes, snapshot
 from masterba.impl.workspace import workspace_files
 from masterba.llm import LLMError
@@ -14,6 +15,7 @@ from masterba.team.impl_loop import (
     _SliceState,
     _Stop,
     _ut_ids,
+    limits_now,
     still_green,
 )
 from masterba.team.impl_system import _put_back
@@ -48,11 +50,23 @@ def _take_green(ctx: ImplContext, item: Slice, state: _SliceState) -> bool:
     return True
 
 
+def _costs(ctx: ImplContext, done: list[str]) -> list[tuple[str, int]]:
+    """What each finished slice cost in this run, in the order they were finished (spec 55)."""
+    redo = ctx.change.redo if ctx.change is not None else frozenset()
+    parts = ctx.parts or {}
+    keys = [s + REDO if s in redo else s for s in done]
+    return [(key, parts.get(key, 0)) for key in keys]
+
+
 def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
     """Run every slice not in `done`, in plan order; returns the escalations (empty: all green)."""
     team = ctx.team
     required: list[str] = []
     for item in ctx.architecture.plan.slices:
+        if item.id not in done:  # spec 55 section 5: a safe point
+            requested = take_stop(team.store, f"before {item.id}")
+            if requested:
+                return [requested]
         try:
             if path_is_open(ctx, done):
                 run_first_path(ctx, done, required)
@@ -139,6 +153,10 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
             f"{stats.review_rounds} review(s){upgraded}",
         )
         team.emit(f"{team.run_id} {item.id}: green")
+        if any(s.id not in done for s in ctx.architecture.plan.slices):
+            too_dear = average_stop(_costs(ctx, done), limits_now(ctx))
+            if too_dear:
+                return [too_dear]
     try:
         if path_is_open(ctx, done):
             run_first_path(ctx, done, required)

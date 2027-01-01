@@ -334,7 +334,13 @@ masterba impl-check --project PRJ-001      # types, lint, tests and gates on the
 masterba export code-report --project PRJ-001
 ```
 
-A stopped run prints a `stop_reason` and an `advice`. Its token budget is `impl_token_budget` in `project.json` (default 3,000,000): raise it there and commit the file, then resume. Check with `impl-check` what still fails before you pay for a resume.
+A stopped run prints a `stop_reason` and an `advice`. Its token budget is `impl_token_budget` in `project.json` (default 3,000,000). The run can also keep limits of its own (spec 55, none by default): `impl_slice_token_limit` for one slice, `impl_slice_average_limit` for the average of the last `impl_slice_average_window` slices (default 3) and `impl_system_token_limit` for the system step. A running run reads all of them again before every model call, so a limit raised in `project.json` applies at once; a stopped run goes on when resumed. Commit the file when you change it. Check with `impl-check` what still fails before you pay for a resume.
+
+To stop a run cleanly, ask it to stop at its next safe point (before the next slice, or before the next fix or review of the system step) instead of killing it:
+
+```bash
+masterba run stop --project PRJ-001            # --cancel withdraws the request
+```
 
 Once the project has code, a change goes through a Decision Record: propagate it to the documents, then re-run only the slices it affects:
 

@@ -23,6 +23,7 @@ from masterba.impl.agents import (
     answer_questions,
     write_e2e_tests,
 )
+from masterba.impl.budget import take_stop
 from masterba.impl.causes import cause_lines, group_causes, signature
 from masterba.impl.code_gates import check_auth_contract, check_coverage, hashes, snapshot
 from masterba.impl.docker_sandbox import SandboxUnavailableError
@@ -1068,6 +1069,13 @@ def _unit_red(ctx: ImplContext, ut_ids: Sequence[str]) -> list[str]:
     return [tc for tc in ut_ids if ctx.results.get(tc, {}).get("result") != "passed"]
 
 
+def _stop_if_asked(ctx: ImplContext, where: str) -> None:
+    """A safe point of the system step: stop here when a person asked (spec 55 section 5)."""
+    requested = take_stop(ctx.team.store, where)
+    if requested:
+        raise _Stop(requested)
+
+
 def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     """Write the ST tests, run IT and ST, and let the coder fix failures; escalations or []."""
     team = ctx.team
@@ -1090,6 +1098,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
     state = _SliceState(before=snapshot(ctx.workspace, workspace_files(ctx.workspace)))
     untested = None if ctx.leftover else _untested(ctx)
     try:
+        _stop_if_asked(ctx, "at the start of the system step")
         if e2e_task is not None:
             team.set_status(e2e_task, TaskStatus.IN_PROGRESS)
             _take_left_cases(ctx, st_ids)
@@ -1163,6 +1172,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
         )  # spec 44 10.33: a fix that ended before IT and ST ran is asked again
         while True:
             while failing or owed:
+                _stop_if_asked(ctx, f"in the system step, before fix {attempt + 1}")
                 refusal = setup_refusal(stats.failures, st_ids)
                 if refusal:  # spec 44 10.48: one refusal behind most ST failures
                     raise _Stop(f"system: design gap: {refusal}")
@@ -1211,6 +1221,7 @@ def run_system(ctx: ImplContext, stats: SystemStats) -> list[str]:
                 continue
             if state.compiles:
                 state.good = snapshot(ctx.workspace, workspace_files(ctx.workspace))
+            _stop_if_asked(ctx, "in the system step, before its review")
             blockers = _review_system(ctx, stats, state, rounds)
             if not blockers:  # spec 44 10.31: the access code of finished slices is read too
                 blockers = _review_system(ctx, stats, state, sweeps, sweep=True)

@@ -22,7 +22,7 @@ from masterba.models import TestCaseItem
 from masterba.team import RecordingLLM, Team
 from masterba.team.loop import unusable_answer
 from masterba.team.models import MessageType, TaskStatus
-from masterba.trace_store import ProjectStore
+from masterba.trace_store import ProjectStore, get_config
 
 REVIEW_ATTEMPTS = 3
 READER = Role.DESIGN_READER.value
@@ -48,6 +48,7 @@ def read_design(
     feedback: list[str] = []
     best: Readiness | None = None
     for _ in range(REVIEW_ATTEMPTS):
+        team.set_budget(get_config(team.store).impl_token_budget)  # spec 55 section 4
         if team.budget_exhausted():
             return None, [f"token budget exhausted ({team.tokens_used}/{team.token_budget})"]
         team.begin_round()

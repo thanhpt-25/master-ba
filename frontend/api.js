@@ -31,11 +31,12 @@ export const SERVER_TEXT = [
   N_("no code yet"),
   N_("nothing to re-run"),
   // spec 45 section 4: the advice of a stopped implementation run (impl/stops.py ADVICE)
-  N_("raise impl_token_budget in the project settings, then resume the run"),
+  N_("raise the limit the stop names (impl_token_budget, impl_slice_token_limit, impl_slice_average_limit or impl_system_token_limit) in the project settings; a running run reads them again at its next model call, a stopped one goes on when resumed"),
   N_("check the sandbox, Docker and the model gateway with `masterba doctor`, then resume the run"),
   N_("give the project the key or credential the step needs, then resume the run"),
   N_("review the known gap and the decisions made by MasterBA in the run report; approve a Decision Record yourself or raise autonomous_dr_limit, then resume the run"),
   N_("the team made no progress, after a re-plan where one was possible; review the run's log and where it stopped, then resume the run"),
+  N_("the run stopped where it was asked to; resume it when it should go on"),
   N_("no domain model yet"),
   N_("no such file"),
   N_("no such slice"),

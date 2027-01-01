@@ -63,6 +63,52 @@
       "title": "Impl Max Attempts",
       "type": "integer"
     },
+    "impl_slice_average_limit": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Impl Slice Average Limit"
+    },
+    "impl_slice_average_window": {
+      "default": 3,
+      "maximum": 20,
+      "minimum": 2,
+      "title": "Impl Slice Average Window",
+      "type": "integer"
+    },
+    "impl_slice_token_limit": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Impl Slice Token Limit"
+    },
+    "impl_system_token_limit": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Impl System Token Limit"
+    },
     "impl_token_budget": {
       "anyOf": [
         {

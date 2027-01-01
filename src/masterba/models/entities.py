@@ -171,6 +171,11 @@ class ProjectConfig(FrozenModel):
     # Spec 44: an implementation run writes code for every slice, so it has its own budget,
     # and a slice gets this many attempts of the test writer and of the coder.
     impl_token_budget: int | None = Field(default=3_000_000, ge=1)
+    # Spec 55: limits the run keeps itself, read again before every model call; None is none.
+    impl_slice_token_limit: int | None = Field(default=None, ge=1)
+    impl_slice_average_limit: int | None = Field(default=None, ge=1)
+    impl_slice_average_window: int = Field(default=3, ge=2, le=20)
+    impl_system_token_limit: int | None = Field(default=None, ge=1)
     # Spec 47 section 6.4: the ledger marks a request of the coder or a writer longer than this.
     impl_brief_limit: int = Field(default=100_000, ge=10_000)
     impl_max_attempts: int = Field(default=4, ge=1, le=10)
