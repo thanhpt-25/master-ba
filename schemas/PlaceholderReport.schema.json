@@ -1,0 +1,305 @@
+{
+  "$defs": {
+    "DocType": {
+      "enum": [
+        "BRD",
+        "SRS",
+        "BASIC_DESIGN",
+        "DETAIL_DESIGN",
+        "TEST_IT",
+        "TEST_ST",
+        "TEST_UT",
+        "TEST_UAT"
+      ],
+      "title": "DocType",
+      "type": "string"
+    },
+    "PlaceholderCandidate": {
+      "additionalProperties": false,
+      "properties": {
+        "context": {
+          "default": "",
+          "title": "Context",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^C-\\d{3,}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "default": "",
+          "title": "Label",
+          "type": "string"
+        },
+        "location": {
+          "minLength": 1,
+          "title": "Location",
+          "type": "string"
+        },
+        "sample": {
+          "default": "",
+          "maxLength": 200,
+          "title": "Sample",
+          "type": "string"
+        },
+        "signals": {
+          "items": {
+            "$ref": "#/$defs/Signal"
+          },
+          "minItems": 1,
+          "title": "Signals",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "location",
+        "signals"
+      ],
+      "title": "PlaceholderCandidate",
+      "type": "object"
+    },
+    "PlaceholderClass": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate": {
+          "title": "Candidate",
+          "type": "string"
+        },
+        "field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field"
+        },
+        "kind": {
+          "$ref": "#/$defs/PlaceholderKind"
+        },
+        "proposed_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Proposed Key"
+        },
+        "reason": {
+          "default": "",
+          "title": "Reason",
+          "type": "string"
+        },
+        "required": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Required"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        },
+        "value_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "text",
+                "choice",
+                "date",
+                "number"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value Type"
+        }
+      },
+      "required": [
+        "candidate",
+        "kind"
+      ],
+      "title": "PlaceholderClass",
+      "type": "object"
+    },
+    "PlaceholderKind": {
+      "enum": [
+        "existing_field",
+        "document_info",
+        "manual",
+        "new_content",
+        "fixed_text"
+      ],
+      "title": "PlaceholderKind",
+      "type": "string"
+    },
+    "Signal": {
+      "enum": [
+        "unmapped_column",
+        "empty_value_cell",
+        "fill_color",
+        "marker_text",
+        "explicit_tag",
+        "content_control",
+        "highlighted_run",
+        "empty_table",
+        "instruction_paragraph"
+      ],
+      "title": "Signal",
+      "type": "string"
+    },
+    "TokenUse": {
+      "additionalProperties": false,
+      "properties": {
+        "cached": {
+          "default": 0,
+          "title": "Cached",
+          "type": "integer"
+        },
+        "input": {
+          "default": 0,
+          "title": "Input",
+          "type": "integer"
+        },
+        "output": {
+          "default": 0,
+          "title": "Output",
+          "type": "integer"
+        }
+      },
+      "title": "TokenUse",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "candidates": {
+      "items": {
+        "$ref": "#/$defs/PlaceholderCandidate"
+      },
+      "title": "Candidates",
+      "type": "array"
+    },
+    "classes": {
+      "items": {
+        "$ref": "#/$defs/PlaceholderClass"
+      },
+      "title": "Classes",
+      "type": "array"
+    },
+    "classified_by": {
+      "default": "code",
+      "enum": [
+        "code",
+        "model"
+      ],
+      "title": "Classified By",
+      "type": "string"
+    },
+    "counts": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/PlaceholderKind"
+      },
+      "title": "Counts",
+      "type": "object"
+    },
+    "doc_type": {
+      "$ref": "#/$defs/DocType"
+    },
+    "format": {
+      "enum": [
+        "xlsx",
+        "docx"
+      ],
+      "title": "Format",
+      "type": "string"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Model"
+    },
+    "new_content": {
+      "default": 0,
+      "title": "New Content",
+      "type": "integer"
+    },
+    "notes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Notes",
+      "type": "array"
+    },
+    "template": {
+      "title": "Template",
+      "type": "string"
+    },
+    "tokens": {
+      "$ref": "#/$defs/TokenUse"
+    },
+    "warnings": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Warnings",
+      "type": "array"
+    }
+  },
+  "required": [
+    "template",
+    "format",
+    "doc_type"
+  ],
+  "title": "PlaceholderReport",
+  "type": "object"
+}

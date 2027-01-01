@@ -58,6 +58,7 @@ from masterba.cli_sandbox import (
     run_impl_cli,
     stop_cli,
 )
+from masterba.cli_template_analyze import add_analyze_parser, dispatch_analyze
 from masterba.doctor import init_root, run_checks
 from masterba.llm import DEFAULT_MODEL, LLM, LLMError, make_llm
 from masterba.models import ProjectConfig
@@ -284,6 +285,7 @@ def _add_template_parsers(commands: Any) -> None:
     markdown.add_argument("action", choices=["show", "set", "remove"])
     markdown.add_argument("--file", type=Path, default=None, help="with set: the .md template")
     add_set_parsers(subs)
+    add_analyze_parser(subs)
 
 
 def _template_markdown(args: argparse.Namespace, root: Path) -> int:
@@ -311,6 +313,8 @@ def _dispatch_template(args: argparse.Namespace, root: Path, llm_factory: LLMFac
         return 0
     if command in {"sets", "share", "clone"}:
         return dispatch_sets(args, root)
+    if command == "analyze":
+        return dispatch_analyze(args, root, llm_factory)
     company, doc_type = args.company, args.doc_type
     if command == "markdown":
         return _template_markdown(args, root)
