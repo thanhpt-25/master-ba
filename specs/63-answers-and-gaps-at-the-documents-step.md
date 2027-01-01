@@ -57,7 +57,7 @@ With `ProjectConfig.detail_readiness` set to `true` (default `false`, so a proje
 - the stack conventions are those of the chosen stack (`code/stack.json`) with the time zone line, as in the implementation run. With no stack chosen yet, the reader is told that the stack's scaffold will settle the first administrator, the sign-in and its own setting names, so it reports none of them;
 - the model is the QA model of the stage, and the tokens count in the stage's run.
 
-A reading the gate cannot use after three attempts is a note in the run's messages; the stage goes on as before.
+What the gate still refuses after the third attempt is dropped with a note in the run's messages, as in spec 47; an answer that cannot be read at all is a note, and the stage goes on as before.
 
 ### 3.2 Gaps go back to the writers once
 
@@ -78,8 +78,9 @@ The last reading is written to `projects/<id>/design-readiness.json` with the ru
 ## 5. Tests
 
 - `tests/questions/test_merge.py`: waiting answers and what is not one (a lone answer, a DR of a run, a propagation begun, no document); the merged DR's text, items, approvers and extras; the merged DRs closed; confirmed facts list each answer once; `order_key` and the order check against a change DR made before and after the answers; `merge_answers` off with `merge_answers = false`.
-- `tests/change/test_propagate_merge.py`: a batch of three answers and a change revises each document once for the answers, then the change; `propagate_dr` of a change that waits for answers names the merged DR; in `auto` mode an answer waits while another open question reaches its document and the last answer propagates the merged DR once (CLI and API).
-- `tests/pipeline/test_detail_readiness.py`: off by default (no extra call); a reading with no gap stores the reading; gaps go back to the designer and the tester once and the second reading is kept; a reading the gate refuses three times is a note; the implementation run takes a reading whose key matches and reads again when a document changed.
+- `tests/change/test_propagate_merge.py`: a batch of three answers and a change revises each document once for the answers, then the change; `propagate_dr` of a change that waits for answers names the merged DR.
+- `tests/api/test_auto_propagation.py`: in `auto` mode an answer waits while another open question reaches its document, and the last answer propagates the merged DR once.
+- `tests/pipeline/test_detail_readiness.py`: off by default (no extra call); a reading with no gap is stored with the key the implementation run computes from the stored documents; gaps go back to the designer and the tester once and the second reading is kept; with no round left the gaps are kept; gaps on unknown items go back to the reader and are dropped; the implementation run takes a reading whose key matches and reads again when it differs.
 
 ## 6. Done when
 
