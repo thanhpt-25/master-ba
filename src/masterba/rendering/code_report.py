@@ -4,6 +4,8 @@ Printed from `code/reports/RUN-####.json` with no model and no write, like the r
 spec 27: byte-deterministic and print-ready (spec 28).
 """
 
+from collections.abc import Sequence
+
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
@@ -86,7 +88,7 @@ RTM_COLUMNS = (
     ("テストケースID", 14),
     ("結果", 10),
 )
-TOKEN_COLUMNS = (("区分", 10), ("役割・モデル", 40), ("トークン数", 14))
+TOKEN_COLUMNS = (("区分", 12), ("役割・モデル", 40), ("トークン数・費用", 16))
 CALL_COLUMNS = (
     ("区分", 12),
     ("対象", 24),
@@ -98,7 +100,13 @@ CALL_COLUMNS = (
     ("出力トークン", 14),
     ("時間(秒)", 10),
 )
-CALL_BY = {"stage": "工程", "role": "役割", "slice": "スライス", "cause": "失敗原因"}
+CALL_BY = {
+    "stage": "工程",
+    "role": "役割",
+    "model": "モデル",
+    "slice": "スライス",
+    "cause": "失敗原因",
+}
 CALL_STAGES = {
     "readiness": "設計確認",
     "plan": "設計・計画",
@@ -189,7 +197,7 @@ def _sheet(
     store: ProjectStore,
     name: str,
     columns: tuple[tuple[str, int], ...],
-    rows: list[tuple[str | int | None, ...]],
+    rows: Sequence[tuple[str | int | float | None, ...]],
 ) -> None:
     ws = wb.create_sheet(name)
     _title(ws, f"{TITLE}（{name}）", store.project_id)
@@ -269,10 +277,15 @@ def code_report_workbook(store: ProjectStore, report: CodeReport) -> Workbook:
             for n, r in enumerate(report.rtm, start=1)
         ],
     )
-    tokens: list[tuple[str | int | None, ...]] = [
+    tokens: list[tuple[str | int | float | None, ...]] = [
         ("役割", ROLES.get(k, k), v) for k, v in report.tokens_by_role.items()
     ]
     tokens += [("モデル", k, v) for k, v in report.tokens_by_model.items()]
+    if report.cost is not None:  # spec 56 section 3
+        tokens += [
+            (f"費用 ({report.cost.currency})", k, v) for k, v in report.cost.by_model.items()
+        ]
+        tokens.append((f"費用 ({report.cost.currency})", "合計", report.cost.total))
     _sheet(wb, store, "トークン", TOKEN_COLUMNS, tokens)
     calls: list[tuple[str | int | None, ...]] = [
         (

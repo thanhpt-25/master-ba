@@ -224,6 +224,16 @@ class CallTotals(FrozenModel):
     seconds: float = 0.0
 
 
+class RunCost(FrozenModel):
+    """What the calls of a run cost by the price table of the work tree (spec 56 section 3)."""
+
+    currency: str
+    total: float = 0.0
+    by_model: dict[str, float] = Field(default_factory=dict)
+    unpriced: list[str] = Field(default_factory=list)  # in no total
+    cache_priced_as_input: list[str] = Field(default_factory=list)  # no `cache_read` price
+
+
 class CodeReport(FrozenModel):
     """`code/reports/RUN-####.json`: what one implementation run built and proved (spec 44 s. 9)."""
 
@@ -249,3 +259,5 @@ class CodeReport(FrozenModel):
     # Spec 47 section 3: what the run paid for, and how often it stopped, by class.
     calls: list[CallTotals] = Field(default_factory=list)
     stops: dict[str, int] = Field(default_factory=dict)
+    # Spec 56: what the calls cost, when the work tree has a price table.
+    cost: RunCost | None = None

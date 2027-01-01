@@ -14,6 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from masterba.accounts.prices import PriceStore, PriceTable
 from masterba.agents.depth import depth_view
 from masterba.change.lifecycle import LifecycleError, approve_dr, new_dr
 from masterba.impl.agents import ArchitectDraft, SliceSplit, propose_architecture, split_slice
@@ -49,7 +50,7 @@ from masterba.impl.decision import (
 from masterba.impl.design_scope import design_scope
 from masterba.impl.env_names import complete_example, complete_readme
 from masterba.impl.index import assign_code_units
-from masterba.impl.ledger import RunLedger
+from masterba.impl.ledger import RunLedger, token_split
 from masterba.impl.paths import protected
 from masterba.impl.readiness import Readiness, ReadinessGap, gap_escalations, with_manual
 from masterba.impl.report import build_report, record_results, write_report
@@ -153,6 +154,8 @@ class ImplResult:
     tokens_used: int
     stats: dict[str, dict[str, object]] = field(default_factory=dict)
     tokens_by_model: dict[str, int] = field(default_factory=dict)
+    # Spec 56: new input, input read from the cache and output, for the run and per model.
+    tokens: dict[str, Any] = field(default_factory=dict)
     code_units: int = 0
     # The system step (IT and ST after the last slice); empty when it did not run.
     system: dict[str, Any] = field(default_factory=dict)
@@ -1119,6 +1122,7 @@ def run_impl(
         run_at=run_at,
         trigger=team.trigger,
         replanned=replanned,
+        prices=work_tree_prices(store),
     )
     report_file = write_report(store, report)
     baseline_file = write_baseline(store, team.run_id, inputs.versions)
@@ -1161,6 +1165,7 @@ def impl_summary(result: ImplResult) -> dict[str, Any]:
         "escalations": list(result.escalations),
         "tokens_used": result.tokens_used,
         "tokens_by_model": result.tokens_by_model,
+        "tokens": result.tokens,
         "slice_stats": result.stats,
         "code_units": result.code_units,
         "system": result.system,
@@ -1458,6 +1463,15 @@ def run_impl_autonomously(
     return replace(result, decisions=tuple(made), known_gap=gap, tokens_used=used)
 
 
+def work_tree_prices(store: ProjectStore) -> PriceTable | None:
+    """The price table of the work tree (spec 24 section 4); None when it has none or it is bad."""
+    try:
+        table = PriceStore(store.root.parent / ".masterba" / "prices.json").get()
+    except (OSError, ValueError):
+        return None
+    return None if table.empty else table
+
+
 def _result(
     team: Team,
     run: TeamRun,
@@ -1477,4 +1491,5 @@ def _result(
         tokens_used=run.tokens_used or 0,
         stats={k: v.as_dict() for k, v in stats.items()},
         tokens_by_model=dict(tokens_by_model),
+        tokens=token_split(RunLedger(team.run_dir).calls()),
     )

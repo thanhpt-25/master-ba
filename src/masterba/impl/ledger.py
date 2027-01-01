@@ -153,11 +153,37 @@ class _Measured:
         return result
 
 
+def token_split(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """New input, input read from the cache and output, for the run and per model (spec 56)."""
+    by_model: dict[str, dict[str, int]] = {}
+    for row in rows:
+        into = by_model.setdefault(
+            str(row.get("model") or ALL_SLICES),
+            {"calls": 0, "input_new": 0, "input_cached": 0, "output": 0},
+        )
+        cached = int(row.get("tokens_cached") or 0)
+        into["calls"] += 1
+        into["input_new"] += int(row.get("tokens_in") or 0) - cached
+        into["input_cached"] += cached
+        into["output"] += int(row.get("tokens_out") or 0)
+    total = {
+        key: sum(m[key] for m in by_model.values())
+        for key in ("input_new", "input_cached", "output")
+    }
+    return {**total, "by_model": dict(sorted(by_model.items()))}
+
+
+def split_line(split: dict[str, Any]) -> str:
+    """`412000 tokens: 350000 new, 40000 cached, 22000 out`"""
+    new, cached, out = split["input_new"], split["input_cached"], split["output"]
+    return f"{new + cached + out} tokens: {new} new, {cached} cached, {out} out"
+
+
 def call_totals(rows: Iterable[dict[str, Any]]) -> list[CallTotals]:
-    """The calls summed by stage, role, slice and cause, the largest input first in each."""
+    """The calls summed by stage, role, model, slice and cause, the largest input first in each."""
     sums: dict[tuple[str, str], dict[str, float]] = {}
     for row in rows:
-        for by in ("stage", "role", "slice", "cause"):
+        for by in ("stage", "role", "model", "slice", "cause"):
             key = str(row.get(by, ALL_SLICES))
             if key == ALL_SLICES:
                 continue
@@ -167,7 +193,7 @@ def call_totals(rows: Iterable[dict[str, Any]]) -> list[CallTotals]:
                 into[name] = into.get(name, 0) + float(row.get(name) or 0)
             if row.get("result") not in ("accepted", "asked for files"):
                 into["refused"] = into.get("refused", 0) + 1
-    order = {"stage": 0, "role": 1, "slice": 2, "cause": 3}
+    order = {"stage": 0, "role": 1, "model": 2, "slice": 3, "cause": 4}
     ranked = sorted(sums.items(), key=lambda kv: (order[kv[0][0]], -kv[1]["chars"], kv[0][1]))
     return [
         CallTotals(
@@ -193,4 +219,4 @@ def stop_counts(rows: Iterable[dict[str, Any]]) -> dict[str, int]:
     return dict(sorted(out.items()))
 
 
-__all__ = ["RunLedger", "call_totals", "stop_counts"]
+__all__ = ["RunLedger", "call_totals", "split_line", "stop_counts", "token_split"]
