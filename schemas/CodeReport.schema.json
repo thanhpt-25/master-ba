@@ -225,6 +225,47 @@
       "title": "RtmRow",
       "type": "object"
     },
+    "RunCost": {
+      "additionalProperties": false,
+      "description": "What the calls of a run cost by the price table of the work tree (spec 56 section 3).",
+      "properties": {
+        "by_model": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "By Model",
+          "type": "object"
+        },
+        "cache_priced_as_input": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Cache Priced As Input",
+          "type": "array"
+        },
+        "currency": {
+          "title": "Currency",
+          "type": "string"
+        },
+        "total": {
+          "default": 0.0,
+          "title": "Total",
+          "type": "number"
+        },
+        "unpriced": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unpriced",
+          "type": "array"
+        }
+      },
+      "required": [
+        "currency"
+      ],
+      "title": "RunCost",
+      "type": "object"
+    },
     "SliceReport": {
       "additionalProperties": false,
       "properties": {
@@ -301,6 +342,17 @@
       },
       "title": "Cases",
       "type": "array"
+    },
+    "cost": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RunCost"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "coverage_contexts": {
       "additionalProperties": {

@@ -12,9 +12,10 @@ from typing import Any
 
 import networkx as nx
 
+from masterba.accounts.prices import PriceTable
 from masterba.impl.architecture import Architecture
 from masterba.impl.decision import DECISION_AGENT
-from masterba.impl.ledger import RunLedger, call_totals, stop_counts
+from masterba.impl.ledger import RunLedger, call_totals, stop_counts, token_split
 from masterba.impl.paths import layer_of
 from masterba.impl.readiness import MANUAL
 from masterba.impl.stack import StackProfile
@@ -25,6 +26,7 @@ from masterba.models import (
     CodeKind,
     CodeReport,
     RtmRow,
+    RunCost,
     SliceReport,
     StackChoice,
     TestCaseItem,
@@ -139,6 +141,7 @@ def build_report(
     run_at: dt.datetime,
     trigger: str | None = None,
     replanned: Sequence[str] = (),
+    prices: PriceTable | None = None,
 ) -> CodeReport:
     """The run's report: results per case and level, coverage, slices, tokens and the RTM."""
     active = [u for u in index.units if u.status is ItemStatus.ACTIVE]
@@ -204,6 +207,34 @@ def build_report(
         replanned=list(replanned),
         calls=call_totals(ledger.calls()),
         stops=stop_counts(ledger.stops()),
+        cost=run_cost(ledger.calls(), prices),
+    )
+
+
+def run_cost(rows: Iterable[dict[str, Any]], prices: PriceTable | None) -> RunCost | None:
+    """What the calls cost per model (spec 56 section 3); None without a price table."""
+    if prices is None or prices.empty:
+        return None
+    split = token_split(rows)["by_model"]
+    by_model: dict[str, float] = {}
+    unpriced: list[str] = []
+    as_input: list[str] = []
+    for model, tokens in split.items():
+        price = prices.models.get(model)
+        if price is None:
+            unpriced.append(model)
+            continue
+        if price.cache_read is None and tokens["input_cached"]:
+            as_input.append(model)
+        cached = tokens["input_cached"]
+        spent = price.cost(tokens["input_new"] + cached, tokens["output"], cached)
+        by_model[model] = round(spent, 6)
+    return RunCost(
+        currency=prices.currency,
+        total=round(sum(by_model.values()), 6),
+        by_model=by_model,
+        unpriced=unpriced,
+        cache_priced_as_input=as_input,
     )
 
 

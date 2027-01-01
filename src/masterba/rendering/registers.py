@@ -118,7 +118,9 @@ def _impact(dr: DecisionRecord, codes: dict[str, str]) -> str:
     return "\n".join(lines)
 
 
-def _cell(ws: Worksheet, row: int, col: int, value: str | int | None, **font: object) -> None:
+def _cell(
+    ws: Worksheet, row: int, col: int, value: str | int | float | None, **font: object
+) -> None:
     cell = ws.cell(row=row, column=col)
     cell.value = value
     if isinstance(value, str):
@@ -145,7 +147,7 @@ def _title(ws: Worksheet, title: str, project_id: str) -> None:
 def _table(
     ws: Worksheet,
     columns: tuple[tuple[str, int], ...],
-    rows: Sequence[Sequence[str | int | None]],
+    rows: Sequence[Sequence[str | int | float | None]],
 ) -> None:
     for index, (header, width) in enumerate(columns, start=1):
         ws.column_dimensions[get_column_letter(index)].width = width

@@ -52,6 +52,7 @@ def test_the_sums_skip_a_cut_line_and_calls_of_no_slice(tmp_path: Path) -> None:
         ("stage", "slices"): 1,
         ("role", "architect"): 1,
         ("role", "coder"): 1,
+        ("model", "m"): 2,  # spec 56
         ("slice", "SL-01"): 1,
     }
 
@@ -97,3 +98,26 @@ def test_a_long_request_and_cached_tokens_are_marked(tmp_path: Path) -> None:
     assert "over_limit" not in second and second["tokens_cached"] == 60
     total = next(t for t in call_totals(ledger.calls()) if t.by == "role")
     assert (total.calls, total.refused, total.tokens_cached) == (2, 0, 60)
+
+
+def test_the_tokens_split_by_kind_for_the_run_and_each_model() -> None:
+    """Spec 56 section 2."""
+    from masterba.impl.ledger import split_line, token_split
+
+    rows = [
+        {"model": "a", "tokens_in": 100, "tokens_out": 10, "tokens_cached": 60},
+        {"model": "a", "tokens_in": 50, "tokens_out": 5},
+        {"model": "b", "tokens_in": 20, "tokens_out": 2},
+    ]
+    split = token_split(rows)
+    assert split == {
+        "input_new": 110,
+        "input_cached": 60,
+        "output": 17,
+        "by_model": {
+            "a": {"calls": 2, "input_new": 90, "input_cached": 60, "output": 15},
+            "b": {"calls": 1, "input_new": 20, "input_cached": 0, "output": 2},
+        },
+    }
+    assert split_line(split) == "187 tokens: 110 new, 60 cached, 17 out"
+    assert token_split([])["by_model"] == {}

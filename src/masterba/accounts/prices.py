@@ -1,7 +1,9 @@
 """Optional model prices for a cost estimate (spec 24 section 4).
 
 `.masterba/prices.json`: `{"currency": "USD", "models": {"<model id>": {"input": 3.0,
-"output": 15.0}}}`, prices per million tokens. A model without a price is reported as unpriced.
+"output": 15.0, "cache_read": 0.3}}}`, prices per million tokens; `cache_read` (spec 56) is
+optional, and input read from the cache is priced as input without it. A model without a
+price is reported as unpriced.
 """
 
 import json
@@ -20,9 +22,13 @@ MAX_MODELS = 50
 class Price:
     input: float
     output: float
+    cache_read: float | None = None
 
-    def cost(self, input_tokens: int, output_tokens: int) -> float:
-        return (input_tokens * self.input + output_tokens * self.output) / 1_000_000
+    def cost(self, input_tokens: int, output_tokens: int, cached: int = 0) -> float:
+        """`cached` of `input_tokens` were read from the cache (spec 56 section 3)."""
+        read = self.input if self.cache_read is None else self.cache_read
+        spent = (input_tokens - cached) * self.input + cached * read + output_tokens * self.output
+        return spent / 1_000_000
 
 
 @dataclass(frozen=True)
@@ -33,9 +39,7 @@ class PriceTable:
     def to_json(self) -> dict[str, Any]:
         return {
             "currency": self.currency,
-            "models": {
-                m: {"input": p.input, "output": p.output} for m, p in sorted(self.models.items())
-            },
+            "models": {m: _price_json(p) for m, p in sorted(self.models.items())},
         }
 
     @classmethod
@@ -51,9 +55,12 @@ class PriceTable:
         for model, price in raw.items():
             if not MODEL.match(str(model)):
                 raise ValueError(f"{model!r} is not a model id")
-            values = []
-            for key in ("input", "output"):
+            values: list[float | None] = []
+            for key in ("input", "output", "cache_read"):
                 value = price.get(key) if isinstance(price, dict) else None
+                if key == "cache_read" and value is None:
+                    values.append(None)
+                    continue
                 if (
                     not isinstance(value, int | float)
                     or isinstance(value, bool)
@@ -61,7 +68,7 @@ class PriceTable:
                 ):
                     raise ValueError(f"{model}: {key} price per million tokens is 0 to 10000")
                 values.append(float(value))
-            models[str(model)] = Price(*values)
+            models[str(model)] = Price(float(values[0] or 0), float(values[1] or 0), values[2])
         return cls(currency, models)
 
     @property
@@ -71,6 +78,13 @@ class PriceTable:
     def cost(self, model: str | None, input_tokens: int, output_tokens: int) -> float | None:
         price = self.models.get(model or "")
         return price.cost(input_tokens, output_tokens) if price else None
+
+
+def _price_json(price: Price) -> dict[str, float]:
+    out = {"input": price.input, "output": price.output}
+    if price.cache_read is not None:
+        out["cache_read"] = price.cache_read
+    return out
 
 
 class PriceStore:

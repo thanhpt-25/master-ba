@@ -2,6 +2,7 @@
 
 from masterba.impl.budget import REDO, average_stop, take_stop
 from masterba.impl.code_gates import hashes, snapshot
+from masterba.impl.ledger import split_line, token_split
 from masterba.impl.workspace import workspace_files
 from masterba.llm import LLMError
 from masterba.models import Slice
@@ -152,7 +153,11 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
             f"{item.id} green after {stats.green_attempts} coder attempt(s) and "
             f"{stats.review_rounds} review(s){upgraded}",
         )
-        team.emit(f"{team.run_id} {item.id}: green")
+        stages = ("redo",) if _is_redo(ctx, item) else ("slices", "early")
+        rows = [
+            r for r in ctx.ledger.calls() if r.get("slice") == item.id and r.get("stage") in stages
+        ]
+        team.emit(f"{team.run_id} {item.id}: green ({split_line(token_split(rows))})")  # spec 56
         if any(s.id not in done for s in ctx.architecture.plan.slices):
             too_dear = average_stop(_costs(ctx, done), limits_now(ctx))
             if too_dear:
