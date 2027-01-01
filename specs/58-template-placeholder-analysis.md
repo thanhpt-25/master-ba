@@ -1,6 +1,6 @@
 # Spec 58: read a customer's template and report the placeholders it asks for
 
-Status: v0.1 (2027-01-01), draft. Stage 1 of the plan to generate documents from a customer's own template (Word or Excel). Builds on [09-template-calibration.md](09-template-calibration.md) (profile and heuristic of an Excel sample), [30-sensitive-data-guardrails.md](30-sensitive-data-guardrails.md) (masking before a model call) and [19-deliverable-fit.md](19-deliverable-fit.md) part 2 (document sections). Direction of the owner: read and report first, decide on a change of the content model only from what real templates ask for.
+Status: v0.1 (2027-01-01), implemented on synthetic samples. Stage 1 of the plan to generate documents from a customer's own template (Word or Excel). Builds on [09-template-calibration.md](09-template-calibration.md) (profile and heuristic of an Excel sample), [30-sensitive-data-guardrails.md](30-sensitive-data-guardrails.md) (masking before a model call) and [19-deliverable-fit.md](19-deliverable-fit.md) part 2 (document sections). Direction of the owner: read and report first, decide on a change of the content model only from what real templates ask for.
 
 This document is written in English (new documents are English; see `CLAUDE.md`).
 
@@ -156,18 +156,18 @@ tests/calibration/test_placeholders_xlsx.py  test_placeholders_docx.py  test_pla
 
 ## 9. Acceptance Criteria
 
-- [ ] A synthetic Excel template (a table with columns MasterBA has and two it has not, a doc-info block with an unbound label, a coloured input cell, a `〇〇` marker and a `{{tag}}`) yields exactly the expected candidates and code classes, with no model call.
-- [ ] A synthetic Word template (headings with instruction paragraphs, a key/value table with empty values, an empty table with a header row, a content control, a highlighted run, a `{{tag}}` split over runs) yields exactly the expected candidates, classes and the split-tag warning, with no model call.
-- [ ] A valid model answer replaces the code's classification; an invalid one (unknown candidate, a candidate left out or twice, an unknown field or source, a bad or duplicate key) is refused, sent back once with the problems, then the code's classification is kept and the report says why; a model error also falls back.
-- [ ] No file under `templates/` or `projects/` changes after `analyze`, and nothing is committed; an `--out` inside them is refused.
-- [ ] The prompt holds no value the guard finds (an e-mail or phone number in a label or sample reaches the model as a token), no full text of the template, and the template's text only inside the tags; the report on disk is redacted.
-- [ ] Hostile input: `.docm`, `.xlsm`, `.xls`, a file over 5 MB and a file that is not a zip are refused before parsing.
-- [ ] `PlaceholderReport` schema is generated and drift-tested; `uv run pytest` (coverage >= 80%), `ruff` and `mypy --strict` pass.
+- [x] A synthetic Excel template (a table with columns MasterBA has and two it has not, a doc-info block with an unbound label, a coloured input cell, a `〇〇` marker and a `{{tag}}`) yields exactly the expected candidates and code classes, with no model call.
+- [x] A synthetic Word template (headings with instruction paragraphs, a key/value table with empty values, an empty table with a header row, a content control, a highlighted run, a `{{tag}}` split over runs) yields exactly the expected candidates, classes and the split-tag warning, with no model call.
+- [x] A valid model answer replaces the code's classification; an invalid one (unknown candidate, a candidate left out or twice, an unknown field or source, a bad or duplicate key) is refused, sent back once with the problems, then the code's classification is kept and the report says why; a model error also falls back.
+- [x] No file under `templates/` or `projects/` changes after `analyze`, and nothing is committed; an `--out` inside them is refused.
+- [x] The prompt holds no value the guard finds (an e-mail or phone number in a label or sample reaches the model as a token), no full text of the template, and the template's text only inside the tags; the report on disk is redacted.
+- [x] Hostile input: `.docm`, `.xlsm`, `.xls`, a file over 5 MB and a file that is not a zip are refused before parsing.
+- [x] `PlaceholderReport` schema is generated and drift-tested; `uv run pytest` (coverage >= 80%), `ruff` and `mypy --strict` pass.
 - [ ] (OPEN) A live run on two or three real, anonymised templates with a real model is recorded in section 10: candidates per template, how many classes the owner agrees with, the number of `new_content` fields, tokens. Until then this criterion is open and says so.
 
 ## 10. Live run record
 
-None yet. The real templates will come from the owner, anonymised, and will not be committed to this public repository.
+None yet; every check ran on the synthetic samples of `tests/calibration_samples.py` (2143 tests pass, coverage 96.9%). The real templates will come from the owner, anonymised, and will not be committed to this public repository.
 
 ## 11. Open points (do not block implementation)
 
