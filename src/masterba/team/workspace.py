@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from masterba.agents.delta import delta_view, item_lines
 from masterba.agents.qa_reviewer import QaIssue, QaReview
 from masterba.guard import Masker, masker_for
-from masterba.llm import LLM, LLMResult
+from masterba.llm import LLM, LLMOutputError, LLMResult
 from masterba.llm.base import T
 from masterba.models import QuestionDraft, TeamRun
 from masterba.models.enums import QuestionOrigin, RunStage, TeamRunStatus
@@ -592,6 +592,9 @@ class RecordingLLM:
 
     inner: LLM
     team: Team
+    # Spec 17 section 6: an answer that could not be read is marked, so a replay gives it back
+    # as unreadable. The implementation loop marks it itself (with the role) and turns this off.
+    mark_unusable: bool = True
 
     def generate(self, *, system: str, user: str, output: type[T], tool_name: str) -> LLMResult[T]:
         facts = self.team.facts()
@@ -601,7 +604,14 @@ class RecordingLLM:
         masker = self.team.masker
         user = masker.mask(user)
         self.team.log(f"{tool_name}-request", f"{system}\n\n--- user ---\n\n{user}")
-        result = self.inner.generate(system=system, user=user, output=output, tool_name=tool_name)
+        try:
+            result = self.inner.generate(
+                system=system, user=user, output=output, tool_name=tool_name
+            )
+        except LLMOutputError as error:
+            if self.mark_unusable:
+                self.team.log(f"{tool_name}-unusable", str(error))
+            raise
         self.team.log(f"{tool_name}-response", result.value.model_dump_json(indent=2))
         value = masker.unmask_model(result.value)
         return LLMResult(value, result.input_tokens, result.output_tokens, result.cached_tokens)

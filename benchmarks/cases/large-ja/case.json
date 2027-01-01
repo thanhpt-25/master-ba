@@ -1,0 +1,7 @@
+{
+  "id": "large-ja",
+  "title": "物流センター統合管理システム: 300+ requirements, written by scripts/make_large_intake.py",
+  "intake": "intake.md",
+  "language": "ja",
+  "config": {"team_token_budget": 2000000}
+}

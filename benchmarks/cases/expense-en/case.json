@@ -1,0 +1,7 @@
+{
+  "id": "expense-en",
+  "title": "Expense claims of a small company: the English path",
+  "intake": "intake.md",
+  "language": "en",
+  "config": {"team_token_budget": 300000}
+}

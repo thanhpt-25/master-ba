@@ -269,7 +269,9 @@ def _call(
     _check_limits(ctx, ctx.last_cost.get(role.value, 0))
     model, llm = ctx.picker.llm(role, upgraded)
     try:
-        result = ask(RecordingLLM(ctx.ledger.wrap(llm, role.value, model), team))
+        result = ask(
+            RecordingLLM(ctx.ledger.wrap(llm, role.value, model), team, mark_unusable=False)
+        )
     except LLMOutputError as error:
         _spend(ctx, role, model, error.input_tokens + error.output_tokens)
         team.log(f"{role.value}-unusable", str(error))

@@ -1,0 +1,7 @@
+{
+  "id": "timesheet-ja",
+  "title": "タイムシート管理システム: the chain that ran live on 2026-11-03 (77 lines)",
+  "intake": "intake.md",
+  "language": "ja",
+  "config": {"team_token_budget": 400000}
+}
