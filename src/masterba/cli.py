@@ -48,11 +48,13 @@ from masterba.cli_library import (
 from masterba.cli_review import REVIEW_ERRORS, add_review_parsers, dispatch_review
 from masterba.cli_sandbox import (
     add_impl_check_parser,
+    add_impl_estimate_parser,
     add_impl_parser,
     add_sandbox_parsers,
     add_stop_parser,
     dispatch_sandbox,
     impl_check_cli,
+    impl_estimate_cli,
     run_impl_cli,
     stop_cli,
 )
@@ -240,6 +242,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_guard_parsers(commands, _project_id)
     add_sandbox_parsers(commands)
     add_impl_check_parser(commands, _project_id)
+    add_impl_estimate_parser(commands, _project_id)
     doctor = commands.add_parser("doctor", help="check this root and print what to fix")
     doctor.add_argument("--init", action="store_true", help="prepare an empty folder first")
     serve = commands.add_parser("serve", help="run the dashboard (API and web app)")
@@ -721,6 +724,7 @@ ON_PROJECT: dict[str, ProjectHandler] = {
     "export": lambda a, store, root, *_: _export(a, store, root),
     "quality": lambda a, store, *_: _quality(a, store),
     "impl-check": lambda _a, store, *_: impl_check_cli(store),
+    "impl-estimate": lambda _a, store, *_: impl_estimate_cli(store),
     "run": _run_stage,
 }
 

@@ -331,6 +331,7 @@ masterba sandbox build nestjs-react        # optional: `run impl` builds it when
 masterba run impl --project PRJ-001 --stack nestjs-react   # --option frontend=none for a backend only
 masterba run impl --project PRJ-001 --resume RUN-0005      # after a stop
 masterba impl-check --project PRJ-001      # types, lint, tests and gates on the code; no model call
+masterba impl-estimate --project PRJ-001   # low and high tokens from the test cases and earlier runs; no model call
 masterba export code-report --project PRJ-001
 ```
 
