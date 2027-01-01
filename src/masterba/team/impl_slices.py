@@ -2,10 +2,12 @@
 
 from masterba.impl.budget import REDO, average_stop, take_stop
 from masterba.impl.code_gates import hashes, snapshot
+from masterba.impl.estimate import estimate, read_measures
 from masterba.impl.ledger import split_line, token_split
 from masterba.impl.workspace import workspace_files
 from masterba.llm import LLMError
 from masterba.models import Slice
+from masterba.models.enums import Level
 from masterba.team.impl_briefs import _design_changed, _is_redo, _test_layer
 from masterba.team.impl_context import ImplContext, SliceStats
 from masterba.team.impl_early import early_cases, path_is_open, run_again, run_first_path
@@ -57,6 +59,38 @@ def _costs(ctx: ImplContext, done: list[str]) -> list[tuple[str, int]]:
     parts = ctx.parts or {}
     keys = [s + REDO if s in redo else s for s in done]
     return [(key, parts.get(key, 0)) for key in keys]
+
+
+def _estimate_rest(ctx: ImplContext, done: list[str]) -> str:
+    """What the slices still to build and the system step may cost (spec 57 section 4)."""
+    measures = read_measures(ctx.team.store.root)
+    ut = {tc for tc, case in ctx.cases.items() if case.level is Level.UT}
+    rows = ctx.ledger.calls()
+    for item in ctx.architecture.plan.slices:  # what this run built adds to the measures
+        if item.id in done:
+            spent = sum(
+                int(r.get("tokens_in") or 0) + int(r.get("tokens_out") or 0)
+                for r in rows
+                if r.get("slice") == item.id
+            )
+            if spent:
+                measures.slice.append(spent / max(len(ut.intersection(item.test_ids)), 1))
+    if measures.empty:
+        return ""
+    later = {
+        s.id: len(ut.intersection(s.test_ids))
+        for s in ctx.architecture.plan.slices
+        if s.id not in done
+    }
+    system = sum(1 for case in ctx.cases.values() if case.level in (Level.IT, Level.ST))
+    found = estimate(
+        measures,
+        ut_by_slice=later,
+        ut=0,
+        system_cases=system,
+        before=False,
+    )
+    return f"{found['low']} to {found['high']} tokens"
 
 
 def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
@@ -158,6 +192,9 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
             r for r in ctx.ledger.calls() if r.get("slice") == item.id and r.get("stage") in stages
         ]
         team.emit(f"{team.run_id} {item.id}: green ({split_line(token_split(rows))})")  # spec 56
+        rest = _estimate_rest(ctx, done)
+        if rest:
+            team.emit(f"{team.run_id} estimate of the rest: {rest}")  # spec 57 section 4
         if any(s.id not in done for s in ctx.architecture.plan.slices):
             too_dear = average_stop(_costs(ctx, done), limits_now(ctx))
             if too_dear:

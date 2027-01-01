@@ -35,6 +35,7 @@ from masterba.pipeline.impl import (
     stack_of,
 )
 from masterba.pipeline.impl_check import check_code
+from masterba.pipeline.impl_estimate import estimate_run
 from masterba.pipeline.stage import Resume
 from masterba.trace_store import ProjectStore
 
@@ -145,6 +146,31 @@ def stop_cli(args: argparse.Namespace, store: ProjectStore) -> int:
         return 0
     request_stop(store)
     _emit({"project": store.project_id, "stop": "requested"})
+    return 0
+
+
+def add_impl_estimate_parser(commands: Any, project_id: Callable[[str], str]) -> None:
+    estimate = commands.add_parser(
+        "impl-estimate",
+        help="estimate the tokens of an implementation run from its test cases and the "
+        "finished runs of the work tree; no model call (spec 57)",
+    )
+    estimate.add_argument("--project", type=project_id, required=True)
+
+
+def impl_estimate_cli(store: ProjectStore) -> int:
+    """`masterba impl-estimate`: 0 with an estimate, 3 when the work tree has no measure."""
+    result = estimate_run(store)
+    if result is None:
+        _emit(
+            {
+                "project": store.project_id,
+                "status": "no_measures",
+                "reason": "no finished implementation run with call totals in the work tree",
+            }
+        )
+        return 3
+    _emit(result)
     return 0
 
 
