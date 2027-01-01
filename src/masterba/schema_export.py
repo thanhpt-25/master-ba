@@ -19,6 +19,7 @@ from masterba.agents import (
     UnitTestDraft,
 )
 from masterba.calibration import MappingDraft
+from masterba.calibration.placeholders import PlaceholderReport
 from masterba.change import RevisionPatch
 from masterba.diff import ItemChange
 from masterba.impl import StackProfile
@@ -76,6 +77,7 @@ SCHEMA_MODELS: tuple[type[BaseModel], ...] = (
     UnitTestDraft,
     RevisionPatch,
     MappingDraft,
+    PlaceholderReport,
     QaReport,
     TeamTask,
     TeamMessage,
