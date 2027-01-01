@@ -21,6 +21,9 @@ D = "DOC-DETAIL_DESIGN-0001#item."
         ("the decision would loosen a guarded rule (access)", "safety_limit"),
         ("the limit of 10 decision(s) of the decision agent was reached", "safety_limit"),
         ("SL-02: still not green after 4 attempts of the coder", "no_progress"),
+        ("stopped on request before SL-08", "requested"),
+        ("stopped on request in the system step, before fix 2", "requested"),
+        ("SL-07: token budget of the slice would be exceeded (9 + ~5 > 10, x)", "budget"),
     ],
 )
 def test_each_escalation_has_one_reason(text: str, reason: str) -> None:
@@ -35,6 +38,9 @@ def test_the_outside_reasons_win_and_every_reason_has_advice() -> None:
         "no_progress"
     )
     assert outside(["system: the sandbox was lost"]) and not outside([stall])
+    # spec 55 section 5: a person asked; the decision agent does not act on it
+    assert stop_reason([stall, "stopped on request before SL-03"]) == "requested"
+    assert outside(["stopped on request before SL-03"])
     assert all(ADVICE.values()) and not any("?" in a for a in ADVICE.values())
 
 

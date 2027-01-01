@@ -355,6 +355,16 @@ class Team:
             self.budget_warning_emitted = True
             self.emit(f"token budget warning: {self.tokens_used}/{self.token_budget} tokens used")
 
+    def set_budget(self, budget: int | None) -> bool:
+        """Take a budget raised or lowered while the run runs (spec 55 section 4)."""
+        if budget == self.token_budget:
+            return False
+        before, self.token_budget = self.token_budget, budget
+        self.budget_warning_emitted = budget is not None and self.tokens_used >= budget * 0.8
+        shown = ["none" if b is None else str(b) for b in (before, budget)]
+        self.emit(f"{self.run_id} token budget read again: {shown[0]} -> {shown[1]}")
+        return True
+
     def budget_exhausted(self) -> bool:
         return self.token_budget is not None and self.tokens_used >= self.token_budget
 

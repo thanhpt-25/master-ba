@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from masterba.impl.budget import cancel_stop, request_stop
 from masterba.impl.docker_sandbox import (
     DockerEngine,
     DockerSandbox,
@@ -125,6 +126,26 @@ def add_impl_parser(stages: Any, project_id: Callable[[str], str]) -> None:
         help="with --resume, on a copy: answer every model call from the transcripts of a "
         "later copy of the run, in DIR; no model is called (spec 53)",
     )
+
+
+def add_stop_parser(stages: Any, project_id: Callable[[str], str]) -> None:
+    stop = stages.add_parser(
+        "stop",
+        help="ask the running implementation run to stop at its next safe point (spec 55)",
+    )
+    stop.add_argument("--project", type=project_id, required=True)
+    stop.add_argument("--cancel", action="store_true", help="withdraw the request")
+
+
+def stop_cli(args: argparse.Namespace, store: ProjectStore) -> int:
+    """`masterba run stop`: the run stops before its next slice or system fix (spec 55 s. 5)."""
+    if args.cancel:
+        had = cancel_stop(store)
+        _emit({"project": store.project_id, "stop": "cancelled" if had else "none"})
+        return 0
+    request_stop(store)
+    _emit({"project": store.project_id, "stop": "requested"})
+    return 0
 
 
 def add_impl_check_parser(commands: Any, project_id: Callable[[str], str]) -> None:

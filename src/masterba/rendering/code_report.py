@@ -115,6 +115,7 @@ STOP_CLASSES = {
     "environment": "実行環境",
     "model": "AIモデル",
     "harness limit": "上限到達",
+    "request": "依頼による停止",
     "unknown": "原因不明",
 }
 DECISION_COLUMNS = (

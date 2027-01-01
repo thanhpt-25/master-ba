@@ -68,12 +68,12 @@ test("a change line names the slices and the items no slice covers", async () =>
   assert.equal(changeLine({ affected: [], uncovered: ["DOC-X#item.1"] }), "- (DOC-X#item.1)");
 });
 
-test("a stopped run shows its reason and what a person can do (spec 45 section 4)", async () => {
+test("a stopped run shows its reason and what a person can do (spec 45 section 4, spec 55)", async () => {
   const { stopLine, STOP_REASONS } = await import("../views/code.js");
   assert.equal(stopLine({ status: "done" }), null);
   assert.equal(stopLine(null), null);
   const line = stopLine({ stop_reason: "budget", advice: "raise impl_token_budget" });
   assert.equal(line.advice, "raise impl_token_budget");
   assert.ok(line.reason.length > 0);
-  assert.deepEqual(Object.keys(STOP_REASONS).sort(), ["budget", "credential", "no_progress", "safety_limit", "unreachable"]);
+  assert.deepEqual(Object.keys(STOP_REASONS).sort(), ["budget", "credential", "no_progress", "requested", "safety_limit", "unreachable"]);
 });

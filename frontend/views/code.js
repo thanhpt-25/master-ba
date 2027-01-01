@@ -66,6 +66,7 @@ export const STOP_REASONS = {
   credential: N_("Missing key or credential"),
   safety_limit: N_("Safety limit"),
   no_progress: N_("No progress"),
+  requested: N_("Stopped on request"),
 };
 
 export function stopLine(result) {

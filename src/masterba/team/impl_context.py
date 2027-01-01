@@ -8,6 +8,7 @@ from typing import Any
 from masterba.agents.qa_reviewer import Checklist
 from masterba.impl.agents import Dispute
 from masterba.impl.architecture import Architecture
+from masterba.impl.budget import TokenLimits
 from masterba.impl.design_scope import DesignScope
 from masterba.impl.ledger import RunLedger
 from masterba.impl.readiness import Readiness
@@ -147,6 +148,10 @@ class ImplContext:
     brief_limit: int | None = None
     # Spec 47 section 3: one line per model call; the run's folder unless one is given.
     calls: RunLedger | None = None
+    # Spec 55: the tokens of each part of the run (a slice, a redo, the system step), read
+    # from the ledger at the first check; and the limits as they were read last.
+    parts: dict[str, int] | None = None
+    token_limits: TokenLimits | None = None
 
     @property
     def ledger(self) -> RunLedger:
