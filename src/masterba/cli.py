@@ -39,7 +39,7 @@ from masterba.cli_accounts import (
 from masterba.cli_bench import BENCH_ERRORS, add_bench_parsers, dispatch_bench
 from masterba.cli_guard import add_guard_parsers, dispatch_guard
 from masterba.cli_kb import KB_ERRORS, add_kb_parsers, dispatch_kb
-from masterba.cli_lessons import add_lessons_parsers, dispatch_lessons
+from masterba.cli_lessons import LESSON_ERRORS, add_lessons_parsers, dispatch_lessons
 from masterba.cli_library import (
     LIBRARY_ERRORS,
     add_project_parsers,
@@ -772,6 +772,7 @@ def main(argv: Sequence[str] | None = None, *, llm_factory: LLMFactory | None = 
         *LIBRARY_ERRORS,
         *REVIEW_ERRORS,
         *BENCH_ERRORS,
+        *LESSON_ERRORS,
         OSError,
         ValueError,
     ) as exc:

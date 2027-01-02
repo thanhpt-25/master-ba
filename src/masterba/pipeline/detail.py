@@ -32,6 +32,7 @@ from masterba.agents.unit_test_writer import (
 from masterba.impl.readiness import Readiness
 from masterba.impl.stack import STACKS_DIR
 from masterba.knowledge import open_session
+from masterba.lessons.prompt import with_lessons
 from masterba.llm import LLM
 from masterba.models import (
     BasicDesignContent,
@@ -259,8 +260,13 @@ def run_detail_design(
     )
     team.keeps_blocking = keeps_blocking(design_checklist, tests_checklist)
     attach_knowledge(team, session)
-    designer = RecordingLLM(designer_llm, team)
-    tester = RecordingLLM(tester_llm or designer_llm, team)
+    # spec 69: the approved lessons of the stage, in the system prompt of each role
+    designer = with_lessons(
+        RecordingLLM(designer_llm, team), store, DocType.DETAIL_DESIGN, "designer"
+    )
+    tester = with_lessons(
+        RecordingLLM(tester_llm or designer_llm, team), store, DocType.DETAIL_DESIGN, "tester"
+    )
     reviewer = RecordingLLM(qa_llm or designer_llm, team)
     basic_text = basic_view(basic_items)
     basic_sections = upstream_sections_block(DESIGN_DOC_ID, content.sections)

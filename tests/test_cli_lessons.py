@@ -41,3 +41,28 @@ def test_report_builds_the_ledger_and_exits_3_with_no_run(
     assert main(["--root", str(root), "lessons", "report"]) == 3  # the old ledger is read
     capsys.readouterr()
     assert main(["--root", str(root), "lessons", "report", "--rebuild"]) == 0
+
+
+def test_propose_list_approve_reject_retire(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    for project, run in (("PRJ-001", "RUN-0001"), ("PRJ-001", "RUN-0002"), ("PRJ-002", "RUN-0001")):
+        doc_run(root, project, run, [message("qa", "writer", "[SRS-02] a"),
+                                     message("qa", "designer", "[BD-01] b")])  # fmt: skip
+
+    def cli(*args: str) -> dict[str, object]:
+        assert main(["--root", str(root), "lessons", *args]) == 0
+        data: dict[str, object] = json.loads(capsys.readouterr().out)
+        return data
+
+    proposed = cli("propose")["proposed"]
+    assert isinstance(proposed, list) and [x["key"] for x in proposed] == [
+        "qa: BD-01",
+        "qa: SRS-02",
+    ]
+    assert cli("approve", "L-0002", "--text", "Give every statement a hint.")["lesson"]
+    assert cli("reject", "L-0001", "--note", "a fault of the gate")["lesson"]
+    listed = cli("list", "--status", "approved")["lessons"]
+    assert isinstance(listed, list) and len(listed) == 1
+    assert listed[0]["after_runs"] == 0 and listed[0]["hint"] == ""
+    assert cli("retire", "L-0002")["lesson"]
+    assert main(["--root", str(root), "lessons", "approve", "L-0002"]) == 1
+    assert "not pending" in capsys.readouterr().err

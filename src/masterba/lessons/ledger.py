@@ -149,6 +149,22 @@ def project_rows(project_dir: Path) -> list[LedgerRow]:
     return list(_masked(rows))
 
 
+def stage_runs(root: Path) -> set[tuple[str, str, str]]:
+    """(project, run, stage) of every run of the work tree, with or without rows (spec 69)."""
+    out: set[tuple[str, str, str]] = set()
+    for project_dir in sorted(p for p in (root / "projects").glob("*") if p.is_dir()):
+        for run_dir in (project_dir / "runs").glob("RUN-*"):
+            try:
+                stage = str(_load(run_dir / "team-summary.json").get("stage", ""))
+            except (OSError, ValueError, AttributeError):
+                continue
+            if stage and stage != "CODE":
+                out.add((project_dir.name, run_dir.name, stage))
+        for path in (project_dir / "code" / "reports").glob("RUN-*.json"):
+            out.add((project_dir.name, path.stem, "CODE"))
+    return out
+
+
 def build_ledger(root: Path) -> list[LedgerRow]:
     rows: list[LedgerRow] = []
     for project_dir in sorted(p for p in (root / "projects").glob("*") if p.is_dir()):
@@ -183,5 +199,6 @@ __all__ = [
     "gate_message_key",
     "project_rows",
     "read_ledger",
+    "stage_runs",
     "write_ledger",
 ]

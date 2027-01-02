@@ -1,4 +1,4 @@
-"""`masterba lessons ledger|report`: the memory of lessons (spec 68); no model call."""
+"""`masterba lessons ...`: the ledger (spec 68) and approved lessons (spec 69); no model call."""
 
 import argparse
 import json
@@ -15,6 +15,9 @@ from masterba.lessons import (
     read_ledger,
     write_ledger,
 )
+from masterba.lessons.store import LessonError, approve, listing, propose, set_aside
+
+LESSON_ERRORS = (LessonError,)
 
 
 def _emit(data: dict[str, Any]) -> None:
@@ -37,6 +40,21 @@ def add_lessons_parsers(commands: Any) -> None:
     report.add_argument("--min-projects", type=int, default=MIN_PROJECTS)
     report.add_argument("--rebuild", action="store_true", help="rebuild the ledger first")
 
+    proposed = subs.add_parser("propose", help="a pending lesson for each new candidate key")
+    proposed.add_argument("--min-runs", type=int, default=MIN_RUNS)
+    proposed.add_argument("--min-projects", type=int, default=MIN_PROJECTS)
+    listed = subs.add_parser("list", help="the lessons, with what happened after an approval")
+    listed.add_argument(
+        "--status", default=None, choices=["pending", "approved", "rejected", "retired"]
+    )
+    approved = subs.add_parser("approve", help="put a pending lesson into the prompts")
+    approved.add_argument("lesson")
+    approved.add_argument("--text", default=None, help="a better text for the lesson")
+    for name, what in (("reject", "a pending lesson"), ("retire", "an approved lesson")):
+        aside = subs.add_parser(name, help=f"take {what} out of the prompts")
+        aside.add_argument("lesson")
+        aside.add_argument("--note", default="", help="why, for example: a fault of the harness")
+
 
 def dispatch_lessons(args: argparse.Namespace, root: Path) -> int:
     command: str = args.lessons_command
@@ -45,6 +63,23 @@ def dispatch_lessons(args: argparse.Namespace, root: Path) -> int:
         path = write_ledger(root, rows)
         runs = {(r.project, r.run_id) for r in rows}
         _emit({"ledger": str(path), "rows": len(rows), "runs": len(runs)})
+        return 0
+    if command == "propose":
+        added = propose(root, min_runs=args.min_runs, min_projects=args.min_projects)
+        _emit({"proposed": [x.model_dump(mode="json") for x in added]})
+        return 0
+    if command == "list":
+        _emit({"lessons": listing(root, args.status)})
+        return 0
+    if command == "approve":
+        _emit({"lesson": approve(root, args.lesson, text=args.text).model_dump(mode="json")})
+        return 0
+    if command in ("reject", "retire"):
+        if command == "reject":
+            lesson = set_aside(root, args.lesson, "rejected", args.note)
+        else:
+            lesson = set_aside(root, args.lesson, "retired", args.note)
+        _emit({"lesson": lesson.model_dump(mode="json")})
         return 0
     rows_read = None if args.rebuild else read_ledger(root)
     if rows_read is None:
@@ -62,4 +97,4 @@ def dispatch_lessons(args: argparse.Namespace, root: Path) -> int:
     return 0 if report["rows"] else 3
 
 
-__all__ = ["add_lessons_parsers", "dispatch_lessons"]
+__all__ = ["LESSON_ERRORS", "add_lessons_parsers", "dispatch_lessons"]

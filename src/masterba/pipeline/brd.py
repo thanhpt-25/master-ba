@@ -20,6 +20,7 @@ from masterba.agents.sections import line_range, to_content, validate_sections
 from masterba.guard import refuse_secret
 from masterba.intake import intake_name, intake_text
 from masterba.knowledge import open_session
+from masterba.lessons.prompt import with_lessons
 from masterba.llm import LLM
 from masterba.models import (
     BrdContent,
@@ -179,7 +180,7 @@ def run_brd(
     team, checkpoint = open_team(store, DocType.BRD, {f"intake/{name}": 1}, resume)
     team.keeps_blocking = keeps_blocking(checklist)
     attach_knowledge(team, session)
-    writer = RecordingLLM(llm, team)
+    writer = with_lessons(RecordingLLM(llm, team), store, DocType.BRD, "writer")  # spec 69
     reviewer = RecordingLLM(qa_llm or llm, team)
     style = StyleFeedback()
 

@@ -214,6 +214,8 @@ class ProjectConfig(FrozenModel):
     # Spec 63 section 3: the Detail Design stage reads its design for gaps before it is stored,
     # and its writers fix them in one more cycle.
     detail_readiness: bool = False
+    # Spec 69 section 4: the approved lessons of the work tree go into the agents' prompts.
+    lessons: bool = True
 
     @field_validator("time_zone")
     @classmethod
