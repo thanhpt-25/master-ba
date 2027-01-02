@@ -59,5 +59,5 @@ And the totals: runs and projects read, rows, keys. With no run in the work tree
 
 ## 6. Acceptance
 
-- [ ] Sections 2 and 3 built, with the tests of section 5.
-- [ ] The full suite, ruff, ruff format and mypy strict pass as on main; coverage stays above the floor.
+- [x] Sections 2 and 3 built, with the tests of section 5.
+- [x] The full suite, ruff, ruff format and mypy strict pass as on main; coverage stays above the floor (2236 passed, 97.02 %).
