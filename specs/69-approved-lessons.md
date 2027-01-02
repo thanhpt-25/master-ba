@@ -78,5 +78,5 @@ A run with no failure at all leaves no row in the ledger; the runs of a stage ar
 
 ## 8. Acceptance
 
-- [ ] Sections 2 to 5 built, with the tests of section 7.
-- [ ] The full suite, ruff, ruff format and mypy strict pass as on main; coverage stays above the floor.
+- [x] Sections 2 to 5 built, with the tests of section 7.
+- [x] The full suite, ruff, ruff format and mypy strict pass as on main; coverage stays above the floor (2255 passed, 97.03 %).
