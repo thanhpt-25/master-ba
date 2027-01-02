@@ -11,7 +11,9 @@ from masterba.rendering.diagram_images import (
     default_renderer,
     diagram_images,
 )
+from masterba.rendering.docx_template import docx_document, resolve_docx
 from masterba.rendering.engine import render_document
+from masterba.rendering.errors import TemplateNotFoundError
 from masterba.rendering.history import build_context
 from masterba.rendering.markdown import markdown_document
 from masterba.rendering.md_template import resolve_markdown_template
@@ -83,6 +85,27 @@ def markdown_path(store: ProjectStore, doc: Document) -> Path:
     return store.path / "md" / doc.type.value.lower() / f"{doc.id}.v{doc.version}.md"
 
 
+def docx_path(store: ProjectStore, doc: Document) -> Path:
+    """Where the committed Word document of a version lives, when its set has a Word template."""
+    return store.path / "docx" / doc.type.value.lower() / f"{doc.id}.v{doc.version}.docx"
+
+
+def docx_bytes(
+    store: ProjectStore,
+    doc_id: str,
+    templates_root: Path,
+    version: int | None = None,
+    company_id: str | None = None,
+) -> bytes:
+    """The Word document of a stored version as it renders now, written nowhere (spec 60)."""
+    doc, content = get_document(store, doc_id, version)
+    company = company_id or get_config(store).company_id
+    template = resolve_docx(templates_root, company, doc.type)
+    if template is None:
+        raise TemplateNotFoundError(f"the set {company} has no Word template of {doc.type.value}")
+    return docx_document(doc, content, build_context(store, doc, content), template)
+
+
 def write_rendered(
     store: ProjectStore,
     templates_root: Path,
@@ -97,16 +120,18 @@ def write_rendered(
     context = build_context(store, doc, content, revised_by)
     # Pictures are drawn first: a cache file is harmless if the render below fails.
     context, pictures = with_pictures(store, content, context, write=True)
-    # Both are rendered before anything is written, so a failure leaves no file behind.
+    # All are rendered before anything is written, so a failure leaves no file behind.
     files = {
         xlsx_path(store, doc): workbook_bytes(render_document(doc, content, template, context)),
         markdown_path(store, doc): markdown_document(doc, content, context, md_template).encode(),
     }
+    word = resolve_docx(templates_root, company_id, doc.type)
+    if word is not None:  # spec 60: a set with a Word template issues it with the others
+        files[docx_path(store, doc)] = docx_document(doc, content, context, word)
     for path, data in files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-    workbook, markdown = files
-    return [workbook, markdown, *pictures]
+    return [*files, *pictures]
 
 
 def render_to_project(
