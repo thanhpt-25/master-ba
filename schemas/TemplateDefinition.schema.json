@@ -14,6 +14,57 @@
       "title": "DocType",
       "type": "string"
     },
+    "TemplateField": {
+      "additionalProperties": false,
+      "description": "A value the customer's template asks for that MasterBA did not write (spec 59).",
+      "properties": {
+        "choices": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Choices",
+          "type": "array"
+        },
+        "hint": {
+          "default": "",
+          "title": "Hint",
+          "type": "string"
+        },
+        "key": {
+          "pattern": "^[a-z][a-z0-9_]{0,40}$",
+          "title": "Key",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "required": {
+          "default": true,
+          "title": "Required",
+          "type": "boolean"
+        },
+        "value_type": {
+          "default": "text",
+          "enum": [
+            "text",
+            "choice",
+            "date",
+            "number"
+          ],
+          "title": "Value Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label"
+      ],
+      "title": "TemplateField",
+      "type": "object"
+    },
     "TemplateSource": {
       "enum": [
         "baseline",
@@ -45,6 +96,13 @@
     },
     "source": {
       "$ref": "#/$defs/TemplateSource"
+    },
+    "template_fields": {
+      "items": {
+        "$ref": "#/$defs/TemplateField"
+      },
+      "title": "Template Fields",
+      "type": "array"
     },
     "validation_rules": {
       "items": {

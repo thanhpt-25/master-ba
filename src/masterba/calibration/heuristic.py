@@ -154,4 +154,4 @@ def fields_for(doc_type: DocType) -> set[str]:
     """Item fields of the document type that a column may show."""
     from masterba.rendering.bindings import item_class
 
-    return set(item_class(doc_type).model_fields) - {"status"}
+    return set(item_class(doc_type).model_fields) - {"status", "template_fields"}

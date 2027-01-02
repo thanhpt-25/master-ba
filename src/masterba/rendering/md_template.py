@@ -8,6 +8,7 @@ line (`{{section background}}`, `{{sources background}}`, `{{diagrams screen_flo
 
 import re
 import typing
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,10 +20,11 @@ from masterba.rendering.bindings import (
     VERIFIES_NAME_FIELD,
     derived_fields,
     list_sources,
+    template_names,
 )
 from masterba.rendering.catalog import VALUE_MAPS
 from masterba.rendering.errors import InvalidTemplateError, TemplateNotFoundError
-from masterba.rendering.template import DEFAULT_COMPANY
+from masterba.rendering.template import DEFAULT_COMPANY, template_fields_of
 
 MAX_TEMPLATE_BYTES = 200_000
 CASES_COUNT = "$cases.count"
@@ -31,7 +33,7 @@ ITEMS = "items"
 DIRECTIVES = ("section", "sources", "diagrams", "trace_diagram")
 
 _VALUE = re.compile(r"\{\{\s*(\$[\w.]+)(?:\|(\w+))?\s*\}\}")
-_FIELD = re.compile(r"\{\{\s*(\$?[\w.]+)(?:\|(\w+))?\s*\}\}")
+_FIELD = re.compile(r"\{\{\s*(template:[a-z][a-z0-9_]*|\$?[\w.]+)(?:\|(\w+))?\s*\}\}")
 _ANY = re.compile(r"\{\{.*?\}\}")
 _DIRECTIVE = re.compile(r'^\{\{\s*(\w+)(?:\s+([\w,]+))?(?:\s+empty="([^"]*)")?\s*\}\}$')
 _ROWS = re.compile(r"^<!--\s*rows\s+(\$?\w+)((?:\s+\w+=\"[^\"]*\")*)\s*-->$")
@@ -97,14 +99,16 @@ def item_fields(doc_type: DocType) -> frozenset[str]:
     """Fields a row line over `items` may print for this document type."""
     items = PAYLOAD_BY_TYPE[doc_type].model_fields["items"].annotation
     (item_model,) = typing.get_args(items)
-    return frozenset({*item_model.model_fields, *derived_fields(doc_type), VERIFIES_NAME_FIELD})
+    own = set(item_model.model_fields) - {"template_fields"}  # printed as template:<key>
+    return frozenset({*own, *derived_fields(doc_type), VERIFIES_NAME_FIELD})
 
 
 class _Checker:
-    def __init__(self, doc_type: DocType, where: str) -> None:
+    def __init__(self, doc_type: DocType, where: str, template_keys: Iterable[str] = ()) -> None:
         self.doc_type = doc_type
         self.where = where
         self.errors: list[str] = []
+        self.template = template_names(template_keys)
 
     def fail(self, number: int, text: str) -> None:
         self.errors.append(f"{self.where} line {number}: {text}")
@@ -171,7 +175,7 @@ def _rows_open(
         check.fail(number, f"unknown rows attribute {', '.join(unknown)}")
     where: list[tuple[str, str]] = []
     if source == ITEMS:
-        allowed = item_fields(check.doc_type)
+        allowed = item_fields(check.doc_type) | check.template
         for part in filter(None, (p.strip() for p in attrs.get("where", "").split(","))):
             key, sep, value = part.partition("=")
             if not sep or key.strip() not in allowed:
@@ -189,12 +193,19 @@ def _rows_open(
 
 
 def parse_markdown_template(
-    text: str, doc_type: DocType, where: str = "template", path: Path | None = None
+    text: str,
+    doc_type: DocType,
+    where: str = "template",
+    path: Path | None = None,
+    template_keys: Iterable[str] = (),
 ) -> MarkdownTemplate:
-    """Parse and validate; raises `InvalidTemplateError` listing every problem with its line."""
+    """Parse and validate; raises `InvalidTemplateError` listing every problem with its line.
+
+    `template_keys` are the set's template fields: a row over items may print `template:<key>`.
+    """
     if len(text.encode("utf-8")) > MAX_TEMPLATE_BYTES:
         raise InvalidTemplateError(f"{where}: larger than {MAX_TEMPLATE_BYTES // 1000} kB")
-    check = _Checker(doc_type, where)
+    check = _Checker(doc_type, where, template_keys)
     nodes: list[Node] = []
     block: tuple[int, str, tuple[tuple[str, str], ...], str | None, frozenset[str]] | None = None
     body: list[tuple[int, str]] = []
@@ -252,12 +263,14 @@ def markdown_template_path(templates_root: Path, company_id: str, doc_type: DocT
     return folder / f"{doc_type.value}.md"
 
 
-def load_markdown_template(path: Path, doc_type: DocType) -> MarkdownTemplate:
+def load_markdown_template(
+    path: Path, doc_type: DocType, template_keys: Iterable[str] = ()
+) -> MarkdownTemplate:
     try:
         text = path.read_text("utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise InvalidTemplateError(f"{path}: {exc}") from exc
-    return parse_markdown_template(text, doc_type, path.name, path)
+    return parse_markdown_template(text, doc_type, path.name, path, template_keys)
 
 
 def resolve_markdown_template(
@@ -266,7 +279,8 @@ def resolve_markdown_template(
     """The set's `<TYPE>.md` when it has one, otherwise the built-in template."""
     own = markdown_template_path(templates_root, company_id, doc_type)
     if company_id != DEFAULT_COMPANY and own.is_file():
-        return load_markdown_template(own, doc_type)
+        keys = [f.key for f in template_fields_of(templates_root, company_id, doc_type)]
+        return load_markdown_template(own, doc_type, keys)
     default = markdown_template_path(templates_root, DEFAULT_COMPANY, doc_type)
     if not default.is_file():
         raise TemplateNotFoundError(f"no Markdown template for {doc_type.value} ({default})")

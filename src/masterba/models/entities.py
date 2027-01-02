@@ -3,7 +3,13 @@
 import datetime as dt
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import (
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from masterba.models.base import FrozenModel
 from masterba.models.enums import (
@@ -149,6 +155,29 @@ class Question(FrozenModel):
         return self
 
 
+TEMPLATE_KEY_PATTERN = r"^[a-z][a-z0-9_]{0,40}$"
+TemplateValueType = Literal["text", "choice", "date", "number"]
+
+
+class TemplateField(FrozenModel):
+    """A value the customer's template asks for that MasterBA did not write (spec 59)."""
+
+    key: str = Field(pattern=TEMPLATE_KEY_PATTERN)
+    label: str = Field(min_length=1, max_length=80)
+    value_type: TemplateValueType = "text"
+    choices: list[str] = Field(default_factory=list)
+    required: bool = True
+    hint: str = ""  # what the value is, for the agent that fills it
+
+    @model_validator(mode="after")
+    def _choices(self) -> Self:
+        if (self.value_type == "choice") != bool(self.choices):
+            raise ValueError("a choice field needs choices; other fields take none")
+        if len(self.choices) != len(set(self.choices)):
+            raise ValueError("choices repeat")
+        return self
+
+
 class TemplateDefinition(FrozenModel):
     company_id: str = Field(min_length=1)
     doc_type: DocType
@@ -156,6 +185,23 @@ class TemplateDefinition(FrozenModel):
     sheet_map: dict[str, Any]
     cell_bindings: dict[str, Any]
     validation_rules: list[dict[str, Any]]
+    # Spec 59: values the set's templates ask for beyond the item fields; left out when empty.
+    template_fields: list[TemplateField] = Field(default_factory=list)
+
+    @field_validator("template_fields")
+    @classmethod
+    def _unique_keys(cls, value: list[TemplateField]) -> list[TemplateField]:
+        keys = [f.key for f in value]
+        if len(keys) != len(set(keys)):
+            raise ValueError("template field keys repeat")
+        return value
+
+    @model_serializer(mode="wrap")
+    def _omit_empty(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if not self.template_fields:
+            data.pop("template_fields", None)
+        return data
 
 
 class ProjectConfig(FrozenModel):

@@ -38,6 +38,7 @@ from masterba.rendering.bindings import (
     MaxCellLength,
     NonEmptyTable,
     TableBinding,
+    template_key,
 )
 from masterba.rendering.catalog import DIAGRAM_NOTE, HEADER_ROW, SCREEN_FLOW_NOTE
 from masterba.rendering.codes import display_code
@@ -186,6 +187,8 @@ def field_value(row: object, name: str, context: RenderContext) -> object:
     if name == VERIFIES_NAME_FIELD:
         verifies = getattr(row, "verifies", None) or []
         return context.names.get(verifies[0]) if verifies else None
+    if (key := template_key(name)) is not None:
+        return (getattr(row, "template_fields", None) or {}).get(key) or None
     return getattr(row, name)
 
 
