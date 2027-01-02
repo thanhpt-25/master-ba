@@ -1,6 +1,7 @@
 import { badge, clear, confirmDialog, empty, field, h, icon, pageHeader, statusLabel } from "../dom.js";
 import { serverText } from "../api.js";
 import { N_, t } from "../i18n.js";
+import { isInjectionRefusal } from "./guard.js";
 
 const ORIGIN = { agent: N_("Question"), qa_blocker: N_("QA objection") };
 export const STAGE_NAMES = {
@@ -63,9 +64,21 @@ export async function render({ main, api, params, me, toast }) {
   const pid = params.pid;
   const canAct = ["approver", "admin"].includes(me.role);
 
+  // Spec 65: an answer that reads like instructions to a model is recorded once a person confirms.
+  async function post(path, body) {
+    try {
+      return await api.post(`/projects/${pid}/questions/${path}`, body);
+    } catch (error) {
+      if (!isInjectionRefusal(error) || body.answer === undefined) throw error;
+      const ok = await confirmDialog({ title: t("The answer reads like instructions to a model"), message: `${error.message}\n\n${t("Record it as the customer's answer anyway?")}`, confirmLabel: t("Record anyway") });
+      if (!ok) throw error;
+      return api.post(`/projects/${pid}/questions/${path}`, { ...body, accept_injection: true });
+    }
+  }
+
   async function act(path, body) {
     try {
-      const done = await api.post(`/projects/${pid}/questions/${path}`, body);
+      const done = await post(path, body);
       const affected = done.dr?.affected_documents?.length ?? 0;
       const note = done.job ? t(": updating the affected documents") : affected ? "" : t(": a fact for later runs, no stored document is affected");
       toast(done.dr ? `${t("Recorded as {id}", { id: done.dr.id })}${note}` : t("Withdrawn"));

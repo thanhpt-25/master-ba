@@ -34,6 +34,30 @@ UtcTimestamp = Annotated[
 Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 
+class KbHold(FrozenModel):
+    """What spec 65 found in a source when it was added or replaced, and who released it.
+
+    While `released_by` is empty, the passages of the source that hold a finding, or every passage
+    when the file hides text, are left out of the stages' knowledge blocks.
+    """
+
+    kinds: list[str] = Field(min_length=1)
+    count: int = Field(ge=1)
+    hidden: bool = False
+    released_by: str | None = Field(default=None, min_length=1)
+    released_at: UtcTimestamp | None = None
+
+    @model_validator(mode="after")
+    def _released_together(self) -> Self:
+        if (self.released_by is None) != (self.released_at is None):
+            raise ValueError("released_by and released_at are set together")
+        return self
+
+    @property
+    def held(self) -> bool:
+        return self.released_by is None
+
+
 class KbSource(FrozenModel):
     id: SourceId
     file_name: str = Field(min_length=1, max_length=255)
@@ -43,6 +67,7 @@ class KbSource(FrozenModel):
     added_at: UtcTimestamp
     removed: bool = False
     removed_at: UtcTimestamp | None = None
+    hold: KbHold | None = None  # spec 65; absent from the Manifest when nothing was found
 
 
 class KbManifest(FrozenModel):

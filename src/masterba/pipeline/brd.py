@@ -17,7 +17,7 @@ from masterba.agents import (
 )
 from masterba.agents.requirements_analyst import intake_lines
 from masterba.agents.sections import line_range, to_content, validate_sections
-from masterba.guard import refuse_secret
+from masterba.guard import Injection, find_injections, hidden_text, refuse_injection, refuse_secret
 from masterba.intake import intake_name, intake_text
 from masterba.knowledge import open_session
 from masterba.lessons.prompt import with_lessons
@@ -152,6 +152,19 @@ def _store_intake(store: ProjectStore, name: str, text: str, reuse: bool) -> str
     return stored
 
 
+ACCEPT_HINT = "run the stage again with --accept-injection, or confirm it on the dashboard"
+
+
+def intake_injections(intake_file: Path, text: str) -> list[Injection]:
+    """What spec 65 finds in the intake text and, for Word and Excel, in its hidden parts."""
+    hidden = (
+        hidden_text(intake_file.name, intake_file.read_bytes())
+        if intake_file.suffix.lower() in (".docx", ".xlsx")
+        else []
+    )
+    return [*find_injections(text), *hidden]
+
+
 def run_brd(
     store: ProjectStore,
     templates_root: Path,
@@ -162,13 +175,19 @@ def run_brd(
     reuse_intake: bool = False,
     resume: Resume | None = None,
     knowledge: KnowledgeOpener = open_session,
+    accept_injection: bool = False,
 ) -> StageResult:
-    """Run the BRD stage as a writer + QA team; business artifacts are written only when done."""
+    """Run the BRD stage as a writer + QA team; business artifacts are written only when done.
+
+    `accept_injection`: a person has read what the rules of spec 65 found in the intake.
+    """
     check_stage_start(store, ReviewStage.BRD)
     # Word, PDF and Excel are converted to Markdown; the stored intake is that text (spec 19).
     name = intake_name(intake_file.name)
     text = intake_text(intake_file)
     refuse_secret(text, "the intake")  # spec 30 section 3.2, before any model call
+    if resume is None and not accept_injection:  # spec 65 section 3.1; a resume was accepted
+        refuse_injection(intake_injections(intake_file, text), "the intake", ACCEPT_HINT)
     if len(text) > MAX_INTAKE_CHARS:
         raise InvalidDocumentError(f"intake is longer than {MAX_INTAKE_CHARS} characters")
     # A resumed run reads the intake it stored before; the given file must match it.

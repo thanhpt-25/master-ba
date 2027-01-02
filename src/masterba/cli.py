@@ -186,6 +186,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--qa-model", default=None, help="model for the QA reviewer (default: --model)"
     )
     brd.add_argument("--reuse-intake", action="store_true")
+    brd.add_argument(
+        "--accept-injection",
+        action="store_true",
+        help="go on although the intake holds text that reads like instructions to a model "
+        "(spec 65); read what the first run reported before using it",
+    )
     srs = stages.add_parser("srs", help="stored BRD -> SRS json + xlsx")
     srs.add_argument("--project", type=_project_id, required=True)
     srs.add_argument("--model", default=None)
@@ -388,6 +394,11 @@ def _add_question_parsers(commands: Any) -> None:
         action="store_true",
         help="accept the draft: QA may not block on this objection again (QA blockers only)",
     )
+    answer.add_argument(
+        "--accept-injection",
+        action="store_true",
+        help="record it although it reads like instructions to a model (spec 65)",
+    )
     answer.add_argument("--model", default=None, help="reviser model when the project is auto")
     answer.add_argument("--qa-model", default=None)
     with_project(subs.add_parser("withdraw")).add_argument("question_id")
@@ -454,7 +465,13 @@ def _dispatch_question(
         question = get_question(store, args.question_id)
     elif command == "answer":
         question = answer_question(
-            store, args.question_id, args.text, args.by, source=args.source, waive=args.waive
+            store,
+            args.question_id,
+            args.text,
+            args.by,
+            source=args.source,
+            waive=args.waive,
+            accept_injection=args.accept_injection,
         )
     else:
         question = withdraw_question(store, args.question_id)
@@ -696,6 +713,7 @@ def _run_stage(
             qa_llm=reviewer,
             reuse_intake=args.reuse_intake,
             resume=resume,
+            accept_injection=args.accept_injection,
         )
     elif args.stage == "srs":
         result = run_srs(store, templates, writer, qa_llm=reviewer, resume=resume)

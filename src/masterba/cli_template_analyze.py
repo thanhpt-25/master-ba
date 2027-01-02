@@ -25,6 +25,11 @@ def add_analyze_parser(subs: Any) -> None:
     )
     analyze.add_argument("--model", default=None, help="let a model classify the candidates")
     analyze.add_argument(
+        "--accept-injection",
+        action="store_true",
+        help="ask the model although the template reads like instructions to it (spec 65)",
+    )
+    analyze.add_argument(
         "--out", type=Path, default=None, help="folder for the report (default: current folder)"
     )
 
@@ -45,7 +50,11 @@ def dispatch_analyze(
     check_out(out, root)
     model: str | None = args.model
     report = analyze_template(
-        args.file, args.doc_type, llm=llm_factory(model) if model else None, model=model
+        args.file,
+        args.doc_type,
+        llm=llm_factory(model) if model else None,
+        model=model,
+        accept_injection=args.accept_injection,
     )
     json_path, md_path = write_report(report, out)
     summary = {
@@ -56,6 +65,7 @@ def dispatch_analyze(
         "new_content": report.new_content,
         "classified_by": report.classified_by,
         "message": report.message,
+        "injections": len(report.injections),
     }
     sys.stdout.write(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
     return 0

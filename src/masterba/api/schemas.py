@@ -53,6 +53,7 @@ class RejectBody(Body):
 class RunStageBody(Body):
     intake: str | None = None
     reuse_intake: bool = False
+    accept_injection: bool = False  # spec 65: a person read what the intake upload reported
     resume: str | None = Field(default=None, pattern=r"^RUN-\d{4}$")
     rounds: int | None = Field(default=None, ge=1, le=20)
 
@@ -110,6 +111,7 @@ class AnswerBody(Body):
     answer: str = Field(min_length=1, max_length=2000)
     source: str | None = Field(default=None, max_length=500)
     waive: bool = False
+    accept_injection: bool = False  # spec 65 section 3.3
 
 
 class SetColumnBody(Body):

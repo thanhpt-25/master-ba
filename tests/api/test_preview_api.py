@@ -112,6 +112,7 @@ def test_a_word_intake_is_converted_on_upload_and_bad_files_are_refused(
         "name": "RFP-v2-docx.md",
         "converted_from": "RFP v2.docx",
         "findings": [],
+        "injections": [],
     }
     fake = admin.post(f"{P}/intake", files={"file": ("x.docx", b"not a zip at all")})
     assert fake.status_code == 400

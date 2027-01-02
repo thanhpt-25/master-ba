@@ -1,5 +1,6 @@
 """Intake upload, stage runs and jobs (spec 08 section 3)."""
 
+import json
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,7 @@ from masterba.api.schemas import (
     RunStageBody,
 )
 from masterba.api.settings import MAX_UPLOAD_CHARS
-from masterba.guard import UploadScan, scan_text
+from masterba.guard import Injection, UploadScan, find_injections, hidden_text, scan_text, summary
 from masterba.intake import CONVERTED_SUFFIXES, intake_name, intake_text
 from masterba.knowledge.safety import MAX_FILE_BYTES, check_upload
 from masterba.models.enums import ReviewStage
@@ -70,6 +71,28 @@ def _scanned(text: str) -> UploadScan:
     return scan
 
 
+def hidden_note(folder: Path, stored: str) -> Path:
+    """Where the hidden parts of a converted intake are kept for its run (spec 65 section 3.1)."""
+    return folder / f"{stored}.hidden.json"
+
+
+def _held(folder: Path, stored: str, text: str, hidden: list[Injection]) -> list[dict[str, Any]]:
+    """Write or clear the note of hidden parts; the findings for the response."""
+    note = hidden_note(folder, stored)
+    if hidden:
+        note.write_text(json.dumps([h.to_json() for h in hidden], ensure_ascii=False), "utf-8")
+    else:
+        note.unlink(missing_ok=True)
+    return [f.to_json() for f in [*find_injections(text), *hidden]]
+
+
+def intake_held(folder: Path, stored: str, text: str) -> list[Injection]:
+    """The findings a run of the stored intake waits on: its text and its kept hidden parts."""
+    note = hidden_note(folder, stored)
+    hidden = [Injection(**h) for h in json.loads(note.read_text("utf-8"))] if note.is_file() else []
+    return [*find_injections(text), *hidden]
+
+
 @router.post("/projects/{pid}/intake", status_code=201, dependencies=[Approver])
 async def upload_intake(request: Request, store: Store, file: UploadFile) -> dict[str, Any]:
     """Store an intake for the BRD run; Word, PDF and Excel are converted at once (spec 19)."""
@@ -88,7 +111,13 @@ async def upload_intake(request: Request, store: Store, file: UploadFile) -> dic
             )
         scan = _scanned(text)
         (folder / stored).write_text(text, encoding="utf-8")
-        return {"name": stored, "converted_from": name, "findings": scan.report()}
+        held = _held(folder, stored, text, hidden_text(name, data))
+        return {
+            "name": stored,
+            "converted_from": name,
+            "findings": scan.report(),
+            "injections": held,
+        }
     if not INTAKE_NAME.match(name):
         raise HTTPException(
             status_code=400,
@@ -104,7 +133,7 @@ async def upload_intake(request: Request, store: Store, file: UploadFile) -> dic
     scan = _scanned(text)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / name).write_text(text, encoding="utf-8")
-    return {"name": name, "findings": scan.report()}
+    return {"name": name, "findings": scan.report(), "injections": _held(folder, name, text, [])}
 
 
 def _stage_work(
@@ -117,6 +146,14 @@ def _stage_work(
         not body.intake or not INTAKE_NAME.match(body.intake) or not intake_path.exists()
     ):
         raise HTTPException(status_code=400, detail="upload an intake first and name it")
+    if stage == "brd" and not body.resume and not body.accept_injection:  # spec 65 section 3.1
+        held = intake_held(intake_path.parent, intake_path.name, intake_path.read_text("utf-8"))
+        if held:
+            raise HTTPException(
+                status_code=409,
+                detail=f"the intake holds text that reads like instructions to a model: "
+                f"{summary(held)}. Read it, then confirm the run",
+            )
 
     def work() -> dict[str, Any]:
         writer = llm_factory(settings.model)
@@ -136,6 +173,7 @@ def _stage_work(
                 qa_llm=qa,
                 reuse_intake=body.reuse_intake,
                 resume=resume,
+                accept_injection=True,  # checked above with the hidden parts of the upload
             )
         elif stage == "srs":
             result = run_srs(store, settings.templates, writer, qa_llm=qa, resume=resume)

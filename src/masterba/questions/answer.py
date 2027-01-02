@@ -6,6 +6,7 @@ import unicodedata
 
 from masterba.change.lifecycle import LifecycleError, approve_dr, new_dr
 from masterba.guard.detect import describe, has_secret
+from masterba.guard.injection import find_injections, summary
 from masterba.models import Question
 from masterba.models.enums import DrStatus, DrTrigger, ItemStatus, QuestionStatus
 from masterba.questions.ledger import Clock
@@ -29,8 +30,11 @@ class QuestionError(LifecycleError):
     """A question cannot be answered or withdrawn as asked."""
 
 
-def check_answer(text: str) -> str:
-    """The answer as it will be stored; it must be safe to put into a prompt (spec 13 section 5)."""
+def check_answer(text: str, accept_injection: bool = False) -> str:
+    """The answer as it will be stored; it must be safe to put into a prompt (spec 13 section 5).
+
+    `accept_injection`: a person has read what the rules of spec 65 found in it.
+    """
     answer = text.strip()
     if not answer:
         raise QuestionError("an answer is required")
@@ -43,6 +47,12 @@ def check_answer(text: str) -> str:
     secret = has_secret(answer)  # spec 30 section 3.2
     if secret is not None:
         raise QuestionError(f"an answer may not contain a secret ({describe(secret)})")
+    found = [] if accept_injection else find_injections(answer)  # spec 65 section 3.3
+    if found:
+        raise QuestionError(
+            f"the answer holds text that reads like instructions to a model: {summary(found)}. "
+            "Read it, then record it again with --accept-injection, or confirm it on the dashboard"
+        )
     return answer
 
 
@@ -88,6 +98,7 @@ def answer_question(
     source: str | None = None,
     today: Clock = dt.date.today,
     waive: bool = False,
+    accept_injection: bool = False,
 ) -> Question:
     """Create and approve the clarification DR, then save the question as answered.
 
@@ -99,7 +110,7 @@ def answer_question(
         raise QuestionError(f"{question_id} is not a QA objection; only those can be waived")
     if not by.strip():
         raise QuestionError("by must name the person who records the answer")
-    text = check_answer(answer)
+    text = check_answer(answer, accept_injection)
     note = (source or "").strip() or None
     dr = next(
         (

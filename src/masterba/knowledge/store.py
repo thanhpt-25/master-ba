@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
 
+from masterba.guard.injection import Injection, kinds_of, scan_file, summary
 from masterba.guard.upload import scan_upload
 from masterba.knowledge.errors import (
     KbCommitError,
@@ -37,7 +38,7 @@ from masterba.knowledge.indexer import (
 from masterba.knowledge.manifest import load_manifest, manifest_bytes
 from masterba.knowledge.paths import KbPaths, ensure_ignored, locked, staging_file
 from masterba.knowledge.safety import SUPPORTED_TYPES, check_upload
-from masterba.models import KbManifest, KbSource, ReindexRecord, SourceIndexState
+from masterba.models import KbHold, KbManifest, KbSource, ReindexRecord, SourceIndexState
 from masterba.trace_store import NotFoundError, ProjectStore
 from masterba.trace_store.git import commit_paths
 
@@ -61,6 +62,7 @@ class AddReport:
     statuses: Mapping[str, SourceIndexState]
     keyword_only: bool
     notice: str | None
+    held: tuple[tuple[str, str], ...] = ()  # (Source_Id, what spec 65 found), section 3.2
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,15 @@ class ReplaceReport:
     after: KbSource
     status: SourceIndexState
     notice: str | None
+    held: str | None = None  # what spec 65 found in the new file
+
+
+def injection_hold(findings: Sequence[Injection]) -> KbHold | None:
+    """The hold of a source with these findings; None when there is none (spec 65 s. 3.2)."""
+    if not findings:
+        return None
+    hidden = any(f.kind == "hidden_text" for f in findings)
+    return KbHold(kinds=kinds_of(findings), count=len(findings), hidden=hidden)
 
 
 @dataclass(frozen=True)
@@ -209,6 +220,7 @@ def add_sources(
         ensure_ignored(paths)
         clean_generations(paths, manifest)
         stamp = now()
+        found = [scan_file(file.name, file.data) for file in accepted]
         new = [
             KbSource(
                 id=f"KB-{first + i:04d}",
@@ -217,6 +229,7 @@ def add_sources(
                 sha256=_sha(file.data),
                 added_by=added_by,
                 added_at=stamp,
+                hold=injection_hold(found[i]),
             )
             for i, file in enumerate(accepted)
         ]
@@ -250,8 +263,15 @@ def add_sources(
             raise KbCommitError(f"copying the files failed: {exc}") from exc
         activate(paths, outcome.generation)
     statuses = {s.id: outcome.record.sources[s.id] for s in new}
+    held = tuple((s.id, summary(f)) for s, f in zip(new, found, strict=True) if f)
     return AddReport(
-        tuple(new), tuple(skipped), tuple(refused), statuses, outcome.keyword_only, outcome.notice
+        tuple(new),
+        tuple(skipped),
+        tuple(refused),
+        statuses,
+        outcome.keyword_only,
+        outcome.notice,
+        held,
     )
 
 
@@ -300,6 +320,7 @@ def replace_source(
             raise UploadRefusedError(f"{file.name}: the same content is already stored as {twin}")
         ensure_ignored(paths)
         clean_generations(paths, manifest)
+        found = scan_file(file.name, file.data)  # a new file is read again, released or not
         after = KbSource.model_validate(
             {
                 **before.model_dump(),
@@ -308,6 +329,7 @@ def replace_source(
                 "sha256": sha,
                 "added_by": added_by,
                 "added_at": now(),
+                "hold": injection_hold(found),
             }
         )
         new_manifest = _with_entry(manifest, after)
@@ -347,7 +369,37 @@ def replace_source(
             raise
         backup.unlink(missing_ok=True)
         activate(paths, outcome.generation)
-    return ReplaceReport(before, after, outcome.record.sources[source_id], outcome.notice)
+    return ReplaceReport(
+        before,
+        after,
+        outcome.record.sources[source_id],
+        outcome.notice,
+        summary(found) if found else None,
+    )
+
+
+def release_source(
+    store: ProjectStore, source_id: str, released_by: str, *, now: Clock = utc_now
+) -> KbSource:
+    """A person read what spec 65 found: every passage of the source is used again (s. 3.2)."""
+    _require_project(store)
+    if not released_by.strip():
+        raise KbError("the name of the acting user is empty")
+    paths = kb_paths(store)
+    with locked(paths):
+        manifest = load_manifest(paths)
+        entry = _active_entry(manifest, source_id)
+        if entry.hold is None:
+            raise KbError(f"{source_id} is not held; nothing was found in it")
+        if not entry.hold.held:
+            raise KbError(f"{source_id} was released by {entry.hold.released_by}")
+        hold = entry.hold.model_copy(
+            update={"released_by": released_by.strip(), "released_at": now()}
+        )
+        released = KbSource.model_validate({**entry.model_dump(), "hold": hold.model_dump()})
+        subject = f"kb({store.project_id}): release {source_id}"
+        _commit_manifest(store, paths, _with_entry(manifest, released), subject)
+    return released
 
 
 def remove_source(

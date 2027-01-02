@@ -1,8 +1,8 @@
-import { append, badge, clear, empty, fmtTime, h, icon, liveDot, statusLabel } from "../dom.js";
+import { append, badge, clear, confirmDialog, empty, fmtTime, h, icon, liveDot, statusLabel } from "../dom.js";
 import { foldCommits } from "./history.js";
 import { N_, t } from "../i18n.js";
 import { nextStep, PHASES, phaseTitle, workflowSteps } from "./journey.js";
-import { findingsNote, guardSettings } from "./guard.js";
+import { findingsNote, guardSettings, injectionLines } from "./guard.js";
 import { templateSettings } from "./library.js";
 import { projectSummary } from "./projects.js";
 import { parseComments, reviewBox } from "./review.js";
@@ -27,7 +27,18 @@ function uploadBox(ctx, { reuse, label }) {
       const stored = await ctx.api.upload(`/projects/${ctx.pid}/intake`, file.files[0]);
       const note = findingsNote(stored.findings);
       if (note) ctx.toast(note);
-      await ctx.start("brd", { intake: stored.name, reuse_intake: reuse });
+      // Spec 65: text that reads like instructions to a model waits for a person who read it.
+      const held = injectionLines(stored.injections);
+      let accepted = false;
+      if (held.length) {
+        accepted = await confirmDialog({
+          title: t("The intake holds text that reads like instructions to a model"),
+          message: `${held.join("\n")}\n\n${t("Check these lines with the customer. Run the BRD stage with this intake anyway?")}`,
+          confirmLabel: t("Run anyway"),
+        });
+        if (!accepted) return ctx.toast(t("The intake is stored; nothing was run."));
+      }
+      await ctx.start("brd", { intake: stored.name, reuse_intake: reuse, ...(accepted ? { accept_injection: true } : {}) });
     } catch (error) {
       ctx.toast(error.message, "error");
     }
