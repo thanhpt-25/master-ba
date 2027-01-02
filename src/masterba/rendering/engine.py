@@ -1,5 +1,6 @@
 """Render a stored document into a workbook (spec 02 sections 1-3). No I/O besides the shell."""
 
+import re
 from collections.abc import Sequence
 from copy import copy
 from enum import Enum
@@ -34,6 +35,7 @@ from masterba.rendering.bindings import (
     DETAILS_FIELD,
     HEADER_SOURCES,
     VERIFIES_NAME_FIELD,
+    Bindings,
     ListBinding,
     MaxCellLength,
     NonEmptyTable,
@@ -211,6 +213,41 @@ def text_height(text: str | None) -> float | None:
     return float(min(MAX_ROW_HEIGHT, lines * LINE_HEIGHT + 6))
 
 
+def _row_merges(ws: Worksheet, row: int) -> list[tuple[int, int]]:
+    """Column spans merged within `row` alone (spec 61 section 3)."""
+    return sorted(
+        (r.min_col, r.max_col)
+        for r in ws.merged_cells.ranges
+        if r.min_row == r.max_row == row and r.max_col > r.min_col
+    )
+
+
+def _merge_row(ws: Worksheet, row: int, spans: Sequence[tuple[int, int]]) -> None:
+    merged = {str(r) for r in ws.merged_cells.ranges}
+    for first, last in spans:
+        ref = f"{get_column_letter(first)}{row}:{get_column_letter(last)}{row}"
+        if ref not in merged:
+            ws.merge_cells(ref)
+
+
+def insert_rows(ws: Worksheet, at: int, count: int) -> None:
+    """Insert `count` rows before row `at`, moving cells, merges and row heights below it."""
+    if count <= 0:
+        return
+    moved = [r for r in ws.merged_cells.ranges if r.min_row >= at]
+    for merged in moved:
+        ws.merged_cells.remove(merged)
+    heights = {n: d.height for n, d in list(ws.row_dimensions.items()) if n >= at and d.height}
+    ws.insert_rows(at, count)
+    for n in sorted(heights, reverse=True):
+        ws.row_dimensions[n].height = None
+    for n, height in heights.items():
+        ws.row_dimensions[n + count].height = height
+    for merged in moved:
+        merged.shift(0, count)
+        ws.merge_cells(str(merged))
+
+
 def _render_table(
     ws: Worksheet,
     table: TableBinding | ListBinding,
@@ -222,6 +259,10 @@ def _render_table(
     columns = [c.col for c in table.columns]
     if table.numbering is not None:
         columns.append(table.numbering.column)
+    spans = _row_merges(ws, table.start_row)
+    for first, last in spans:  # a merged data cell keeps its borders on every row
+        columns += [get_column_letter(c) for c in range(first + 1, last + 1)]
+    columns = list(dict.fromkeys(columns))
     styles = {col: copy(ws[f"{col}{table.start_row}"]._style) for col in columns}
     _date_widths(ws, table)
     # A first data row without borders still prints as a grid (spec 28 section 2).
@@ -235,6 +276,8 @@ def _render_table(
             if col in bare:
                 cell.border = GRID
                 cell.alignment = _WRAP_TOP
+        if offset and spans:
+            _merge_row(ws, row, spans)
         if table.numbering is not None:
             _put(ws, f"{table.numbering.column}{row}", offset + 1)
         for column in table.columns:
@@ -453,6 +496,68 @@ def _place_pictures(
         ends[ws.title] = row + 3 + -(-picture.height // ROW_PIXELS)
 
 
+_TITLE_FORBIDDEN = re.compile(r"[\[\]:*?/\\]")
+MAX_TITLE = 31
+
+
+def sheet_title(text: str, used: set[str]) -> str:
+    """An Excel sheet name for `text`: allowed characters, at most 31, unique in `used`."""
+    base = _TITLE_FORBIDDEN.sub("_", text).strip().strip("'") or "item"
+    title = base[:MAX_TITLE]
+    number = 2
+    while title.lower() in used:
+        suffix = f" ({number})"
+        title = base[: MAX_TITLE - len(suffix)] + suffix
+        number += 1
+    used.add(title.lower())
+    return title
+
+
+def _item_sheets(
+    wb: Workbook,
+    bindings: Bindings,
+    names: dict[str, str],
+    content: Payload,
+    value_maps: dict[str, dict[str, str]],
+    context: RenderContext,
+) -> int:
+    """Copy each pattern sheet once per matching item (spec 61 section 6); the longest text."""
+    longest = 0
+    active = [i for i in payload_items(content) if i.status is ItemStatus.ACTIVE]
+    rows = field_rows(content)
+    for binding in bindings.item_sheets:
+        pattern = wb[names[binding.sheet]]
+        matched = [item for item in active if _matches(item, binding.where)]
+        if not matched:
+            continue
+        used = {name.lower() for name in wb.sheetnames if name != pattern.title}
+        position = wb.sheetnames.index(pattern.title)
+        for offset, item in enumerate(matched):
+            ws = wb.copy_worksheet(pattern)
+            ws.title = sheet_title(str(field_value(item, binding.title, context) or ""), used)
+            wb.move_sheet(ws, offset=position + offset + 1 - wb.sheetnames.index(ws.title))
+            for cell in binding.cells:
+                value_map = value_maps[cell.value_map] if cell.value_map else None
+                raw = field_value(item, cell.field, context)
+                value = format_value(cell.field, raw, value_map)
+                _put(ws, cell.cell, value)
+                if isinstance(value, str):
+                    longest = max(longest, len(value))
+            if binding.fields is not None:
+                table = ListBinding(
+                    sheet=binding.sheet,
+                    start_row=binding.fields.start_row,
+                    source="$fields",
+                    numbering=binding.fields.numbering,
+                    columns=binding.fields.columns,
+                )
+                own = [r for r in rows if r.item == item.item_id]
+                _, width = _render_table(ws, table, own, value_maps, context)
+                longest = max(longest, width)
+        wb.remove(pattern)
+    return longest
+
+
 def render_document(
     doc: Document,
     content: Payload,
@@ -487,11 +592,7 @@ def render_document(
         items = payload_items(content)
         counts: dict[str, int] = {}
         longest = 0
-        for table in template.bindings.tables:
-            matched = [item for item in items if _matches(item, table.where)]
-            count, width = _render_table(wb[names[table.sheet]], table, matched, value_maps, ctx)
-            counts[table.sheet] = counts.get(table.sheet, 0) + count
-            longest = max(longest, width)
+        # Sections first: on a sheet of stacked tables they move down with the rows inserted.
         written = {s.key: s for s in payload_sections(content)}
         for binding in template.bindings.sections:
             ws = wb[names[binding.sheet]]
@@ -504,10 +605,31 @@ def render_document(
                 sources = "\n".join(section.sources) if section else None
                 _put(ws, binding.sources_cell, sources)
                 _fit_merged(ws, binding.sources_cell, sources)
-        for listed in template.bindings.lists:
-            rows = _list_rows(listed.source, content, ctx)
-            _, width = _render_table(wb[names[listed.sheet]], listed, rows, value_maps, ctx)
+        filled: list[tuple[TableBinding | ListBinding, Sequence[object]]] = [
+            (table, [item for item in items if _matches(item, table.where)])
+            for table in template.bindings.tables
+        ]
+        filled += [
+            (listed, _list_rows(listed.source, content, ctx)) for listed in template.bindings.lists
+        ]
+        per_sheet: dict[str, int] = {}
+        for placed, _ in filled:
+            per_sheet[placed.sheet] = per_sheet.get(placed.sheet, 0) + 1
+        # Spec 61 section 5: tables stacked on one sheet are filled from the lowest up, each
+        # making room for its rows, so none writes over the one below it.
+        order = sorted(
+            filled,
+            key=lambda pair: -pair[0].start_row if per_sheet[pair[0].sheet] > 1 else 0,
+        )
+        for placed, rows in order:
+            ws = wb[names[placed.sheet]]
+            if per_sheet[placed.sheet] > 1:
+                insert_rows(ws, placed.start_row + 1, len(rows) - 1)
+            count, width = _render_table(ws, placed, rows, value_maps, ctx)
+            if isinstance(placed, TableBinding):
+                counts[placed.sheet] = counts.get(placed.sheet, 0) + count
             longest = max(longest, width)
+        longest = max(longest, _item_sheets(wb, template.bindings, names, content, value_maps, ctx))
         _diagram_sheet(wb, content, ctx)
         _place_pictures(wb, doc, content, names, ctx)
     except IllegalCharacterError as exc:

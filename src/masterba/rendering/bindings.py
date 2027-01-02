@@ -5,9 +5,15 @@ template is loaded, so a malformed template fails there and not in the middle of
 """
 
 from collections.abc import Callable, Iterable
-from typing import Annotated, Literal, cast, get_args
+from typing import Annotated, Any, Literal, cast, get_args
 
-from pydantic import Field, TypeAdapter, field_validator
+from pydantic import (
+    Field,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
+    field_validator,
+    model_serializer,
+)
 
 from masterba.models import (
     PAYLOAD_BY_TYPE,
@@ -168,12 +174,47 @@ class SectionBinding(FrozenModel):
     empty_text: str | None = None
 
 
+class ItemCell(FrozenModel):
+    """One cell of an item's own sheet (spec 61 section 6)."""
+
+    cell: str = Field(pattern=_CELL)
+    field: str
+    value_map: str | None = None
+
+
+class ItemFieldsTable(FrozenModel):
+    """The item's 項目定義 rows on its own sheet; columns name `$fields` fields."""
+
+    start_row: int = Field(ge=1)
+    numbering: NumberingBinding | None = None
+    columns: list[ColumnBinding] = Field(min_length=1)
+
+
+class ItemSheetBinding(FrozenModel):
+    """A pattern sheet copied once per matching item, named by `title` (spec 61 section 6)."""
+
+    sheet: str = Field(min_length=1)
+    where: dict[str, str] = Field(default_factory=dict)
+    title: str = CODE_FIELD
+    cells: list[ItemCell] = Field(default_factory=list)
+    fields: ItemFieldsTable | None = None
+
+
 class Bindings(FrozenModel):
     header: list[HeaderBinding] = Field(default_factory=list)
     tables: list[TableBinding] = Field(default_factory=list)
     lists: list[ListBinding] = Field(default_factory=list)
     sections: list[SectionBinding] = Field(default_factory=list)
     value_maps: dict[str, dict[str, str]] = Field(default_factory=dict)
+    # Spec 61: left out of the JSON while empty, so existing definitions stay the same bytes.
+    item_sheets: list[ItemSheetBinding] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def _omit_empty(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if not self.item_sheets:
+            data.pop("item_sheets", None)
+        return data
 
 
 class MaxCellLength(FrozenModel):
@@ -233,6 +274,9 @@ def validate_bindings(
     sheets |= {s.sheet for s in bindings.sections}
     for name in sorted(sheets - set(sheet_map)):
         problems.append(f"table sheet {name!r} is not in sheet_map")
+    problems += _check_stacked(bindings)
+    known = fields | derived_fields(doc_type) | template_names(template_keys)
+    problems += _check_item_sheets(bindings, doc_type, sheet_map, known)
     if problems:
         raise InvalidTemplateError("; ".join(problems))
 
@@ -251,4 +295,58 @@ def _check_columns(
             problems.append(f"field {column.field!r} is not {what}")
         if column.value_map is not None and column.value_map not in bindings.value_maps:
             problems.append(f"value_map {column.value_map!r} is not defined")
+    return problems
+
+
+def _check_stacked(bindings: Bindings) -> list[str]:
+    """Tables and lists of one sheet start on different rows (spec 61 section 5)."""
+    starts: dict[tuple[str, int], int] = {}
+    tables: list[TableBinding | ListBinding] = [*bindings.tables, *bindings.lists]
+    for table in tables:
+        key = (table.sheet, table.start_row)
+        starts[key] = starts.get(key, 0) + 1
+    return [
+        f"two tables of sheet {sheet!r} start on row {row}"
+        for (sheet, row), count in sorted(starts.items())
+        if count > 1
+    ]
+
+
+def _check_item_sheets(
+    bindings: Bindings, doc_type: DocType, sheet_map: dict[str, str], known: set[str]
+) -> list[str]:
+    problems: list[str] = []
+    used = {t.sheet for t in bindings.tables} | {t.sheet for t in bindings.lists}
+    used |= {s.sheet for s in bindings.sections} | {h.sheet for h in bindings.header}
+    seen: set[str] = set()
+    for item_sheet in bindings.item_sheets:
+        where = f"item sheet {item_sheet.sheet!r}"
+        if item_sheet.sheet not in sheet_map:
+            problems.append(f"{where} is not in sheet_map")
+        if item_sheet.sheet in used or item_sheet.sheet in seen:
+            problems.append(f"{where} is already used by another binding")
+        seen.add(item_sheet.sheet)
+        for key in item_sheet.where:
+            if key not in known:
+                problems.append(f"{where}: where field {key!r} is not an item field")
+        if item_sheet.title not in known:
+            problems.append(f"{where}: title field {item_sheet.title!r} is not an item field")
+        for cell in item_sheet.cells:
+            if cell.field not in known:
+                problems.append(f"{where}: field {cell.field!r} is not a {doc_type.value} field")
+            if cell.value_map is not None and cell.value_map not in bindings.value_maps:
+                problems.append(f"{where}: value_map {cell.value_map!r} is not defined")
+        table = item_sheet.fields
+        if table is None:
+            continue
+        if not is_design(doc_type):
+            problems.append(f"{where}: {doc_type.value} has no item fields ($fields)")
+        listed = ListBinding(
+            sheet=item_sheet.sheet,
+            start_row=table.start_row,
+            source="$fields",
+            numbering=table.numbering,
+            columns=table.columns,
+        )
+        problems += _check_columns(listed, bindings, set(LIST_FIELDS["$fields"]), "a $fields field")
     return problems
