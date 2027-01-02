@@ -272,6 +272,10 @@ so an unreachable one costs nothing (spec 47 section 3).
    A slice's brief shows its contexts' backend and frontend folders (`frontend/src/<context>/`),
    the frontend root files and the API client, so a screen slice writes its React component and
    its Vitest test in the same red/green loop.
+   **Fixes are carried** (spec 67): what the code gates and the review stopped a finished slice
+   for is noted by key (`impl/carry.py`), and the briefs of the test writer and the coder of the
+   later slices list at most `impl_carry_notes` (5) of them; the run report counts per slice the
+   notes shown (`carried`) and those that came back (`repeated`).
    **IT and ST run early** (spec 47 section 5): the slices of the first path (sign-in and one screen) come
    first, followed by a smoke case; after that each IT or ST case runs as soon as the slices it needs are
    done. A case that waits for data of a later slice is put off to that slice.

@@ -179,6 +179,9 @@ class ProjectConfig(FrozenModel):
     # Spec 47 section 6.4: the ledger marks a request of the coder or a writer longer than this.
     impl_brief_limit: int = Field(default=100_000, ge=10_000)
     impl_max_attempts: int = Field(default=4, ge=1, le=10)
+    # Spec 67 section 5: the most lines of what earlier slices of the run had to fix that a
+    # slice's brief shows (0: none, the briefs are as before).
+    impl_carry_notes: int = Field(default=5, ge=0, le=20)
     # Spec 35: customer questions QA may ask inside one run (5 to 10); the rest are deferred.
     qa_question_budget: int = Field(default=8, ge=5, le=10)
     qa_question_budget_by_stage: dict[DocType, Annotated[int, Field(ge=5, le=10)]] = Field(

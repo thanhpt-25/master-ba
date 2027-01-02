@@ -28,6 +28,7 @@ from masterba.impl.architecture import (
     with_first_path,
 )
 from masterba.impl.budget import cancel_stop
+from masterba.impl.carry import CarryNote
 from masterba.impl.causes import cause_lines
 from masterba.impl.changes import (
     ChangePlan,
@@ -1083,6 +1084,8 @@ def run_impl(
         green=green,
         waiting=dict(saved_progress.waiting),
         handed={k: list(v) for k, v in saved_progress.handed.items()},
+        carried=[CarryNote.from_json(n) for n in saved_progress.carried],
+        carry_limit=config.impl_carry_notes,
         leftover=leftover,
         calls=ledger,
     )

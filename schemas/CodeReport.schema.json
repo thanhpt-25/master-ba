@@ -276,6 +276,13 @@
           "title": "Advisories",
           "type": "array"
         },
+        "carried": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Carried",
+          "type": "array"
+        },
         "gate_failures": {
           "default": 0,
           "title": "Gate Failures",
@@ -300,6 +307,13 @@
           "default": 0,
           "title": "Red Attempts",
           "type": "integer"
+        },
+        "repeated": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Repeated",
+          "type": "array"
         },
         "review_rounds": {
           "default": 0,

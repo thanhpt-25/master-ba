@@ -61,6 +61,13 @@
       "title": "Impl Brief Limit",
       "type": "integer"
     },
+    "impl_carry_notes": {
+      "default": 5,
+      "maximum": 20,
+      "minimum": 0,
+      "title": "Impl Carry Notes",
+      "type": "integer"
+    },
     "impl_max_attempts": {
       "default": 4,
       "maximum": 10,
