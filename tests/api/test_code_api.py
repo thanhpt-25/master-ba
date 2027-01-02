@@ -200,6 +200,7 @@ def test_a_run_is_refused_without_a_stack_a_resumable_run_or_docker(
     assert refused.status_code == 503 and "cannot reach Docker" in refused.json()["detail"]
 
 
+@pytest.mark.usefixtures("count_upgrades")
 def test_an_escalated_run_is_listed_with_its_slices_and_can_be_resumed(
     seeded_root: Path, frontend: Path
 ) -> None:

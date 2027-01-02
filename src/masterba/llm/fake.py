@@ -38,6 +38,9 @@ class FakeLLM:
         response = self.responses[len(self.calls) - 1]
         if isinstance(response, Exception):
             raise response
+        if not isinstance(response, output) and issubclass(output, type(response)):
+            # A wider answer model (spec 72: `CodeEdits`) takes an answer of the narrower one.
+            response = output.model_validate(response.model_dump())
         if not isinstance(response, output):
             raise AssertionError(f"queued {type(response).__name__}, wanted {output.__name__}")
         return LLMResult(response, input_tokens=100, output_tokens=50)

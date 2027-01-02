@@ -182,6 +182,10 @@ class ProjectConfig(FrozenModel):
     # Spec 67 section 5: the most lines of what earlier slices of the run had to fix that a
     # slice's brief shows (0: none, the briefs are as before).
     impl_carry_notes: int = Field(default=5, ge=0, le=20)
+    # Spec 72: the coder may change part of a file with an edit instead of the whole file, and
+    # a role moves to the strong tier only when its failure changed (False: as before spec 72).
+    impl_code_edits: bool = True
+    impl_upgrade_on_change: bool = True
     # Spec 35: customer questions QA may ask inside one run (5 to 10); the rest are deferred.
     qa_question_budget: int = Field(default=8, ge=5, le=10)
     qa_question_budget_by_stage: dict[DocType, Annotated[int, Field(ge=5, le=10)]] = Field(

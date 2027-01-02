@@ -37,6 +37,7 @@ from masterba.impl.budget import (
     spent_by_part,
 )
 from masterba.impl.carry import CarryNote, gate_notes, keep_last, review_notes
+from masterba.impl.causes import NOT_RUN, failures_of, group_causes, normalised
 from masterba.impl.code_gates import (
     GateReport,
     check_auth_contract,
@@ -52,6 +53,7 @@ from masterba.impl.code_gates import (
     snapshot,
 )
 from masterba.impl.design_scope import DesignScope, check_scope
+from masterba.impl.edits import resolve_edits
 from masterba.impl.env_names import settings_in_tests
 from masterba.impl.paths import layer_of
 from masterba.impl.readiness import Readiness
@@ -68,7 +70,7 @@ from masterba.impl.review import (
 )
 from masterba.impl.sandbox import SandboxResult, SandboxStep, cut, tc_ids_in
 from masterba.impl.stack import StackProfile
-from masterba.impl.tiers import UPGRADE_AFTER, Role
+from masterba.impl.tiers import UPGRADE_AFTER, Role, upgrade_due
 from masterba.impl.ui_gate import check_ui
 from masterba.impl.workspace import (
     CODER,
@@ -171,6 +173,8 @@ class _SliceState:
     # spec 67 section 2: what stopped the slice, one note per key, and the keys its brief showed
     found: dict[str, CarryNote] = field(default_factory=dict)
     shown: frozenset[str] = frozenset()
+    # spec 72 section 3: what each failed attempt of the coder failed on, the last one last
+    coder_failures: list[Any] = field(default_factory=list)
 
 
 def note_fixes(
@@ -292,7 +296,28 @@ def _call(
         ctx.unread[role.value] = unusable_answer(error)
         return None
     _spend(ctx, role, model, result.input_tokens + result.output_tokens)
-    return _restore_written_secrets(ctx, result.value)
+    return _restore_written_secrets(ctx, _with_edits(ctx, result.value))
+
+
+def _with_edits(ctx: ImplContext, value: _T) -> _T:
+    """Spec 72 section 2: the coder's edits as whole files; their problems wait in `ctx`."""
+    if not isinstance(value, CodeChanges):
+        return value
+    masker = ctx.team.masker
+    changes, problems, edited = resolve_edits(ctx.workspace, value, masker.mask_secrets)
+    ctx.edit_problems = problems
+    if problems:
+        ctx.team.log("coder-edits-refused", "\n".join(problems))
+    elif edited:
+        ctx.team.log("coder-edits", f"{edited} file(s) changed by edits")
+    return changes  # type: ignore[return-value]
+
+
+def answer_problems(ctx: ImplContext, changes: FileChanges) -> list[str]:
+    """Why the coder's answer is not applied: edits that do not apply (spec 72), else deletes
+    that leave imports behind and rewrites that shrink a file."""
+    edits, ctx.edit_problems = ctx.edit_problems, []
+    return edits or [*dangling_deletes(ctx, changes), *shrunk_rewrites(ctx, changes)]
 
 
 def _scout(ctx: ImplContext, brief: str, shown: Collection[str]) -> list[str]:
@@ -611,6 +636,7 @@ def write_code_with(
         feedback=feedback,
         rules=review_rules(ctx),
         conventions=ctx.conventions,
+        edits=ctx.code_edits,
     )
 
 
@@ -1072,12 +1098,17 @@ def _green(
     `scout`: the first call has its files picked (spec 47 section 6.5).
     """
     team = ctx.team
+    tried = state.coder_failures
     for attempt in range(1, ctx.max_attempts + 1):
         stats.green_attempts += 1
-        upgraded = attempt > UPGRADE_AFTER
+        upgraded = upgrade_due(
+            attempt, tried, on_change=ctx.upgrade_on_change, upgraded="coder" in stats.upgraded
+        )
         if upgraded and "coder" not in stats.upgraded:
             stats.upgraded.append("coder")
             team.emit(f"{team.run_id} {item.id}: coder moved to the strong tier")
+        elif not upgraded and attempt > UPGRADE_AFTER:
+            team.log("coder-stays", f"{item.id}: attempt {attempt} after the same failure twice")
         changes, problems = _call_with_files(
             ctx,
             Role.CODER,
@@ -1089,10 +1120,11 @@ def _green(
         )
         if changes is None:
             feedback = [unread(ctx, Role.CODER)]
+            tried.append(("unusable",))
             continue
         team.log("coder-files", changes.model_dump_json(indent=2))
-        if not problems:
-            problems = [*dangling_deletes(ctx, changes), *shrunk_rewrites(ctx, changes)]
+        refused = answer_problems(ctx, changes)
+        problems = problems or refused
         if not problems:
             _, problems = _apply(ctx, CODER, changes)
         ctx.disputes += changes.disputes
@@ -1106,6 +1138,7 @@ def _green(
         if problems:
             ctx.ledger.refused(Role.CODER.value)
             feedback = [*problems, answer] if answer else problems
+            tried.append(("refused", _lines_key(problems)))
             team.post(
                 "sandbox", "coder", MessageType.FEEDBACK, None, f"{item.id}: " + "; ".join(problems)
             )
@@ -1124,9 +1157,11 @@ def _green(
             ctx.ledger.refused(Role.CODER.value)
             if missing:
                 feedback = missing
+                tried.append(("missing", frozenset(missing)))
                 state.gate_counts.clear()
             else:
                 assert gates is not None
+                tried.append(("gates", _lines_key(gates.problems)))
                 feedback = ["The tests pass, but the code gates failed:", *gates.problems]
                 if note:
                     feedback.append(note)
@@ -1140,6 +1175,7 @@ def _green(
         else:
             assert failed is not None
             ctx.ledger.refused(Role.CODER.value)
+            tried.append(failed_key(failed, item.test_ids))
             text = failure_text(failed)
             team.log("green-run", text)
             feedback = [text, test_note] if test_note else [text]
@@ -1160,6 +1196,20 @@ def _green(
             "sandbox", "coder", MessageType.FEEDBACK, None, f"{item.id}: {cut(feedback[0], 500)}"
         )
     raise _Stop(f"{item.id}: still not green after {ctx.max_attempts} attempts of the coder")
+
+
+def _lines_key(lines: Sequence[str]) -> frozenset[str]:
+    return frozenset(normalised(line) for line in lines)
+
+
+def failed_key(failed: SandboxResult, cases: Sequence[str]) -> tuple[Any, ...]:
+    """What a failed step failed on (spec 72 section 3): the causes of its failing cases, or
+    its output without ids, numbers and values when no case failed (a build, a type check)."""
+    found = {tc: m for tc, m in failures_of(failed, cases).items() if m != NOT_RUN}
+    causes = group_causes(found)
+    if causes:
+        return ("tests", failed.step.value, frozenset(c.signature for c in causes))
+    return ("tests", failed.step.value, normalised(plain(failure_text(failed))))
 
 
 def still_green(

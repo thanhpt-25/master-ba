@@ -56,3 +56,26 @@ def test_picker_makes_one_client_per_model() -> None:
     assert picker.llm(Role.CODER, upgraded=True)[1] is first[1]
     picker.llm(Role.CODER)
     assert made == ["strong", "std"]
+
+
+def test_without_on_change_a_role_moves_after_two_failed_attempts() -> None:
+    from masterba.impl.tiers import upgrade_due
+
+    same = ["a", "a"]
+    assert [upgrade_due(n, same[: n - 1], on_change=False) for n in (1, 2, 3, 4)] == [
+        False,
+        False,
+        True,
+        True,
+    ]
+
+
+def test_with_on_change_a_role_moves_only_when_its_failure_changed() -> None:
+    from masterba.impl.tiers import upgrade_due
+
+    assert not upgrade_due(2, ["a"], on_change=True)
+    assert not upgrade_due(3, ["a", "a"], on_change=True)
+    assert upgrade_due(3, ["a", "b"], on_change=True)
+    assert upgrade_due(3, ["a"], on_change=True)  # too little known: as before
+    assert not upgrade_due(4, ["a", "b", "b"], on_change=True)
+    assert upgrade_due(4, ["a", "b", "b"], on_change=True, upgraded=True)  # it stays up

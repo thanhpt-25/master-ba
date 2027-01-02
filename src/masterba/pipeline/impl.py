@@ -1090,6 +1090,8 @@ def run_impl(
         handed={k: list(v) for k, v in saved_progress.handed.items()},
         carried=[CarryNote.from_json(n) for n in saved_progress.carried],
         carry_limit=config.impl_carry_notes,
+        code_edits=config.impl_code_edits,
+        upgrade_on_change=config.impl_upgrade_on_change,
         leftover=leftover,
         calls=ledger,
     )

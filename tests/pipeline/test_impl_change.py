@@ -284,6 +284,7 @@ def test_only_a_propagated_dr_applies_and_code_must_exist(chain: ProjectStore) -
         plan_dr(chain, "DR-0002")
 
 
+@pytest.mark.usefixtures("count_upgrades")
 def test_a_dr_run_that_escalates_resumes_as_a_dr_run(chain: ProjectStore) -> None:
     first_run(chain)
     change_password_reset(chain)
@@ -320,6 +321,7 @@ def test_a_dr_run_that_escalates_resumes_as_a_dr_run(chain: ProjectStore) -> Non
     assert second.run_id == first.run_id
 
 
+@pytest.mark.usefixtures("count_upgrades")
 def test_a_dr_continues_a_run_that_escalated(chain: ProjectStore) -> None:
     """Spec 44 section 10.3: the DR that fills the gap a run stopped on resumes that run."""
     from masterba.pipeline.impl import stopped_run
@@ -397,6 +399,7 @@ def _gap(**update: object) -> object:
     ).model_copy(update=update)
 
 
+@pytest.mark.usefixtures("count_upgrades")
 def test_the_decision_agent_settles_a_gap_and_the_run_goes_on(chain: ProjectStore) -> None:
     """Spec 45 section 2.1: escalation, DR by the agent, propagation, re-run, done."""
     from masterba.change.lifecycle import mark_propagated
@@ -450,6 +453,7 @@ def test_the_decision_agent_settles_a_gap_and_the_run_goes_on(chain: ProjectStor
         (_gap(), 0, "limit of 0"),
     ],
 )
+@pytest.mark.usefixtures("count_upgrades")
 def test_a_refused_decision_stops_the_run_with_the_gap_listed(
     chain: ProjectStore, answer: object, limit: int, gap: str
 ) -> None:
@@ -495,6 +499,7 @@ def _split() -> SliceSplit:
     )
 
 
+@pytest.mark.usefixtures("count_upgrades")
 def test_a_stalled_slice_with_no_gap_is_split_once_and_the_run_goes_on(
     chain: ProjectStore,
 ) -> None:
@@ -540,6 +545,7 @@ def test_a_stalled_slice_with_no_gap_is_split_once_and_the_run_goes_on(
     assert report is not None and report.replanned == ["SL-02"] and report.decisions == []
 
 
+@pytest.mark.usefixtures("count_upgrades")
 def test_a_second_stall_after_the_re_plan_stops_with_no_progress(chain: ProjectStore) -> None:
     from masterba.pipeline.impl import impl_summary, run_impl_autonomously
 

@@ -257,7 +257,10 @@ so an unreachable one costs nothing (spec 47 section 3).
    dependencies, `@trace` headers, tests untouched, secrets, no route or role code the documents do not name, the UI kit rules, then the `coverage` step for the
    touched `domain` and `application` files; size is advisory). A gate failure is one more coder
    attempt with the problems as feedback. Up to `impl_max_attempts` each; from the third attempt
-   the role uses the strong tier. The coder may put `questions` in its answer: the test writer
+   the role uses the strong tier (the coder only when its last failure differs from the one
+   before, spec 72, `impl_upgrade_on_change`). The coder may change part of a file with `edits`
+   (spec 72, `impl/edits.py`, `impl_code_edits`): code makes them whole files before any check,
+   and an edit that does not apply writes nothing. The coder may put `questions` in its answer: the test writer
    answers through the mailbox (a note, and test files it corrects; at most 2 per slice).
 4. **Review** (strong tier, `impl/review.py`): the reviewer reads the slice without file contents,
    the gate advisories and the slice's unified diff, against `impl-ddd.toml` and

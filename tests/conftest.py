@@ -7,7 +7,7 @@ import pytest
 from hypothesis import settings
 
 from factories import build_chain, make_config
-from masterba.trace_store import ProjectStore, create_project
+from masterba.trace_store import ProjectStore, create_project, get_config, set_config
 
 # Property tests run at least 100 examples; no deadline because many of them touch the file system.
 settings.register_profile("masterba", max_examples=100, deadline=None)
@@ -96,6 +96,13 @@ def chain(chain_source: Path, tmp_path: Path) -> ProjectStore:
     target = tmp_path / "chain"
     shutil.copytree(chain_source, target)
     return ProjectStore(target / "projects", "PRJ-001")
+
+
+@pytest.fixture
+def count_upgrades(chain: ProjectStore) -> None:
+    """The chain's implementation runs move a role to the strong tier after two failed attempts,
+    whatever they failed on: the rule before spec 72, which these tests were written for."""
+    set_config(chain, get_config(chain).model_copy(update={"impl_upgrade_on_change": False}))
 
 
 @pytest.fixture

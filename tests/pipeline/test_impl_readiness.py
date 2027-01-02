@@ -299,6 +299,7 @@ def forget_the_review(chain: ProjectStore, run_id: str) -> None:
     path.write_text(json.dumps(data))
 
 
+@pytest.mark.usefixtures("count_upgrades")
 def test_a_run_from_before_the_review_is_read_on_its_first_resume(chain: ProjectStore) -> None:
     models, sandbox = _stuck_on_slice_two(strong=[], std=[], light=[])
     stopped = run_impl(chain, models.picker(), sandbox, stack=NEST)

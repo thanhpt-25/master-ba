@@ -230,6 +230,7 @@ def test_what_may_not_wait_still_blocks(chain: ProjectStore, check: str, later: 
     assert f"[{check}] slice" in result.escalations[0]
 
 
+@pytest.mark.usefixtures("count_upgrades")
 def test_three_gate_failures_without_progress_stop_the_run(chain: ProjectStore) -> None:
     models = Models(
         strong=[demo_architecture(), without_trace()],
@@ -258,6 +259,7 @@ def asking(question: str) -> CodeChanges:
     )
 
 
+@pytest.mark.usefixtures("count_upgrades")
 def test_the_coder_asks_the_test_writer_through_the_mailbox(chain: ProjectStore) -> None:
     code, tests = rest()
     answer = FileChanges(note="KEEP: the test is right: a locked account must be refused.")
@@ -409,6 +411,7 @@ def test_a_slice_may_change_a_test_file_of_an_earlier_one(chain: ProjectStore) -
     assert result.stats["SL-02"]["red_attempts"] == 1
 
 
+@pytest.mark.usefixtures("count_upgrades")
 def test_a_third_question_is_refused(chain: ProjectStore) -> None:
     code, tests = rest()
     models = Models(
@@ -435,6 +438,7 @@ def test_a_third_question_is_refused(chain: ProjectStore) -> None:
     assert types.count("answer") == 2
 
 
+@pytest.mark.usefixtures("count_upgrades")
 def test_an_answer_with_only_words_is_asked_again(chain: ProjectStore) -> None:
     code, tests = rest()
     words = FileChanges(note="Use `as unknown as X` in the test.")

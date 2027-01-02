@@ -24,7 +24,7 @@ from masterba.impl.agents import (
     write_e2e_tests,
 )
 from masterba.impl.budget import take_stop
-from masterba.impl.causes import cause_lines, group_causes, signature
+from masterba.impl.causes import NO_MESSAGE, cause_lines, group_causes, normalised, signature
 from masterba.impl.code_gates import check_auth_contract, check_coverage, hashes, snapshot
 from masterba.impl.docker_sandbox import SandboxUnavailableError
 from masterba.impl.e2e_blocks import keep_tests, weakened
@@ -43,7 +43,7 @@ from masterba.impl.review import (
 )
 from masterba.impl.sandbox import SandboxResult, SandboxStep, cut, tc_ids_in
 from masterba.impl.test_accounts import account_names, provisioning_gap, setup_refusal
-from masterba.impl.tiers import UPGRADE_AFTER, Role
+from masterba.impl.tiers import UPGRADE_AFTER, Role, upgrade_due
 from masterba.impl.version import harness_version
 from masterba.impl.workspace import (
     CODER,
@@ -96,10 +96,9 @@ from masterba.team.impl_loop import (
     _review,
     _SliceState,
     _Stop,
-    dangling_deletes,
+    answer_problems,
     failure_text,
     run_step,
-    shrunk_rewrites,
     unread,
     write_code_with,
 )
@@ -1671,6 +1670,20 @@ def _fix_test_types(
     return False
 
 
+def _failure_key(
+    stats: SystemStats, state: _SliceState, failing: Sequence[str], feedback: Sequence[str]
+) -> tuple[Any, ...]:
+    """What the coder is asked to fix now (spec 72 section 3): the build error, the failing cases
+    with the causes of their messages, or the review's findings; values replaced."""
+    if not state.compiles:
+        return ("build", frozenset(normalised(line) for line in feedback))
+    if failing:
+        messages = {tc: stats.failures.get(tc, NO_MESSAGE) for tc in failing}
+        causes = frozenset(c.signature for c in group_causes(messages))
+        return ("cases", frozenset(failing), causes)
+    return ("review", frozenset(normalised(line) for line in feedback))
+
+
 def _fix(
     ctx: ImplContext,
     stats: SystemStats,
@@ -1683,10 +1696,18 @@ def _fix(
 ) -> tuple[list[str], list[str]]:
     """One attempt of the coder; returns the cases still failing and the next feedback."""
     team = ctx.team
-    upgraded = stats.fix_attempts > UPGRADE_AFTER
+    state.coder_failures.append(_failure_key(stats, state, failing, feedback))
+    upgraded = upgrade_due(
+        stats.fix_attempts,
+        state.coder_failures,
+        on_change=ctx.upgrade_on_change,
+        upgraded="coder" in stats.upgraded,
+    )
     if upgraded and "coder" not in stats.upgraded:
         stats.upgraded.append("coder")
         team.emit(f"{team.run_id} system: coder moved to the strong tier")
+    elif not upgraded and ctx.upgrade_on_change and stats.fix_attempts > UPGRADE_AFTER:
+        team.log("coder-stays", f"system: fix {stats.fix_attempts} after the same failure twice")
     state.proven = state.tested = False
     feedback = _remember(state, feedback)
     red_before = set(_unit_red(ctx, ut_ids))
@@ -1773,8 +1794,8 @@ def _prove(
     prior, prior_failures = dict(stats.results), dict(stats.failures)
     red_before = set(_unit_red(ctx, ut_ids))
     before = snapshot(ctx.workspace, workspace_files(ctx.workspace))
-    if not problems:
-        problems = [*dangling_deletes(ctx, changes), *shrunk_rewrites(ctx, changes)]
+    refused = answer_problems(ctx, changes)
+    problems = problems or refused
     if not problems:
         _, problems = _apply(ctx, CODER, changes)
     ctx.disputes += changes.disputes

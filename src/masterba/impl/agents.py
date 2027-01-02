@@ -153,6 +153,36 @@ class CodeChanges(FileChanges):
     disputes: list[Dispute] = Field(default_factory=list)
 
 
+class FileEdit(FrozenModel):
+    """A change of part of a file (spec 72): `old` occurs exactly once in it and becomes `new`."""
+
+    path: str = Field(min_length=1)
+    old: str = Field(min_length=1)
+    new: str
+
+
+class CodeEdits(CodeChanges):
+    """The coder's answer when edits are on (spec 72): whole files, or edits of existing ones."""
+
+    edits: list[FileEdit] = Field(default_factory=list)
+
+    @field_validator("edits", mode="before")
+    @classmethod
+    def _edits_text(cls, value: object) -> object:
+        return _read_json_text(value)
+
+
+EDITS_RULE = """## Edits instead of whole files
+
+To change part of an existing file, put an edit in `edits` instead of the whole file in `files`:
+`path`, `old` (text copied exactly from the file as shown under "File contents", with its
+indentation, long enough to occur only once in the file) and `new` (the text that replaces it).
+Edits of one file are applied in order, each to the file as the edits before it left it. Keep
+`old` short: a few lines around the change. Put a new file, or a file you change in most of its
+lines, whole in `files`; never list a path in both `files` and `edits`. When an edit is refused
+(its `old` text is not found or is found more than once), send that file whole in `files`."""
+
+
 class CodeIssue(FrozenModel):
     checklist_id: str = Field(min_length=1)
     severity: Literal["blocking", "advisory"]
@@ -216,13 +246,23 @@ def write_tests(
 
 
 def write_code(
-    llm: LLM, *, brief: str, feedback: Sequence[str] = (), rules: str = "", conventions: str = ""
+    llm: LLM,
+    *,
+    brief: str,
+    feedback: Sequence[str] = (),
+    rules: str = "",
+    conventions: str = "",
+    edits: bool = False,
 ) -> LLMResult[CodeChanges]:
+    """`edits`: the coder may answer with edits of existing files (spec 72)."""
     system = _with_conventions("impl-coder.md", conventions)
     if rules:
         system += f"\n\n## What the reviewer will check\n\n{rules}"
     user = brief + _feedback(feedback, "Fix these before anything else")
-    return llm.generate(system=system, user=user, output=CodeChanges, tool_name=CODE_TOOL)
+    output: type[CodeChanges] = CodeEdits if edits else CodeChanges
+    if edits:
+        system += f"\n\n{EDITS_RULE}"
+    return llm.generate(system=system, user=user, output=output, tool_name=CODE_TOOL)
 
 
 def write_e2e_tests(
