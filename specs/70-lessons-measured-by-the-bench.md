@@ -56,6 +56,6 @@ The implementation side of the plan (spec 67) is measured on the reference proje
 
 ## 9. Acceptance
 
-- [ ] Sections 2 to 5 built, with the tests of section 8.
-- [ ] The full suite, ruff, ruff format and mypy strict pass as on main; coverage stays above the floor.
+- [x] Sections 2 to 5 built, with the tests of section 8.
+- [x] The full suite, ruff, ruff format and mypy strict pass as on main; coverage stays above the floor (2263 passed, 97.03 %).
 - [ ] The paid batches of section 6, on the owner's word.
