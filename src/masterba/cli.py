@@ -14,6 +14,7 @@ from masterba.agents import QaOutputInvalidError
 from masterba.api import create_app, settings_from_env
 from masterba.api.auth import AuthError
 from masterba.calibration import CalibrationError
+from masterba.calibration.markdown_sample import calibrate_markdown
 from masterba.change import (
     LifecycleError,
     PropagationResult,
@@ -60,7 +61,7 @@ from masterba.cli_sandbox import (
     run_impl_cli,
     stop_cli,
 )
-from masterba.cli_template_analyze import add_analyze_parser, dispatch_analyze
+from masterba.cli_template_analyze import add_analyze_parser, check_out, dispatch_analyze
 from masterba.cli_template_fields import add_fields_parsers, dispatch_fields, dispatch_fill
 from masterba.cli_template_word import add_word_parser, dispatch_word
 from masterba.cli_trace import add_trace_parser, trace_cli
@@ -92,6 +93,7 @@ from masterba.rendering import RenderError, markdown_filename, render_bytes, ren
 from masterba.rendering.code_report import code_report_bytes, code_report_filename
 from masterba.rendering.project import docx_bytes
 from masterba.rendering.registers import register_bytes, register_filename
+from masterba.rendering.template import template_fields_of
 from masterba.team import ResumeError
 from masterba.trace_store import (
     ProjectStore,
@@ -301,17 +303,63 @@ def _add_template_parsers(commands: Any) -> None:
     markdown = with_target(
         subs.add_parser("markdown", help="show, set or remove a set's Markdown template")
     )
-    markdown.add_argument("action", choices=["show", "set", "remove"])
-    markdown.add_argument("--file", type=Path, default=None, help="with set: the .md template")
+    markdown.add_argument("action", choices=["show", "set", "remove", "calibrate"])
+    markdown.add_argument(
+        "--file", type=Path, default=None, help="with set: the .md template; calibrate: a sample"
+    )
+    markdown.add_argument("--out", type=Path, default=None, help="with calibrate: the draft")
+    markdown.add_argument("--model", default=None, help="with calibrate: let a model improve it")
+    markdown.add_argument(
+        "--accept-injection",
+        action="store_true",
+        help="with calibrate: ask the model although the sample reads like instructions",
+    )
     add_set_parsers(subs)
     add_analyze_parser(subs)
     add_fields_parsers(subs, _project_id)
     add_word_parser(subs)
 
 
-def _template_markdown(args: argparse.Namespace, root: Path) -> int:
+def _calibrate_markdown(args: argparse.Namespace, root: Path, llm_factory: LLMFactory) -> int:
+    """`template markdown calibrate` (spec 62): a draft from a sample, written outside."""
+    if args.file is None or args.out is None:
+        raise ValueError("template markdown calibrate needs --file and --out")
+    check_out(args.out, root)
+    try:
+        text = args.file.read_text("utf-8")
+    except UnicodeDecodeError as exc:
+        raise CalibrationError("the sample is not UTF-8 text") from exc
+    fields = template_fields_of(root / "templates", args.company, args.doc_type)
+    model: str | None = args.model
+    result = calibrate_markdown(
+        text,
+        args.doc_type,
+        template_fields=fields,
+        llm=llm_factory(model) if model else None,
+        accept_injection=args.accept_injection,
+    )
+    args.out.write_text(result.template, encoding="utf-8", newline="\n")
+    _emit(
+        {
+            "path": str(args.out),
+            "by": result.by,
+            "prints": list(result.kinds),
+            "tables": list(result.tables),
+            "dropped": result.dropped,
+            "message": result.message,
+            "notes": list(result.notes),
+            "injections": list(result.injections),
+            "tokens": result.tokens.model_dump(),
+        }
+    )
+    return 0
+
+
+def _template_markdown(args: argparse.Namespace, root: Path, llm_factory: LLMFactory) -> int:
     """`template markdown show|set|remove` (spec 32 section 5)."""
     company, doc_type = args.company, args.doc_type
+    if args.action == "calibrate":
+        return _calibrate_markdown(args, root, llm_factory)
     if args.action == "set":
         if args.file is None:
             raise ValueError("template markdown set needs --file")
@@ -344,7 +392,7 @@ def _dispatch_template(args: argparse.Namespace, root: Path, llm_factory: LLMFac
         return dispatch_word(args, root)
     company, doc_type = args.company, args.doc_type
     if command == "markdown":
-        return _template_markdown(args, root)
+        return _template_markdown(args, root, llm_factory)
     if command == "calibrate":
         model = args.model
         outcome = calibration.calibrate(
