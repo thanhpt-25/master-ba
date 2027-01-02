@@ -38,8 +38,16 @@ from masterba.agents.srs_writer import brd_view, draft_view
 from masterba.agents.test_writer import cases_view
 from masterba.agents.unit_test_writer import unit_cases_view
 from masterba.llm import FakeLLM
+from masterba.llm.base import STABLE_END
 from masterba.models.enums import DocLanguage
 from masterba.pipeline import assign_srs_ids
+
+
+def unmarked(user: str) -> str:
+    """The prompt without the cache line of spec 71, which a client does not send as text."""
+    assert user.count(STABLE_END) == 1
+    return user.replace(f"\n\n{STABLE_END}", "")
+
 
 _text = st.text(st.characters(blacklist_categories=["Cs"]), max_size=60)
 _feedback = st.lists(_text, max_size=3)
@@ -168,7 +176,7 @@ def test_writer_prompts_unchanged(intake: str, feedback: list[str], revise: bool
         llm = FakeLLM([response])
         writer: Callable[[FakeLLM], object] = call
         writer(llm)
-        assert llm.calls[0].user == expected
+        assert unmarked(llm.calls[0].user) == expected
 
 
 @given(
@@ -188,7 +196,7 @@ def test_qa_prompts_unchanged(upstream: str, draft: str, name: str) -> None:
         language=DocLanguage.EN,
         references="",
     )
-    assert llm.calls[0].user == oracle.qa_user(upstream, draft)
+    assert unmarked(llm.calls[0].user) == oracle.qa_user(upstream, draft)
     plain = [(c.id, c.severity, c.text) for c in checklist.checks if not c.requires_reference]
     base = system_prompt_for(checklist, DocLanguage.EN).split("\n\n## Checklist")[0]
     language = llm.calls[0].system.rsplit("## Output language\n\n", 1)[1]

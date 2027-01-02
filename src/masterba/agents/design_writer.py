@@ -17,6 +17,7 @@ from masterba.agents.requirements_analyst import (
 from masterba.agents.salvage import salvage_draft, supplement, tidy_prose
 from masterba.agents.sections import DraftSection, sections_view
 from masterba.llm import LLM, LLMResult
+from masterba.llm.base import STABLE_END, mark_stable
 from masterba.models import BrdContent, SrsContent, SrsItem
 from masterba.models.base import FrozenModel
 from masterba.models.enums import BasicDesignKind, DocLanguage, ItemStatus
@@ -210,16 +211,18 @@ def write_design(
         user += f"\n\n{upstream_sections}"
     if references:  # the Reference_Block (spec 12); empty keeps the prompt unchanged
         user += f"\n\n{references}"
+    revision = ""
     if previous is not None:
         listing = "\n".join(f"- {f}" for f in feedback)
         ask_for = _PATCH_REVISION if patch else _FULL_REVISION
         shown = design_view(previous, doc_id)
         if patch:  # spec 43 section 2: only the items the feedback names in full
             shown = maybe_focus(shown, refs_in(feedback, doc_id))
-        user += (
-            f"\n\n<previous_design>\n{shown}\n</previous_design>\n\n"
+        revision = (
+            f"<previous_design>\n{shown}\n</previous_design>\n\n"
             f"The previous design was sent back for these reasons:\n{listing}\n{ask_for}"
         )
+    user = mark_stable(user, revision)  # spec 71: the upstream and the block stay the same
     system = system_prompt_for(language, system_prompt)
     if previous is not None and patch:
         before = previous
@@ -259,7 +262,7 @@ def _supplement_request(
     wanted = [i for i in srs_items if i.item_id in set(missing)]
     names = "\n".join(f"- [{i.kind.value}] {i.name}" for i in draft.items)
     return (
-        f"<srs>\n{srs_view(wanted)}\n</srs>\n\n"
+        f"{STABLE_END}\n\n<srs>\n{srs_view(wanted)}\n</srs>\n\n"
         f"These SRS items are not yet realised by the design written so far. Return ONLY the "
         f"design items that realise them (`realizes` must name them); leave `answers`, "
         f"`sections` and `diagrams` empty. Do not repeat items already written:\n{names}"

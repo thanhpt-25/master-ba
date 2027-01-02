@@ -14,6 +14,7 @@ from pydantic import Field, ValidationError, model_validator
 
 from masterba.agents.requirements_analyst import REPO_ROOT, load_system_prompt
 from masterba.llm import LLM, LLMOutputError
+from masterba.llm.base import STABLE_END
 from masterba.models import QuestionDraft
 from masterba.models.base import FrozenModel
 from masterba.models.enums import DocLanguage, DocType, QuestionOrigin
@@ -237,10 +238,29 @@ def normalise_contradictions(
     return QaReport(issues=issues), notes
 
 
-def _user_message(upstream: str, draft_view: str, errors: list[str], references: str = "") -> str:
-    message = f"<upstream>\n{upstream}\n</upstream>\n\n<draft>\n{draft_view}\n</draft>"
-    if references:
-        message += f"\n\n{references}"
+def _user_message(
+    upstream: str,
+    draft_view: str,
+    errors: list[str],
+    references: str = "",
+    changing: str = "",
+) -> str:
+    """The review request; what stays the same over the rounds comes first (spec 71).
+
+    `upstream` and, when nothing of the upstream changes, the block stay the same; `changing` is
+    the part of the upstream that may change between rounds (the design the tests are read
+    against), and the block that is looked up with it changes along with it.
+    """
+    if changing:
+        message = f"<upstream>\n{upstream}\n\n{STABLE_END}\n\n{changing}\n</upstream>"
+        if references:
+            message += f"\n\n{references}"
+    else:
+        message = f"<upstream>\n{upstream}\n</upstream>"
+        if references:
+            message += f"\n\n{references}"
+        message += f"\n\n{STABLE_END}"
+    message += f"\n\n<draft>\n{draft_view}\n</draft>"
     if errors:
         listing = "\n".join(f"- {e}" for e in errors)
         message += f"\n\nYour previous report was unusable:\n{listing}\nReturn a corrected report."
@@ -258,10 +278,12 @@ def review(
     system_prompt: str | None = None,
     references: str = "",
     reference_refs: frozenset[str] = frozenset(),
+    changing_upstream: str = "",
 ) -> QaReview:
     """Review a draft against a checklist; one retry on an unusable report.
 
     `references` is the writer's Reference_Block; empty means no knowledge base check.
+    `changing_upstream` is the part of the upstream that may change between rounds (spec 71).
     """
     with_reference = bool(references)
     checklist = active_checks(checklist, with_reference)
@@ -273,7 +295,7 @@ def review(
         try:
             result = llm.generate(
                 system=system,
-                user=_user_message(upstream, draft_view, errors, references),
+                user=_user_message(upstream, draft_view, errors, references, changing_upstream),
                 output=QaReport,
                 tool_name=TOOL_NAME,
             )

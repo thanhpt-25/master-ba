@@ -28,6 +28,7 @@ from masterba.agents.test_writer import (
     tested_by,
 )
 from masterba.llm import LLM, LLMResult
+from masterba.llm.base import mark_stable
 from masterba.models import BasicDesignItem
 from masterba.models.base import FrozenModel
 from masterba.models.enums import DocLanguage
@@ -183,9 +184,10 @@ def write_unit_tests(
         )
         detail_text = maybe_focus(detail_text, design_keep)
         tests_text = maybe_focus(tests_text, test_keep)
-    user = (
-        f"<basic_design>\n{basic_view(basic_items)}\n</basic_design>\n\n"
-        f"<detail_design>\n{detail_text}\n</detail_design>"
+    # spec 71: the Basic Design stays the same; the detail design and the block may change
+    user = mark_stable(
+        f"<basic_design>\n{basic_view(basic_items)}\n</basic_design>",
+        f"<detail_design>\n{detail_text}\n</detail_design>",
     )
     if references:  # the Reference_Block (spec 12); empty keeps the prompt unchanged
         user += f"\n\n{references}"

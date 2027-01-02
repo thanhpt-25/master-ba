@@ -99,9 +99,11 @@ def _prompt(system: str, user: str) -> tuple[Any, Any]:
     if not mark or os.environ.get(PROMPT_CACHE_ENV, "").strip().lower() == "off":
         return system, user
     cache = {"cache_control": {"type": "ephemeral"}}
-    content: list[dict[str, Any]] = [{"type": "text", "text": tail.strip() or "(nothing more)"}]
+    content: list[dict[str, Any]] = []
     if head.strip():
-        content.insert(0, {"type": "text", "text": head, **cache})
+        content.append({"type": "text", "text": head, **cache})
+    if tail.strip() or not content:  # spec 71: a prompt that ends with the line sends its head only
+        content.append({"type": "text", "text": tail.strip() or "(nothing more)"})
     return [{"type": "text", "text": system, **cache}], content
 
 

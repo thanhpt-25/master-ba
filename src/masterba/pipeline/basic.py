@@ -315,8 +315,9 @@ def run_basic_design(
             reviewer,
             checklist=tests_checklist,
             item_counts={IT_DOC_ID: len(t.it_cases), ST_DOC_ID: len(t.st_cases)},
-            upstream=(
-                f"{srs_text}\n\nBasic Design:\n"
+            upstream=srs_text,
+            changing_upstream=(
+                f"Basic Design:\n"
                 f"{team.review_view('design-for-tests', design_view(d, DESIGN_DOC_ID))}"
             ),
             draft_view=team.review_view("tests", cases_view(t, IT_DOC_ID, ST_DOC_ID), "tester"),

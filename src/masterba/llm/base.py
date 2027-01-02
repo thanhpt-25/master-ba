@@ -13,6 +13,16 @@ T = TypeVar("T", bound=BaseModel)
 STABLE_END = "<!-- end of the stable part -->"
 
 
+def mark_stable(stable: str, rest: str = "") -> str:
+    """A user prompt whose `stable` part is the same over several calls (spec 71).
+
+    The stable part ends with a blank line before the mark, with or without `rest`, so the part
+    a client caches is the same text in the first call and in the calls after it.
+    """
+    marked = f"{stable}\n\n{STABLE_END}"
+    return f"{marked}\n\n{rest}" if rest else marked
+
+
 class LLMError(Exception):
     """Base class for model-access failures."""
 

@@ -19,6 +19,7 @@ from masterba.agents.requirements_analyst import (
     load_system_prompt,
 )
 from masterba.llm import LLM, LLMResult
+from masterba.llm.base import mark_stable
 from masterba.models import QuestionDraft, SrsItem
 from masterba.models.base import FrozenModel
 from masterba.models.enums import DocLanguage
@@ -345,7 +346,10 @@ def write_tests(
         )
         design_text = maybe_focus(design_text, design_keep)
         tests_text = maybe_focus(tests_text, test_keep)
-    user = f"<srs>\n{srs_view(srs_items)}\n</srs>\n\n<design>\n{design_text}\n</design>"
+    # spec 71: the SRS stays the same; the design and the block may change with every round
+    user = mark_stable(
+        f"<srs>\n{srs_view(srs_items)}\n</srs>", f"<design>\n{design_text}\n</design>"
+    )
     if references:  # the Reference_Block (spec 12); empty keeps the prompt unchanged
         user += f"\n\n{references}"
     if previous is not None:

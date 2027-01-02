@@ -363,8 +363,9 @@ def run_detail_design(
             reviewer,
             checklist=tests_checklist,
             item_counts={UT_DOC_ID: len(t.ut_cases)},
-            upstream=(
-                f"{basic_text}\n\nDetail Design:\n"
+            upstream=basic_text,
+            changing_upstream=(
+                f"Detail Design:\n"
                 f"{team.review_view('design-for-tests', detail_view(d, DETAIL_DOC_ID))}"
             ),
             draft_view=team.review_view("tests", unit_cases_view(t, UT_DOC_ID), "tester"),
