@@ -39,6 +39,8 @@ class SliceStats:
     # Spec 67 section 4: the fix notes shown to the slice, and those it was stopped for again.
     carried: list[str] = field(default_factory=list)
     repeated: list[str] = field(default_factory=list)
+    # Spec 68 section 2: the keys of the fix notes the slice made, for the ledger.
+    fixed: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -51,6 +53,7 @@ class SliceStats:
             "advisories": list(self.advisories),
             "carried": list(self.carried),
             "repeated": list(self.repeated),
+            "fixed": list(self.fixed),
         }
 
     def advise(self, lines: Sequence[str]) -> None:

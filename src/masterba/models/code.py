@@ -191,6 +191,8 @@ class SliceReport(FrozenModel):
     # those it was stopped for all the same.
     carried: list[str] = Field(default_factory=list)
     repeated: list[str] = Field(default_factory=list)
+    # Spec 68 section 2: the keys of the fix notes the slice made (the ledger reads them).
+    fixed: list[str] = Field(default_factory=list)
 
 
 class RtmRow(FrozenModel):

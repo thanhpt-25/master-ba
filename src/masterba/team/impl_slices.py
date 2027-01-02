@@ -185,6 +185,7 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
         ctx.green = {}
         ctx.handed.pop(item.id, None)
         ctx.carried += state.found.values()  # spec 67 section 2: a finished slice fixed them
+        stats.fixed = list(state.found)  # spec 68 section 2
         last_redo = _is_redo(ctx, item) and ctx.change and set(ctx.change.redo) <= set(done)
         if item.id in ctx.architecture.plan.first_path or last_redo:
             ctx.smoke = False  # built now, or a DR may have changed an account or the start data

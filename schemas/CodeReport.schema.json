@@ -283,6 +283,13 @@
           "title": "Carried",
           "type": "array"
         },
+        "fixed": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Fixed",
+          "type": "array"
+        },
         "gate_failures": {
           "default": 0,
           "title": "Gate Failures",
