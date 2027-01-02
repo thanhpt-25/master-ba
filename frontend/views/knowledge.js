@@ -23,6 +23,13 @@ export function passageList(passages) {
   );
 }
 
+// Spec 65: a source whose passages with a finding are left out until a person releases it.
+export function holdNote(hold) {
+  if (!hold) return null;
+  if (hold.released_by) return h("span", { class: "muted" }, ` ${t("released by {name}", { name: hold.released_by })}`);
+  return h("span", { class: "badge warn" }, t("held: {count} found", { count: hold.count }));
+}
+
 export async function render({ main, api, params, me, toast }) {
   const pid = params.pid;
   const base = `/projects/${pid}/knowledge`;
@@ -56,7 +63,13 @@ export async function render({ main, api, params, me, toast }) {
       const ok = await confirmDialog({ title: t("Remove {id}?", { id: s.id }), message: t("Its passages stop being used by the stages."), confirmLabel: t("Remove"), danger: true });
       if (ok) act(() => api.del(`${base}/${s.id}`), (r) => `${t("Removed {id}", { id: s.id })}${r.dr_id ? `; ${t("proposed {id}", { id: r.dr_id })}` : ""}`);
     };
-    return h("div", { class: "toolbar" }, file, h("button", { type: "button", onClick: replace }, t("Replace")), h("button", { type: "button", onClick: remove }, t("Remove")));
+    // Spec 65: a person who read what was found lets its passages reach the stages again.
+    const release = async () => {
+      const ok = await confirmDialog({ title: t("Release {id}?", { id: s.id }), message: t("Its passages that read like instructions to a model are used by the stages again. Release it only after reading them."), confirmLabel: t("Release") });
+      if (ok) act(() => api.post(`${base}/${s.id}/release`), () => t("Released {id}", { id: s.id }));
+    };
+    const held = s.hold && !s.hold.released_by ? h("button", { type: "button", onClick: release }, t("Release")) : null;
+    return h("div", { class: "toolbar" }, file, h("button", { type: "button", onClick: replace }, t("Replace")), held, h("button", { type: "button", onClick: remove }, t("Remove")));
   }
 
   async function drawList() {
@@ -66,7 +79,7 @@ export async function render({ main, api, params, me, toast }) {
       s.file_name,
       s.added_by,
       fmtTime(s.added_at),
-      h("span", {}, badge(s.status), s.reason ? h("span", { class: "muted" }, ` ${s.reason}`) : null),
+      h("span", {}, badge(s.status), s.reason ? h("span", { class: "muted" }, ` ${s.reason}`) : null, holdNote(s.hold)),
       rowActions(s),
     ]);
     clear(list).append(
@@ -107,7 +120,7 @@ export async function render({ main, api, params, me, toast }) {
             class: "primary",
             onClick: () => {
               if (!upload.files[0]) return toast(t("Choose a file first."), "error");
-              return act(() => api.upload(base, upload.files[0]), (r) => t("Added {id}: {status}", { id: r.id, status: r.status }));
+              return act(() => api.upload(base, upload.files[0]), (r) => `${t("Added {id}: {status}", { id: r.id, status: r.status })}${r.held ? `; ${t("held: {count} found", { count: r.hold.count })}` : ""}`);
             },
           }, t("Add to knowledge base")),
         )

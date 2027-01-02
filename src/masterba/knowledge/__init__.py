@@ -21,6 +21,7 @@ from masterba.knowledge.store import (
     add_sources,
     list_sources,
     read_manifest,
+    release_source,
     remove_source,
     replace_source,
 )
@@ -43,6 +44,7 @@ __all__ = [
     "open_session",
     "read_manifest",
     "reindex",
+    "release_source",
     "remove_source",
     "replace_source",
 ]

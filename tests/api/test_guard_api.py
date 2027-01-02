@@ -27,6 +27,7 @@ def test_an_intake_with_a_secret_is_refused_and_personal_data_is_reported(
     assert ok.json() == {
         "name": "b.txt",
         "findings": [{"kind": "email", "line": 2, "preview": "t***@e***.com"}],
+        "injections": [],
     }
 
 

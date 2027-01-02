@@ -19,6 +19,19 @@ export function findingsNote(findings) {
   return t("Personal data found in the intake: {count} ({kinds}). It is masked before each model call while data protection is on.", { count: findings.length, kinds });
 }
 
+// Spec 65: what reads like instructions to a model, one line per finding (at most 5 shown).
+export function injectionLines(injections) {
+  if (!Array.isArray(injections) || injections.length === 0) return [];
+  const lines = injections.slice(0, 5).map((f) => `${f.where}: ${f.excerpt}`);
+  if (injections.length > 5) lines.push(t("and {count} more", { count: injections.length - 5 }));
+  return lines;
+}
+
+// A refusal of spec 65 the server sends when a person has not confirmed the text yet.
+export function isInjectionRefusal(error) {
+  return /reads like instructions to a model/.test(error?.message ?? "");
+}
+
 // Terms typed one per line or comma-separated, trimmed, without repeats.
 export function parseTerms(text) {
   const seen = new Set();

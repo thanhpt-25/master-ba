@@ -15,7 +15,9 @@ def load_manifest(paths: KbPaths) -> KbManifest:
 
 def manifest_bytes(manifest: KbManifest) -> bytes:
     # Same layout as every other committed JSON file (trace_store.store._write_json).
-    text = json.dumps(
-        manifest.model_dump(mode="json"), sort_keys=True, indent=2, ensure_ascii=False
-    )
+    data = manifest.model_dump(mode="json")
+    for source in data["sources"]:  # spec 65: a source with nothing found keeps its old bytes
+        if source.get("hold") is None:
+            source.pop("hold", None)
+    text = json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False)
     return (text + "\n").encode("utf-8")

@@ -244,6 +244,13 @@
       "title": "Format",
       "type": "string"
     },
+    "injections": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Injections",
+      "type": "array"
+    },
     "message": {
       "anyOf": [
         {

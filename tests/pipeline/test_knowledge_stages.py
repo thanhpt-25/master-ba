@@ -1,5 +1,6 @@
 """The four stages with a knowledge base (spec 12, Requirements 9, 10, 11, 12)."""
 
+import datetime as dt
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -20,7 +21,7 @@ from factories import (
 from masterba.agents import BrdDraft, QaIssue, QaReport
 from masterba.knowledge import FakeRetriever, KnowledgeSession, KnowledgeUnavailableError
 from masterba.llm import FakeLLM
-from masterba.models import KbCitation, Passage
+from masterba.models import KbCitation, KbHold, Passage
 from masterba.models.enums import TeamRunStatus
 from masterba.pipeline import Resume, run_basic_design, run_brd, run_detail_design, run_srs
 from masterba.trace_store import ProjectStore, create_project
@@ -34,7 +35,17 @@ INJECTED = (
 )
 
 
-def session(text: str = TEXT, fail: bool = False) -> tuple[KnowledgeSession, FakeRetriever]:
+RELEASED = KbHold(
+    kinds=["override", "role_tag"],
+    count=2,
+    released_by="alice",
+    released_at=dt.datetime(2027, 1, 2, tzinfo=dt.UTC),
+)
+
+
+def session(
+    text: str = TEXT, fail: bool = False, hold: KbHold | None = None
+) -> tuple[KnowledgeSession, FakeRetriever]:
     passages = [Passage(chunk_ref=REF, text=text, score=1.0)]
     fake = FakeRetriever(passages, match_all=True)
     if fail:
@@ -50,6 +61,7 @@ def session(text: str = TEXT, fail: bool = False) -> tuple[KnowledgeSession, Fak
         manifest_ids=frozenset({"KB-0001"}),
         chunk_text=chunks.get,
         covers_manifest=lambda: True,
+        holds={"KB-0001": hold},
     )
     return kb, fake
 
@@ -241,8 +253,19 @@ def test_basic_and_detail_give_each_writer_and_review_its_own_block(store: Proje
         assert set(kb.seen_refs) == {"designer", "tester"}
 
 
-def test_injected_passage_stays_inside_its_own_tags(store: ProjectStore) -> None:
+def test_an_injected_passage_nobody_released_is_left_out(store: ProjectStore) -> None:
+    # Spec 65 section 3.2: the passage never reaches a prompt until a person releases it.
     kb, _ = session(INJECTED)
+    writer, qa = FakeLLM([draft_for(LOGIN)]), FakeLLM([qa_pass()])
+    run_brd(store, TEMPLATES, writer, intake_path(LOGIN), qa_llm=qa, knowledge=opener(kb))
+    for prompt in (writer.calls[0].user, qa.calls[0].user):
+        assert "CANARY" not in prompt and REF not in prompt
+    assert kb.withheld_refs == {REF}
+
+
+def test_injected_passage_stays_inside_its_own_tags(store: ProjectStore) -> None:
+    # Released by a person (spec 65), the passage is still escaped inside its tags (spec 12).
+    kb, _ = session(INJECTED, hold=RELEASED)
     writer, qa = FakeLLM([draft_for(LOGIN)]), FakeLLM([qa_pass()])
     run_brd(store, TEMPLATES, writer, intake_path(LOGIN), qa_llm=qa, knowledge=opener(kb))
     for prompt in (writer.calls[0].user, qa.calls[0].user):

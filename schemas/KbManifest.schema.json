@@ -1,5 +1,61 @@
 {
   "$defs": {
+    "KbHold": {
+      "additionalProperties": false,
+      "description": "What spec 65 found in a source when it was added or replaced, and who released it.\n\nWhile `released_by` is empty, the passages of the source that hold a finding, or every passage\nwhen the file hides text, are left out of the stages' knowledge blocks.",
+      "properties": {
+        "count": {
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "hidden": {
+          "default": false,
+          "title": "Hidden",
+          "type": "boolean"
+        },
+        "kinds": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Kinds",
+          "type": "array"
+        },
+        "released_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Released At"
+        },
+        "released_by": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Released By"
+        }
+      },
+      "required": [
+        "kinds",
+        "count"
+      ],
+      "title": "KbHold",
+      "type": "object"
+    },
     "KbSource": {
       "additionalProperties": false,
       "properties": {
@@ -18,6 +74,17 @@
           "minLength": 1,
           "title": "File Name",
           "type": "string"
+        },
+        "hold": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KbHold"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "id": {
           "pattern": "^KB-\\d{4}$",

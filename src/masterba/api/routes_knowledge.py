@@ -7,7 +7,13 @@ from fastapi.concurrency import run_in_threadpool
 
 from masterba.api.deps import checked
 from masterba.api.roles import Signed, Store, Viewer
-from masterba.knowledge import HybridRetriever, IncomingFile, add_sources, list_sources
+from masterba.knowledge import (
+    HybridRetriever,
+    IncomingFile,
+    add_sources,
+    list_sources,
+    release_source,
+)
 from masterba.knowledge.proposal import remove_with_proposal, replace_with_proposal
 from masterba.knowledge.retriever import DEFAULT_K
 from masterba.knowledge.safety import MAX_FILE_BYTES
@@ -57,6 +63,7 @@ async def upload(store: Store, file: UploadFile, user: Signed) -> dict[str, Any]
         "status": state.status,
         "reason": state.reason,
         "notice": report.notice,
+        "held": report.held[0][1] if report.held else None,  # spec 65 section 3.2
     }
 
 
@@ -72,7 +79,15 @@ async def replace(store: Store, source_id: str, file: UploadFile, user: Signed) 
         "status": report.status.status,
         "reason": report.status.reason,
         "dr_id": dr.id if dr else None,
+        "held": report.held,
     }
+
+
+@router.post("/{source_id}/release")
+def release(store: Store, source_id: str, user: Signed) -> dict[str, Any]:
+    """A person read what spec 65 found; the source's passages are used again (section 3.2)."""
+    checked("source", source_id)
+    return release_source(store, source_id, user.name).model_dump(mode="json")
 
 
 @router.delete("/{source_id}")

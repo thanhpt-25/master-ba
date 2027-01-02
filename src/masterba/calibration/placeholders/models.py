@@ -82,6 +82,7 @@ class PlaceholderReport(FrozenModel):
     tokens: TokenUse = Field(default_factory=TokenUse)
     warnings: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
+    injections: list[str] = Field(default_factory=list)  # spec 65 section 3.4
 
 
 def cut(text: str, limit: int = SAMPLE_CHARS) -> str:

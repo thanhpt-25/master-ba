@@ -16,6 +16,7 @@ from masterba.knowledge import (
     add_sources,
     list_sources,
     reindex,
+    release_source,
 )
 from masterba.knowledge.embedder import (
     ModelSetupError,
@@ -59,6 +60,14 @@ def add_kb_parsers(commands: Any, project_id: Any) -> None:
     replace.add_argument("file", type=Path)
     replace.add_argument("--by", default=None)
     with_project(subs.add_parser("remove")).add_argument("source_id", type=_source_id)
+    release = with_project(
+        subs.add_parser(
+            "release",
+            help="use the passages spec 65 held back once you have read what it found",
+        )
+    )
+    release.add_argument("source_id", type=_source_id)
+    release.add_argument("--by", default=None, help="who read it (default: git user)")
     with_project(subs.add_parser("reindex", help="rebuild the index from the sources"))
     search = with_project(subs.add_parser("search"))
     search.add_argument("query")
@@ -124,6 +133,8 @@ def _add(args: argparse.Namespace, store: ProjectStore, root: Path) -> int:
             _out(f"added {source.id} {source.file_name}: {state.status}{reason}")
         for name, match in report.skipped:
             _out(f"skipped {name}: same content as {match}")
+        for source_id, found in report.held:
+            _out(f"held {source_id}: {found}; `masterba kb release {source_id}` once read")
         refused.extend(report.refused)
         if report.notice:
             _out(f"notice: {report.notice}")
@@ -140,7 +151,11 @@ def _list(store: ProjectStore) -> int:
         s = view.source
         added = s.added_at.isoformat().replace("+00:00", "Z")
         reason = f" ({view.reason})" if view.reason else ""
-        _out(f"{s.id}\t{s.file_name}\t{s.added_by}\t{added}\t{view.status}{reason}")
+        hold = ""
+        if s.hold is not None:  # spec 65
+            kinds = ", ".join(s.hold.kinds)
+            hold = f"\theld: {kinds}" if s.hold.held else f"\treleased by {s.hold.released_by}"
+        _out(f"{s.id}\t{s.file_name}\t{s.added_by}\t{added}\t{view.status}{reason}{hold}")
     return 0
 
 
@@ -157,8 +172,17 @@ def _replace(args: argparse.Namespace, store: ProjectStore, root: Path) -> int:
     reason = f" ({report.status.reason})" if report.status.reason else ""
     _out(f"replaced {args.source_id} with {report.after.file_name}: {report.status.status}{reason}")
     _proposed(dr)
+    if report.held:
+        hint = f"`masterba kb release {args.source_id}` once read"
+        _out(f"held {args.source_id}: {report.held}; {hint}")
     if report.notice:
         _out(f"notice: {report.notice}")
+    return 0
+
+
+def _release(args: argparse.Namespace, store: ProjectStore, root: Path) -> int:
+    released = release_source(store, args.source_id, _acting_user(root, args.by))
+    _out(f"released {released.id} {released.file_name}: all its passages are used again")
     return 0
 
 
@@ -209,6 +233,8 @@ def dispatch_kb(args: argparse.Namespace, root: Path) -> int:
         return _replace(args, store, root)
     if command == "remove":
         return _remove(args, store)
+    if command == "release":
+        return _release(args, store, root)
     if command == "reindex":
         return _reindex(store)
     return _search(args, store)

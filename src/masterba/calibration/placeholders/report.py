@@ -11,7 +11,7 @@ from masterba.calibration.placeholders.models import (
 )
 from masterba.calibration.placeholders.xlsx import xlsx_candidates
 from masterba.calibration.profile import CalibrationError
-from masterba.guard import Masker
+from masterba.guard import Masker, scan_file, summary
 from masterba.llm import LLM
 from masterba.models.enums import DocType
 
@@ -25,9 +25,18 @@ KIND_LABELS = {
 
 
 def analyze_template(
-    path: Path, doc_type: DocType, *, llm: LLM | None = None, model: str | None = None
+    path: Path,
+    doc_type: DocType,
+    *,
+    llm: LLM | None = None,
+    model: str | None = None,
+    accept_injection: bool = False,
 ) -> PlaceholderReport:
-    """Candidates and their classes; the file is only read."""
+    """Candidates and their classes; the file is only read.
+
+    Text that reads like instructions to a model (spec 65) is listed in the report, and the model
+    is not asked until a person passes `accept_injection`.
+    """
     suffix = path.suffix.lower()
     if suffix in {".xlsx", ".xlsm", ".xls"}:
         candidates, warnings, _ = xlsx_candidates(path, doc_type)
@@ -46,7 +55,18 @@ def analyze_template(
         classes=classes,
         warnings=warnings,
     )
-    if llm is not None:
+    found = scan_file(path.name, path.read_bytes())
+    if found:
+        report = report.model_copy(update={"injections": [f.describe() for f in found]})
+    if llm is not None and found and not accept_injection:
+        report = report.model_copy(
+            update={
+                "message": "the model was not asked: the template holds text that reads like "
+                f"instructions to a model ({summary(found, 1)}); read it, then run again with "
+                "--accept-injection"
+            }
+        )
+    elif llm is not None:
         outcome = classify_by_model(llm, candidates, classes, doc_type)
         report = report.model_copy(
             update={
@@ -141,7 +161,12 @@ def report_markdown(report: PlaceholderReport) -> str:
             f"| {found.id} | {_cell(found.location)} | {_cell(found.label)} | {signals} "
             f"| {KIND_LABELS[item.kind]} | {_cell(target)} | {_cell(item.reason)} |"
         )
-    for title, entries in (("Warnings", report.warnings), ("Notes", report.notes)):
+    sections = (
+        ("Text that reads like instructions to a model", report.injections),
+        ("Warnings", report.warnings),
+        ("Notes", report.notes),
+    )
+    for title, entries in sections:
         if entries:
             lines += ["", f"## {title}", ""] + [f"- {_cell(e)}" for e in entries]
     return "\n".join(lines) + "\n"

@@ -4,9 +4,10 @@ A pipeline opens one session before `Team.open`. Each writer role gets a block b
 its own input; QA reuses that exact block without a new search (Requirement 9.6).
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
+from masterba.guard.injection import find_injections
 from masterba.knowledge.citations import validate_kb_citations
 from masterba.knowledge.errors import KnowledgeUnavailableError
 from masterba.knowledge.indexer import (
@@ -32,10 +33,23 @@ from masterba.knowledge.retriever import (
     source_of,
 )
 from masterba.knowledge.store import kb_paths, list_sources, read_manifest
-from masterba.models import KbCitation, Passage
+from masterba.models import KbCitation, KbHold, Passage
 from masterba.trace_store import ProjectStore
 
 __all__ = ["KnowledgeSession", "KnowledgeUnavailableError", "open_session"]
+
+
+def withheld(holds: Mapping[str, KbHold | None], passage: Passage) -> bool:
+    """Spec 65 section 3.2: a passage of a source nobody released that holds a finding.
+
+    Every passage of a held file that hides text is withheld: the hidden part may be anywhere.
+    """
+    hold = holds.get(source_of(passage.chunk_ref))
+    if hold is not None and not hold.held:
+        return False
+    if hold is not None and hold.hidden:
+        return True
+    return bool(find_injections(passage.text))
 
 
 @dataclass
@@ -49,16 +63,22 @@ class KnowledgeSession:
     blocks: dict[str, RenderedBlock] = field(default_factory=dict)  # last block per role
     # Active Manifest ids right now; a source removed during the stage drops out of filters.
     active_ids: Callable[[], frozenset[str]] | None = None
+    holds: Mapping[str, KbHold | None] = field(default_factory=dict)  # spec 65, per Source_Id
+    withheld_refs: set[str] = field(default_factory=set)  # passages left out by spec 65
 
     def _search(self, query: str) -> list[Passage]:
         ids = self.indexed & self.active_ids() if self.active_ids else self.indexed
         if not ids:
             return []
         if len(ids) <= MAX_FILTERS:
-            return self.retriever.search(query, STAGE_K, sorted(ids))
-        # Too many ids for one filter: search everything and drop the other sources.
-        found = self.retriever.search(query, MAX_K, None)
-        return [p for p in found if source_of(p.chunk_ref) in ids]
+            found = self.retriever.search(query, STAGE_K, sorted(ids))
+        else:
+            # Too many ids for one filter: search everything and drop the other sources.
+            found = self.retriever.search(query, MAX_K, None)
+            found = [p for p in found if source_of(p.chunk_ref) in ids]
+        kept = [p for p in found if not withheld(self.holds, p)]
+        self.withheld_refs.update(p.chunk_ref for p in found if p not in kept)
+        return kept
 
     def references_for(self, role: str, writer_input: str) -> str:
         """Search once per query segment, fuse, render and remember the block for `role`.
@@ -164,4 +184,5 @@ def open_session(
         chunk_text=chunk_text,
         covers_manifest=covers,
         active_ids=lambda: _active_ids(store),
+        holds={v.source.id: v.source.hold for v in views},
     )

@@ -33,6 +33,7 @@ from masterba.models.entities import (
 )
 from masterba.models.knowledge import (
     KbCitation,
+    KbHold,
     KbManifest,
     KbSource,
     Passage,
@@ -95,6 +96,7 @@ __all__ = [
     "DocumentSection",
     "Document",
     "KbCitation",
+    "KbHold",
     "KbManifest",
     "KbSource",
     "Passage",
