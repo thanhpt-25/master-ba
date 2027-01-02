@@ -62,6 +62,7 @@ from masterba.cli_sandbox import (
 )
 from masterba.cli_template_analyze import add_analyze_parser, dispatch_analyze
 from masterba.cli_template_fields import add_fields_parsers, dispatch_fields, dispatch_fill
+from masterba.cli_template_word import add_word_parser, dispatch_word
 from masterba.cli_trace import add_trace_parser, trace_cli
 from masterba.doctor import init_root, run_checks
 from masterba.llm import DEFAULT_MODEL, LLM, LLMError, make_llm
@@ -89,6 +90,7 @@ from masterba.questions.merge import to_propagate
 from masterba.reference import create_reference_project
 from masterba.rendering import RenderError, markdown_filename, render_bytes, render_markdown
 from masterba.rendering.code_report import code_report_bytes, code_report_filename
+from masterba.rendering.project import docx_bytes
 from masterba.rendering.registers import register_bytes, register_filename
 from masterba.team import ResumeError
 from masterba.trace_store import (
@@ -245,7 +247,10 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--doc", default=None, help="with document: the document id")
     export.add_argument("--version", type=int, default=None, help="with document: default latest")
     export.add_argument(
-        "--format", choices=["xlsx", "md"], default="xlsx", help="with document: default xlsx"
+        "--format",
+        choices=["xlsx", "md", "docx"],
+        default="xlsx",
+        help="with document: default xlsx; docx needs a Word template in the set (spec 60)",
     )
     export.add_argument(
         "--out", type=Path, default=None, help="default: <project>_<name>.xlsx or <DOC>.v<n>.<ext>"
@@ -301,6 +306,7 @@ def _add_template_parsers(commands: Any) -> None:
     add_set_parsers(subs)
     add_analyze_parser(subs)
     add_fields_parsers(subs, _project_id)
+    add_word_parser(subs)
 
 
 def _template_markdown(args: argparse.Namespace, root: Path) -> int:
@@ -334,6 +340,8 @@ def _dispatch_template(args: argparse.Namespace, root: Path, llm_factory: LLMFac
         return dispatch_fields(args, root)
     if command == "fill":
         return dispatch_fill(args, root, llm_factory)
+    if command == "word":
+        return dispatch_word(args, root)
     company, doc_type = args.company, args.doc_type
     if command == "markdown":
         return _template_markdown(args, root)
@@ -667,6 +675,9 @@ def _export_document(args: argparse.Namespace, store: ProjectStore, root: Path) 
         out = args.out or Path(markdown_filename(doc))
         text = render_markdown(store, doc.id, doc.version, templates_root=root / "templates")
         out.write_text(text, encoding="utf-8")
+    elif args.format == "docx":
+        out = args.out or Path(f"{doc.id}.v{doc.version}.docx")
+        out.write_bytes(docx_bytes(store, doc.id, root / "templates", doc.version))
     else:
         out = args.out or Path(f"{doc.id}.v{doc.version}.xlsx")
         out.write_bytes(render_bytes(store, doc.id, root / "templates", doc.version))

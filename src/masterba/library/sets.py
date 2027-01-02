@@ -14,7 +14,14 @@ from masterba.trace_store.git import commit_paths, ensure_ready
 BUNDLED = Path(__file__).resolve().parents[3] / "templates"
 # Files of a set that a clone copies (previews are scratch and stay behind).
 # The customer sample is not copied (spec 30 section 5).
-CLONED_SUFFIXES = (".template.json", ".xlsx", ".calibration.json", ".confirmed", ".md")
+CLONED_SUFFIXES = (
+    ".template.json",
+    ".xlsx",
+    ".calibration.json",
+    ".confirmed",
+    ".md",
+    ".docx",  # spec 60: the set's Word template
+)
 
 
 def set_types(root: Path, set_id: str) -> dict[str, str]:
