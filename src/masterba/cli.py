@@ -39,6 +39,7 @@ from masterba.cli_accounts import (
 from masterba.cli_bench import BENCH_ERRORS, add_bench_parsers, dispatch_bench
 from masterba.cli_guard import add_guard_parsers, dispatch_guard
 from masterba.cli_kb import KB_ERRORS, add_kb_parsers, dispatch_kb
+from masterba.cli_lessons import add_lessons_parsers, dispatch_lessons
 from masterba.cli_library import (
     LIBRARY_ERRORS,
     add_project_parsers,
@@ -219,6 +220,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_dr_parsers(commands)
     _add_question_parsers(commands)
     add_bench_parsers(commands)
+    add_lessons_parsers(commands)
     quality = commands.add_parser("quality", help="quality report of the latest documents")
     quality.add_argument("--project", type=_project_id, required=True)
     quality.add_argument("--out", type=Path, default=None, help="write Markdown here")
@@ -723,6 +725,7 @@ ON_ROOT: dict[str, Handler] = {
     "serve": lambda a, root, _: _serve(a, root),
     "template": _dispatch_template,
     "kb": lambda a, root, _: dispatch_kb(a, root),
+    "lessons": lambda a, root, _: dispatch_lessons(a, root),  # spec 68
     "guard": lambda a, root, _: dispatch_guard(a, root),
     "project": lambda a, root, _: dispatch_project(a, root),
     "init-project": lambda a, root, _: _init_project(a, root),

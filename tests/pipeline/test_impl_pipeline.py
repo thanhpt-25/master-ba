@@ -175,6 +175,7 @@ def test_the_coder_moves_to_the_strong_tier_after_two_failures(chain: ProjectSto
         "advisories": [],
         "carried": [],
         "repeated": [],
+        "fixed": [],
     }
     assert result.stats["SL-02"]["upgraded"] == []
     strong = models.fakes["strong"]

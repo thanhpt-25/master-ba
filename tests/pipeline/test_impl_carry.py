@@ -76,6 +76,7 @@ def test_a_gate_problem_an_earlier_slice_fixed_reaches_the_later_briefs(
     ]
     assert result.stats["SL-02"]["repeated"] == []
     assert result.stats["SL-01"]["carried"] == []
+    assert result.stats["SL-01"]["fixed"] == result.stats["SL-02"]["carried"]  # spec 68
     review = [c.user for c in models.fakes["strong"].calls if "## Slice SL-02:" in c.user]
     assert review and HEADING not in review[0]
 
