@@ -16,6 +16,7 @@ from masterba.calibration.profile import CalibrationError, heuristic_draft, prof
 from masterba.calibration.suggest import suggest_mapping
 from masterba.calibration.validate import advisory_warnings, validate_mapping
 from masterba.llm import LLM
+from masterba.models import TemplateDefinition, TemplateField
 from masterba.models.enums import DocType
 from masterba.models.ids import COMPANY_ID_PATTERN
 from masterba.rendering import InvalidTemplateError, load_template
@@ -113,21 +114,37 @@ def _sample(paths: Paths) -> Path:
     return paths.sample
 
 
+def template_fields_in(paths: Paths) -> list[TemplateField]:
+    """The template fields of the definition on disk (spec 59); none without one."""
+    if not paths.definition.is_file():
+        return []
+    try:
+        data = json.loads(paths.definition.read_text("utf-8"))
+        return list(TemplateDefinition.model_validate(data).template_fields)
+    except (OSError, ValueError) as exc:
+        raise CalibrationError(f"{paths.definition.name}: {exc}") from exc
+
+
+def write_definition(path: Path, definition: TemplateDefinition) -> None:
+    path.write_text(
+        json.dumps(definition.model_dump(mode="json"), sort_keys=True, indent=2, ensure_ascii=False)
+        + "\n",
+        encoding="utf-8",
+    )
+
+
 def _write(
     root: Path, paths: Paths, draft: MappingDraft, company: str, message: str
 ) -> tuple[list[Path], MappingDraft]:
+    fields = template_fields_in(paths)  # spec 59: a new draft keeps the set's template fields
     built = build_template(draft, _sample(paths), company)
     if built.emptied:
         notes = [f"cleared {cell}: it held personal data or a secret" for cell in built.emptied]
         draft = draft.model_copy(
             update={"warnings": list(dict.fromkeys([*draft.warnings, *notes]))}
         )
-    paths.definition.write_text(
-        json.dumps(
-            built.definition.model_dump(mode="json"), sort_keys=True, indent=2, ensure_ascii=False
-        )
-        + "\n",
-        encoding="utf-8",
+    write_definition(
+        paths.definition, built.definition.model_copy(update={"template_fields": fields})
     )
     paths.shell.write_bytes(built.shell)
     paths.calibration.write_text(draft.model_dump_json(indent=2) + "\n", encoding="utf-8")
@@ -204,7 +221,8 @@ def set_column(
         }
     )
     profile = profile_workbook(_sample(paths), doc_type)
-    errors = validate_mapping(changed, profile, doc_type)
+    keys = [f.key for f in template_fields_in(paths)]
+    errors = validate_mapping(changed, profile, doc_type, keys)
     if errors:
         raise CalibrationError("; ".join(errors))
     _, changed = _write(
@@ -225,7 +243,9 @@ def check(root: Path, company: str, doc_type: DocType) -> list[str]:
         problems.append(str(exc))
     draft = load_draft(root, company, doc_type)
     if paths.sample.is_file():  # a clone has no sample; its mapping was checked at the source
-        problems.extend(validate_mapping(draft, profile_workbook(paths.sample, doc_type), doc_type))
+        keys = [f.key for f in template_fields_in(paths)]
+        profile = profile_workbook(paths.sample, doc_type)
+        problems.extend(validate_mapping(draft, profile, doc_type, keys))
     return problems
 
 

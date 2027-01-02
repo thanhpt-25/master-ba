@@ -1,5 +1,7 @@
 """The deterministic gate for a mapping draft (spec 09 section 4) and the heuristic draft."""
 
+from collections.abc import Iterable
+
 from openpyxl.utils import column_index_from_string
 
 from masterba.calibration.heuristic import fields_for
@@ -11,7 +13,7 @@ from masterba.calibration.models import (
     WorkbookProfile,
 )
 from masterba.models.enums import DocType
-from masterba.rendering.bindings import HEADER_SOURCES, LIST_FIELDS
+from masterba.rendering.bindings import HEADER_SOURCES, LIST_FIELDS, template_names
 
 KNOWN_VALUE_MAPS = {"scope", "level"}
 
@@ -52,9 +54,17 @@ def _validate_table(
     return errors
 
 
-def validate_mapping(draft: MappingDraft, profile: WorkbookProfile, doc_type: DocType) -> list[str]:
-    """Problems that stop a draft from being built (empty = accepted)."""
-    fields = fields_for(doc_type)
+def validate_mapping(
+    draft: MappingDraft,
+    profile: WorkbookProfile,
+    doc_type: DocType,
+    template_keys: Iterable[str] = (),
+) -> list[str]:
+    """Problems that stop a draft from being built (empty = accepted).
+
+    A column may map `template:<key>` of the set's template fields (spec 59).
+    """
+    fields = fields_for(doc_type) | template_names(template_keys)
     errors: list[str] = []
     if draft.doc_type is not doc_type:
         errors.append(f"the draft is for {draft.doc_type.value}, not {doc_type.value}")

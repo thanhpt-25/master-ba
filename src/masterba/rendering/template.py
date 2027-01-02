@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from masterba.models import TemplateDefinition
+from masterba.models import TemplateDefinition, TemplateField
 from masterba.models.enums import DocType, TemplateSource
 from masterba.rendering.bindings import (
     RULES_ADAPTER,
@@ -48,7 +48,8 @@ def load_template(json_path: Path) -> ResolvedTemplate:
             f"{json_path.name} does not match doc_type {definition.doc_type}"
         )
     sheet_map = {str(k): str(v) for k, v in definition.sheet_map.items()}
-    validate_bindings(bindings, definition.doc_type, sheet_map)
+    keys = [f.key for f in definition.template_fields]
+    validate_bindings(bindings, definition.doc_type, sheet_map, keys)
     shell_path = json_path.with_name(f"{definition.doc_type.value}.xlsx")
     if not shell_path.exists():
         raise InvalidTemplateError(f"missing workbook shell {shell_path}")
@@ -72,3 +73,22 @@ def resolve_template(templates_root: Path, company_id: str, doc_type: DocType) -
     if not default.exists():
         raise TemplateNotFoundError(f"no template for {doc_type.value} (looked for {default})")
     return load_template(default)
+
+
+def template_fields_of(
+    templates_root: Path, company_id: str, doc_type: DocType
+) -> tuple[TemplateField, ...]:
+    """The template fields a set asks for in documents of this type (spec 59 section 3).
+
+    They belong to the set, confirmed or not: the Markdown template and the fill step use them
+    while a calibrated Excel template waits for its confirmation. A set without its own
+    definition, or one that cannot be read, has none.
+    """
+    if company_id == DEFAULT_COMPANY or Path(company_id).name != company_id:
+        return ()
+    path = _json_path(templates_root / "companies" / company_id, doc_type)
+    try:
+        definition = TemplateDefinition.model_validate(json.loads(path.read_text("utf-8")))
+    except (OSError, ValueError, ValidationError):
+        return ()
+    return tuple(definition.template_fields)

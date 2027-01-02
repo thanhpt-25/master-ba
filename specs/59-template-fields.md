@@ -29,22 +29,25 @@ Non-goals:
 # models/entities.py
 TemplateValueType = Literal["text", "choice", "date", "number"]
 
+
 class TemplateField(FrozenModel):
-    key: str            # ^[a-z][a-z0-9_]{0,40}$, unique in the definition, not an item field
-    label: str          # what the template prints, 1 to 80 characters
+    key: str  # ^[a-z][a-z0-9_]{0,40}$, unique in the definition, not an item field
+    label: str  # what the template prints, 1 to 80 characters
     value_type: TemplateValueType = "text"
     choices: list[str]  # required exactly when value_type is "choice"; no repeats
     required: bool = True
-    hint: str = ""      # what the value is, for the filler
+    hint: str = ""  # what the value is, for the filler
+
 
 class TemplateDefinition(FrozenModel):
     ...
-    template_fields: list[TemplateField] = []   # left out of the JSON while empty
+    template_fields: list[TemplateField] = []  # left out of the JSON while empty
+
 
 # models/payloads.py
 class PayloadItem(FrozenModel):
     ...
-    template_fields: dict[str, str] = {}        # key -> value; left out of every dump while empty
+    template_fields: dict[str, str] = {}  # key -> value; left out of every dump while empty
 ```
 
 Both new members are **left out of every dump while empty** (a wrap serializer). So every document, template definition, model request and recorded transcript written before spec 59 is byte for byte what it was, and `masterba run impl --replay` of spec 53 sees the same requests. The generated JSON schemas show the new optional members.
@@ -78,9 +81,9 @@ Calibrating again (`template calibrate --replace`, `template set`) keeps the set
 The request holds, between tags: `<document_type>`, `<template_fields>` (one JSON object per field), `<items>` (one JSON object per active item: the item without `status`, `kb_citations` and `template_fields`, cut to 1500 characters) and `<current_values>`; the run's confirmed customer facts follow, as in every run (spec 13 section 5). The items' text is data, not instructions.
 
 ```python
-class TemplateValues(FrozenModel):   # the tool input
-    values: list[TemplateValue]       # item, key, value
-    questions: list[TemplateQuestion] # item, key, text: what the customer must say
+class TemplateValues(FrozenModel):  # the tool input
+    values: list[TemplateValue]  # item, key, value
+    questions: list[TemplateQuestion]  # item, key, text: what the customer must say
     notes: list[str]
 ```
 

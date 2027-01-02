@@ -244,6 +244,24 @@ def _check_id_stability(previous: Payload, new: Payload) -> None:
         raise IdStabilityError(f"removed item ids cannot be revived: {revived}")
 
 
+def carry_template_values(previous: Payload, new: Payload) -> Payload:
+    """Spec 59 section 5: an item written again without template values keeps its last ones.
+
+    Writers, patches and propagation build items from their own drafts, which do not carry
+    the values of the set's template fields; this keeps them across every new version.
+    """
+    kept = {i.item_id: i.template_fields for i in payload_items(previous) if i.template_fields}
+    if not kept:
+        return new
+    items = [
+        i.model_copy(update={"template_fields": dict(kept[i.item_id])})
+        if not i.template_fields and i.item_id in kept
+        else i
+        for i in payload_items(new)
+    ]
+    return new.model_copy(update={"items": items})
+
+
 def _validate_new_document(store: ProjectStore, doc: Document, content: Payload) -> list[int]:
     if doc.project_id != store.project_id:
         raise InvalidDocumentError(f"document belongs to {doc.project_id}, not {store.project_id}")
@@ -294,7 +312,9 @@ def add_document(
     """Store a document version; `knowledge` Source_Ids and `links` go into the same commit."""
     versions = _validate_new_document(store, doc, content)
     if versions:
-        _check_id_stability(get_document(store, doc.id, versions[-1])[1], content)
+        previous = get_document(store, doc.id, versions[-1])[1]
+        _check_id_stability(previous, content)
+        content = carry_template_values(previous, content)
     paths: list[Path] = []
     if knowledge or links:
         own = {doc.id, *(item.item_id for item in payload_items(content))}

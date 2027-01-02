@@ -136,6 +136,13 @@
           "title": "Steps",
           "type": "array"
         },
+        "template_fields": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Template Fields",
+          "type": "object"
+        },
         "test_id": {
           "pattern": "^TC-(?:UT|IT|ST|UAT)-\\d{4}$",
           "title": "Test Id",

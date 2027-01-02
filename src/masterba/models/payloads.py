@@ -1,9 +1,11 @@
 """Content payloads, one per document family (specs/01-data-contracts.md section 2.1)."""
 
 import datetime as dt
+import re
 from collections.abc import Sequence
+from typing import Any
 
-from pydantic import Field
+from pydantic import Field, SerializerFunctionWrapHandler, field_validator, model_serializer
 
 from masterba.models.base import FrozenModel
 from masterba.models.enums import (
@@ -22,11 +24,36 @@ from masterba.models.enums import (
 from masterba.models.ids import ItemRef, ReqId, ReqOrItemRef, RunId, TcId
 from masterba.models.knowledge import KbCitation
 
+TEMPLATE_KEY = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
+
+
+TEMPLATE_VALUE_MAX = 2000
+
 
 class PayloadItem(FrozenModel):
     item_id: ItemRef
     status: ItemStatus = ItemStatus.ACTIVE
     kb_citations: list[KbCitation] = Field(default_factory=list)
+    # Spec 59: values of the set's template fields, by key. Left out of every dump while empty,
+    # so documents, prompts and recorded requests written before spec 59 stay the same.
+    template_fields: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("template_fields")
+    @classmethod
+    def _template_values(cls, value: dict[str, str]) -> dict[str, str]:
+        for key, text in value.items():
+            if not TEMPLATE_KEY.match(key):
+                raise ValueError(f"template field key {key!r} is not snake_case")
+            if len(text) > TEMPLATE_VALUE_MAX:
+                raise ValueError(f"template field {key!r} is longer than {TEMPLATE_VALUE_MAX}")
+        return value
+
+    @model_serializer(mode="wrap")
+    def _omit_empty(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if not self.template_fields:
+            data.pop("template_fields", None)
+        return data
 
 
 class BrdItem(PayloadItem):

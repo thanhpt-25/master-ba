@@ -29,6 +29,7 @@ from masterba.models.entities import (
     RequirementItem,
     TeamRun,
     TemplateDefinition,
+    TemplateField,
     TraceLink,
 )
 from masterba.models.knowledge import (
@@ -115,6 +116,7 @@ __all__ = [
     "QuestionDraft",
     "TeamRun",
     "TemplateDefinition",
+    "TemplateField",
     "TestCaseItem",
     "TestExclusion",
     "TestSpecContent",

@@ -4,7 +4,7 @@
 template is loaded, so a malformed template fails there and not in the middle of a render.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Annotated, Literal, cast, get_args
 
 from pydantic import Field, TypeAdapter, field_validator
@@ -73,6 +73,17 @@ LIST_FIELDS: dict[str, frozenset[str]] = {
 CODE_FIELD = "$code"
 VERIFIES_NAME_FIELD = "$verifies_name"
 DETAILS_FIELD = "$details"
+# Spec 59: a column or a Markdown row field `template:<key>` prints a template field's value.
+TEMPLATE_PREFIX = "template:"
+
+
+def template_key(name: str) -> str | None:
+    """The key of a `template:<key>` field name, else None."""
+    return name.removeprefix(TEMPLATE_PREFIX) if name.startswith(TEMPLATE_PREFIX) else None
+
+
+def template_names(keys: Iterable[str]) -> frozenset[str]:
+    return frozenset(f"{TEMPLATE_PREFIX}{k}" for k in keys)
 
 
 def is_design(doc_type: DocType) -> bool:
@@ -185,9 +196,17 @@ def item_class(doc_type: DocType) -> type[PayloadItem]:
     return cast(type[PayloadItem], cls)
 
 
-def validate_bindings(bindings: Bindings, doc_type: DocType, sheet_map: dict[str, str]) -> None:
-    """Fail with `InvalidTemplateError` unless every reference resolves."""
-    fields = item_class(doc_type).model_fields
+def validate_bindings(
+    bindings: Bindings,
+    doc_type: DocType,
+    sheet_map: dict[str, str],
+    template_keys: Iterable[str] = (),
+) -> None:
+    """Fail with `InvalidTemplateError` unless every reference resolves.
+
+    `template_keys` are the set's template fields (spec 59); a column may bind `template:<key>`.
+    """
+    fields = set(item_class(doc_type).model_fields) - {"template_fields"}
     problems: list[str] = []
     for head in bindings.header:
         if head.sheet not in sheet_map:
@@ -198,7 +217,7 @@ def validate_bindings(bindings: Bindings, doc_type: DocType, sheet_map: dict[str
         for key in table.where:
             if key not in fields:
                 problems.append(f"where field {key!r} is not a {doc_type.value} item field")
-        known = set(fields) | derived_fields(doc_type)
+        known = fields | derived_fields(doc_type) | template_names(template_keys)
         problems += _check_columns(table, bindings, known, f"a {doc_type.value} item field")
     allowed_lists = list_sources(doc_type)
     for listed in bindings.lists:

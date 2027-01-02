@@ -10,7 +10,7 @@ from masterba.rendering.md_template import (
     markdown_template_path,
     parse_markdown_template,
 )
-from masterba.rendering.template import DEFAULT_COMPANY
+from masterba.rendering.template import DEFAULT_COMPANY, template_fields_of
 from masterba.trace_store.git import commit_paths, ensure_ready
 
 SET = "set"
@@ -46,7 +46,8 @@ def set_markdown_template(root: Path, set_id: str, doc_type: DocType, data: byte
         text = data.decode("utf-8").replace("\r\n", "\n")
     except UnicodeDecodeError as exc:
         raise CalibrationError("the template is not UTF-8 text") from exc
-    parse_markdown_template(text, doc_type, f"{doc_type.value}.md")
+    keys = [f.key for f in template_fields_of(root / "templates", set_id, doc_type)]
+    parse_markdown_template(text, doc_type, f"{doc_type.value}.md", template_keys=keys)
     ensure_ready(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8", newline="\n")

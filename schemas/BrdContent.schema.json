@@ -36,6 +36,13 @@
           "$ref": "#/$defs/ItemStatus",
           "default": "active"
         },
+        "template_fields": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Template Fields",
+          "type": "object"
+        },
         "title": {
           "minLength": 1,
           "title": "Title",
