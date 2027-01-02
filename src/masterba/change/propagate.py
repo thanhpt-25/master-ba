@@ -244,7 +244,7 @@ def _revise(
         store,
         document.type,
         config.max_rounds_for(document.type),
-        config.team_token_budget,
+        config.token_budget_for(document.type),
         trigger=dr.id,
     )
     attach_facts(team)
@@ -394,7 +394,7 @@ def _reach_conflicts(
         return dr, impact, ()
     config = get_config(store)
     stage = get_document(store, impact.documents[0])[0].type
-    team = Team.open(store, stage, 1, config.team_token_budget, trigger=dr.id)
+    team = Team.open(store, stage, 1, config.token_budget_for(stage), trigger=dr.id)
     try:
         result = find_conflicts(RecordingLLM(llm, team, role="conflicts"), dr, items)
     except Exception as exc:

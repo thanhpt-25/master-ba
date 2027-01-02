@@ -214,6 +214,16 @@ class ProjectConfig(FrozenModel):
         default_factory=dict
     )
     team_token_budget: int | None = Field(default=100_000, ge=1)
+    # Spec 73 section 3: a stage's own budget; the stages not named keep `team_token_budget`.
+    team_token_budget_by_stage: dict[DocType, Annotated[int, Field(ge=1)]] = Field(
+        default_factory=dict
+    )
+    # Spec 73 section 2: the first draft of a Basic or Detail Design is written in parts of
+    # this many upstream items (None: in one answer, and in parts only when that answer is cut).
+    draft_part_size: int | None = Field(default=None, ge=1, le=200)
+    # Spec 73 section 4: "normalised" takes an evidence quote whose quotes, dashes, width,
+    # spaces or line marks differ from the intake, or that is cut with "..." (exact: as before).
+    evidence_match: Literal["exact", "normalised"] = "normalised"
     # Spec 44: an implementation run writes code for every slice, so it has its own budget,
     # and a slice gets this many attempts of the test writer and of the coder.
     impl_token_budget: int | None = Field(default=3_000_000, ge=1)
@@ -288,6 +298,10 @@ class ProjectConfig(FrozenModel):
     def question_budget_for(self, stage: DocType) -> int:
         """The QA question budget of one stage: its own entry, else `qa_question_budget`."""
         return self.qa_question_budget_by_stage.get(stage, self.qa_question_budget)
+
+    def token_budget_for(self, stage: DocType) -> int | None:
+        """The token budget of one stage: its own entry, else `team_token_budget` (spec 73)."""
+        return self.team_token_budget_by_stage.get(stage, self.team_token_budget)
 
     def max_rounds_for(self, stage: DocType) -> int:
         """The round limit of one stage: its own entry, else `team_max_rounds` (spec 11 2.1)."""

@@ -62,7 +62,10 @@ def test_fake_rejects_a_response_of_the_wrong_type() -> None:
         fake.generate(system="s", user="u", output=BrdDraft, tool_name="t")
 
 
-def test_anthropic_request_forces_the_tool_and_sends_the_schema() -> None:
+def test_anthropic_request_forces_the_tool_and_sends_the_schema(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MASTERBA_TOKEN_ESTIMATE", "off")  # spec 73: the stub counts are tiny
     messages = StubMessages(tool_response(DRAFT.model_dump(mode="json")))
     llm = AnthropicLLM("test-model", max_tokens=123, client=stub_client(messages))
     result = llm.generate(system="SYS", user="USER", output=BrdDraft, tool_name="submit_brd")
@@ -178,7 +181,10 @@ def cut_response() -> Any:
     )
 
 
-def test_an_answer_cut_at_max_tokens_is_asked_once_more_with_more_room() -> None:
+def test_an_answer_cut_at_max_tokens_is_asked_once_more_with_more_room(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MASTERBA_TOKEN_ESTIMATE", "off")  # spec 73: the stub counts are tiny
     messages = SequenceMessages(cut_response(), tool_response(DRAFT.model_dump(mode="json")))
     llm = AnthropicLLM("m", max_tokens=1000, client=cast(Any, SimpleNamespace(messages=messages)))
     result = llm.generate(system="s", user="u", output=BrdDraft, tool_name="submit_brd")
@@ -186,7 +192,10 @@ def test_an_answer_cut_at_max_tokens_is_asked_once_more_with_more_room() -> None
     assert (result.input_tokens, result.output_tokens) == (16, 107)  # both calls are charged
 
 
-def test_an_answer_cut_again_says_it_ran_out_of_output_tokens() -> None:
+def test_an_answer_cut_again_says_it_ran_out_of_output_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MASTERBA_TOKEN_ESTIMATE", "off")  # spec 73: the stub counts are tiny
     messages = SequenceMessages(cut_response(), cut_response(), cut_response())
     llm = AnthropicLLM("m", max_tokens=40000, client=cast(Any, SimpleNamespace(messages=messages)))
     with pytest.raises(LLMOutputError, match="ran out of output tokens") as error:

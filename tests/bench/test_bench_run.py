@@ -54,7 +54,14 @@ def test_a_scripted_chain_writes_the_batch(cases: Path, tmp_path: Path) -> None:
     brd = record.stages[0]
     # BRD: the writer and QA, 100 input (20 cached) and 50 output each
     assert brd.tokens == {
-        "m1": {"calls": 2, "input_new": 160, "input_cached": 40, "output": 100, "unusable": 0}
+        "m1": {
+            "calls": 2,
+            "input_new": 160,
+            "input_cached": 40,
+            "output": 100,
+            "unusable": 0,
+            "estimated": 0,
+        }
     }
     assert brd.cost == {"m1": round((160 * 3 + 40 * 0.3 + 100 * 15) / 1e6, 6)}
     assert brd.run_id == "RUN-0001" and brd.rounds == 1

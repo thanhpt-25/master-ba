@@ -192,7 +192,9 @@ def run_brd(
         raise InvalidDocumentError(f"intake is longer than {MAX_INTAKE_CHARS} characters")
     # A resumed run reads the intake it stored before; the given file must match it.
     stored = _store_intake(store, name, text, reuse_intake or resume is not None)
-    language = get_config(store).document_language
+    config = get_config(store)
+    language = config.document_language
+    loose = config.evidence_match == "normalised"  # spec 73 section 4
     checklist = load_checklist(checklist_path(DocType.BRD))
     # Before the team opens: a broken index stops the stage with nothing written (Req. 9.8).
     session = knowledge(store)
@@ -218,7 +220,7 @@ def run_brd(
         ),
         # The intake-citation rule stays; Chunk_Refs only add to it (Requirement 10.8).
         gate=lambda d: [
-            *validate_draft(d, stored, language),
+            *validate_draft(d, stored, language, loose=loose),
             *validate_sections(
                 d.sections, DocType.BRD, language=language, line_count=len(intake_lines(stored))
             ),

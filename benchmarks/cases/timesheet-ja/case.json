@@ -3,5 +3,5 @@
   "title": "タイムシート管理システム: the chain that ran live on 2026-11-03 (77 lines)",
   "intake": "intake.md",
   "language": "ja",
-  "config": {"team_token_budget": 400000}
+  "config": {"team_token_budget": 400000, "team_token_budget_by_stage": {"BASIC_DESIGN": 800000, "DETAIL_DESIGN": 800000}}
 }

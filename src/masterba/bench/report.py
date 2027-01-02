@@ -280,13 +280,15 @@ def _case_lines(s: CaseSummary, currency: str | None) -> list[str]:
     if s.tokens_by_model:
         lines += [
             "",
-            "| Model (mean per run) | Calls | New input | Cached input | Output | Unusable |",
-            "|---|---|---|---|---|---|",
+            "| Model (mean per run) | Calls | New input | Cached input | Output | Unusable | "
+            "Estimated |",
+            "|---|---|---|---|---|---|---|",
         ]
         for model, row in s.tokens_by_model.items():
             lines.append(
                 f"| {model} | {_n(row['calls'])} | {_n(row['input_new'], 0)} | "
-                f"{_n(row['input_cached'], 0)} | {_n(row['output'], 0)} | {_n(row['unusable'])} |"
+                f"{_n(row['input_cached'], 0)} | {_n(row['output'], 0)} | {_n(row['unusable'])} | "
+                f"{_n(row.get('estimated', 0))} |"
             )
     if s.documents:
         lines += [

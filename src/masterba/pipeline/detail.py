@@ -252,6 +252,7 @@ def run_detail_design(
         raise InvalidDocumentError("the Basic Design has no active items to detail")
 
     language = get_config(store).document_language
+    part_size = get_config(store).draft_part_size  # spec 73 section 2
     design_checklist = load_checklist(checklist_path(DocType.DETAIL_DESIGN))
     tests_checklist = load_checklist(checklist_path("unit_tests"))
     session = knowledge(store)  # before the team opens (Requirement 9.8)
@@ -292,6 +293,7 @@ def run_detail_design(
             upstream_sections=basic_sections,
             srs=srs_text,
             patch=team.revision_mode == "patch",
+            part_size=part_size,
         ),
         write_tests=lambda detail, previous, feedback: tests_seen.call(
             detail,

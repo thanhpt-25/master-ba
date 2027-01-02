@@ -34,13 +34,25 @@ class LLMConfigError(LLMError):
 class LLMOutputError(LLMError):
     """The model returned nothing usable or output that does not fit the schema.
 
-    The call still used tokens; they are carried so the run can charge them.
+    The call still used tokens; they are carried so the run can charge them. `cut` says the
+    answer ran out of output tokens (spec 73 section 2: a writer may then write in parts), and
+    `estimated` that a count was estimated because the endpoint did not report it (section 5).
     """
 
-    def __init__(self, message: str, input_tokens: int = 0, output_tokens: int = 0) -> None:
+    def __init__(
+        self,
+        message: str,
+        input_tokens: int = 0,
+        output_tokens: int = 0,
+        *,
+        cut: bool = False,
+        estimated: bool = False,
+    ) -> None:
         super().__init__(message)
         self.input_tokens = input_tokens
         self.output_tokens = output_tokens
+        self.cut = cut
+        self.estimated = estimated
 
 
 @dataclass(frozen=True)
@@ -49,6 +61,7 @@ class LLMResult(Generic[T]):
     input_tokens: int
     output_tokens: int
     cached_tokens: int = 0  # of `input_tokens`, those read from the prompt cache
+    estimated: bool = False  # spec 73 section 5: a count the endpoint did not report
 
 
 class LLM(Protocol):

@@ -15,7 +15,7 @@ from masterba.agents.requirements_analyst import (
     language_problem,
     load_system_prompt,
 )
-from masterba.agents.salvage import salvage_draft, supplement, tidy_prose
+from masterba.agents.salvage import first_draft, salvage_draft, supplement, tidy_prose
 from masterba.agents.sections import DraftSection, sections_view
 from masterba.llm import LLM, LLMResult
 from masterba.llm.base import STABLE_END, mark_stable
@@ -188,15 +188,21 @@ def write_detail(
     upstream_sections: str = "",
     srs: str = "",
     patch: bool = False,
+    part_size: int | None = None,
 ) -> LLMResult[DetailDesignDraft]:
     """One designer call: a first detail design, or a revision with the pending feedback."""
-    user = f"<basic_design>\n{basic_view(basic_items)}\n</basic_design>"
-    if srs:  # acceptance criteria and non-functional constraints (spec 33 section 4)
-        user += f"\n\n<srs>\n{srs}\n</srs>"
-    if upstream_sections:  # the sections of the Basic Design (spec 19 part 2)
-        user += f"\n\n{upstream_sections}"
-    if references:  # the Reference_Block (spec 12); empty keeps the prompt unchanged
-        user += f"\n\n{references}"
+
+    def request(upstream: Sequence[BasicDesignItem]) -> str:
+        text = f"<basic_design>\n{basic_view(upstream)}\n</basic_design>"
+        if srs:  # acceptance criteria and non-functional constraints (spec 33 section 4)
+            text += f"\n\n<srs>\n{srs}\n</srs>"
+        if upstream_sections:  # the sections of the Basic Design (spec 19 part 2)
+            text += f"\n\n{upstream_sections}"
+        if references:  # the Reference_Block (spec 12); empty keeps the prompt unchanged
+            text += f"\n\n{references}"
+        return text
+
+    user = request(basic_items)
     revision = ""
     if previous is not None:
         listing = "\n".join(f"- {f}" for f in feedback)
@@ -218,9 +224,31 @@ def write_detail(
             ),
             lambda p: apply_detail_patch(before, p, doc_id),
         )
-    else:
+    elif previous is not None:
         first = llm.generate(
             system=system, user=user, output=DetailDesignDraft, tool_name=TOOL_NAME
+        )
+    else:  # spec 73 section 2: in parts when asked, or when one answer is cut
+        by_id = {i.item_id: i for i in basic_items}
+        first = first_draft(
+            [i.item_id for i in basic_items],
+            part_size,
+            lambda: llm.generate(
+                system=system, user=user, output=DetailDesignDraft, tool_name=TOOL_NAME
+            ),
+            lambda keys: llm.generate(
+                system=system,
+                user=mark_stable(request([by_id[k] for k in keys])),
+                output=DetailDesignDraft,
+                tool_name=TOOL_NAME,
+            ),
+            lambda draft, keys: llm.generate(
+                system=system,
+                user=_supplement_request(basic_items, draft, list(keys)),
+                output=DetailDesignDraft,
+                tool_name=TOOL_NAME,
+            ),
+            lambda a, b: a.model_copy(update={"items": [*a.items, *b.items]}),
         )
 
     def ask(draft: DetailDesignDraft, missing: list[str]) -> LLMResult[DetailDesignDraft]:

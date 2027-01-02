@@ -137,6 +137,26 @@ def test_a_stage_round_limit_overrides_the_default() -> None:
         )
 
 
+def test_a_stage_may_have_its_own_token_budget() -> None:
+    """Spec 73 section 3."""
+    cfg = ProjectConfig.model_validate(
+        {
+            "project_id": "PRJ-001",
+            "company_id": "default",
+            "team_token_budget": 300_000,
+            "team_token_budget_by_stage": {"BASIC_DESIGN": 600_000},
+        }
+    )
+    assert cfg.token_budget_for(DocType.BASIC_DESIGN) == 600_000
+    assert cfg.token_budget_for(DocType.SRS) == 300_000
+    assert cfg.draft_part_size is None
+    assert cfg.evidence_match == "normalised"
+    with pytest.raises(ValidationError):
+        ProjectConfig.model_validate(
+            {"project_id": "PRJ-001", "company_id": "d", "team_token_budget_by_stage": {"SRS": 0}}
+        )
+
+
 def test_the_qa_question_budget_is_between_5_and_10_and_defaults_to_8() -> None:
     cfg = ProjectConfig.model_validate({"project_id": "PRJ-001", "company_id": "default"})
     assert (cfg.question_budget_for(DocType.BASIC_DESIGN), cfg.qa_scope) == (8, "delta")
