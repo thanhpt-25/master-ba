@@ -69,6 +69,6 @@ The notes of the run are kept in the checkpoint (`ImplProgress.carried`), so a r
 
 ## 8. Acceptance
 
-- [ ] Sections 2 to 5 built, with the tests of section 7.
-- [ ] The full suite, ruff, ruff format and mypy strict pass as on main; coverage stays above the floor.
+- [x] Sections 2 to 5 built, with the tests of section 7.
+- [x] The full suite, ruff, ruff format and mypy strict pass as on main; coverage stays above the floor (2225 passed, 96.99 %).
 - [ ] A run of the reference project with and without the notes (on the owner's word; it costs model calls).
