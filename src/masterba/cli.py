@@ -61,6 +61,7 @@ from masterba.cli_sandbox import (
     stop_cli,
 )
 from masterba.cli_template_analyze import add_analyze_parser, dispatch_analyze
+from masterba.cli_trace import add_trace_parser, trace_cli
 from masterba.doctor import init_root, run_checks
 from masterba.llm import DEFAULT_MODEL, LLM, LLMError, make_llm
 from masterba.models import ProjectConfig
@@ -223,6 +224,7 @@ def build_parser() -> argparse.ArgumentParser:
         )
     add_impl_parser(stages, _project_id)
     add_stop_parser(stages, _project_id)
+    add_trace_parser(stages, _project_id)
     _add_dr_parsers(commands)
     _add_question_parsers(commands)
     add_bench_parsers(commands)
@@ -695,6 +697,8 @@ def _run_stage(
 ) -> int:
     if args.stage == "stop":
         return stop_cli(args, store)
+    if args.stage == "trace":
+        return trace_cli(args, store)
     if args.stage == "impl":
         return run_impl_cli(args, store, llm_factory, templates_root=root / "templates")
     model = args.model or os.environ.get("MASTERBA_MODEL") or DEFAULT_MODEL

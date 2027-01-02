@@ -32,6 +32,7 @@ from masterba.trace_store import (
     list_intakes,
     list_questions,
 )
+from masterba.tracing import read_trace, summarize, timeline
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -237,7 +238,7 @@ def read_run(store: Store, run_id: str) -> dict[str, Any]:
     folder = store.path / "runs" / run_id
     if not (folder / "team-summary.json").exists():
         raise HTTPException(status_code=404, detail="no such run")
-    return {
+    data: dict[str, Any] = {
         name: json.loads((folder / f"{file}.json").read_text("utf-8"))
         for name, file in (
             ("summary", "team-summary"),
@@ -246,6 +247,10 @@ def read_run(store: Store, run_id: str) -> dict[str, Any]:
         )
         if (folder / f"{file}.json").exists()
     }
+    rows = read_trace(folder)  # spec 64
+    if rows:
+        data["trace"] = {"summary": summarize(rows), "timeline": timeline(rows)}
+    return data
 
 
 @router.get("/activity", dependencies=[Viewer])

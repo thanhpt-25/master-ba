@@ -199,8 +199,10 @@ def run_brd(
     team, checkpoint = open_team(store, DocType.BRD, {f"intake/{name}": 1}, resume)
     team.keeps_blocking = keeps_blocking(checklist)
     attach_knowledge(team, session)
-    writer = with_lessons(RecordingLLM(llm, team), store, DocType.BRD, "writer")  # spec 69
-    reviewer = RecordingLLM(qa_llm or llm, team)
+    writer = with_lessons(
+        RecordingLLM(llm, team, role="writer"), store, DocType.BRD, "writer"
+    )  # spec 69
+    reviewer = RecordingLLM(qa_llm or llm, team, role="qa")
     style = StyleFeedback()
 
     draft = run_writer_review(

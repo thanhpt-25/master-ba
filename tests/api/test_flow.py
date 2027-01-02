@@ -147,6 +147,14 @@ def test_the_whole_pipeline_runs_through_the_api_alone(
     detail_run = viewer.get(f"{P}/runs/RUN-0003").json()
     assert {"summary", "tasks", "mailbox"} <= set(detail_run)
     assert detail_run["summary"]["stage"] == "BASIC_DESIGN"
+    # spec 64: the run's calls by role and its timeline
+    run_trace = detail_run["trace"]
+    assert run_trace["summary"]["run"] == "RUN-0003"
+    assert run_trace["summary"]["calls"] == sum(
+        r["calls"] for r in run_trace["summary"]["by_role"].values()
+    )
+    assert {"designer", "tester", "qa"} <= set(run_trace["summary"]["by_role"])
+    assert run_trace["timeline"][0]["kind"] == "open"
 
     subjects = [e["subject"] for e in viewer.get(f"{P}/activity?limit=500").json()]
     assert subjects[-1] == "project(PRJ-001): create"

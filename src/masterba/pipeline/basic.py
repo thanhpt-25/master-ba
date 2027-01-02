@@ -211,12 +211,15 @@ def run_basic_design(
     attach_knowledge(team, session)
     # spec 69: the approved lessons of the stage, in the system prompt of each role
     designer = with_lessons(
-        RecordingLLM(designer_llm, team), store, DocType.BASIC_DESIGN, "designer"
+        RecordingLLM(designer_llm, team, role="designer"), store, DocType.BASIC_DESIGN, "designer"
     )
     tester = with_lessons(
-        RecordingLLM(tester_llm or designer_llm, team), store, DocType.BASIC_DESIGN, "tester"
+        RecordingLLM(tester_llm or designer_llm, team, role="tester"),
+        store,
+        DocType.BASIC_DESIGN,
+        "tester",
     )
-    reviewer = RecordingLLM(qa_llm or designer_llm, team)
+    reviewer = RecordingLLM(qa_llm or designer_llm, team, role="qa")
     srs_text = srs_view(srs_items)
     srs_sections = upstream_sections_block(SRS_DOC_ID, content.sections)
     brd_text = _brd_text(store)
