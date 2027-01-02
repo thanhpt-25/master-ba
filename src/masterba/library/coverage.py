@@ -68,6 +68,10 @@ def kinds(bindings: Bindings) -> list[str]:
         found += [f"field:{c.field}" for c in table.columns if c.field]
     found += [f"list:{listed.source}" for listed in bindings.lists]
     found += [f"section:{s.key.value}" for s in bindings.sections]
+    for item_sheet in bindings.item_sheets:  # spec 61 section 6
+        found += [f"field:{c.field}" for c in item_sheet.cells]
+        if item_sheet.fields is not None:
+            found.append("list:$fields")
     return list(dict.fromkeys(found))
 
 

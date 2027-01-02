@@ -77,6 +77,60 @@ def find_header_row(ws: Worksheet, fields: set[str]) -> tuple[int | None, int]:
     return best[2], best[0]
 
 
+def _merged_at(ws: Worksheet, row: int, column: int) -> Any:
+    for merged in ws.merged_cells.ranges:
+        if merged.min_row <= row <= merged.max_row and merged.min_col <= column <= merged.max_col:
+            return merged
+    return None
+
+
+def _joins(ws: Worksheet, upper: int, lower: int) -> bool:
+    """Whether merges make rows `upper` and `lower` one header (spec 61 section 4).
+
+    Either a label is merged down over both rows, or a label merged across columns has
+    sub-labels under it while the lower row is empty everywhere else (a data row is not).
+    """
+    if upper < 1:
+        return False
+    ranges = list(ws.merged_cells.ranges)
+    if any(m.min_row == upper and m.max_row == lower for m in ranges):
+        return True
+    groups = [m for m in ranges if m.min_row == m.max_row == upper and m.max_col > m.min_col]
+    under = {c for m in groups for c in range(m.min_col, m.max_col + 1)}
+    if not any(_text(ws.cell(row=lower, column=c).value) for c in under):
+        return False
+    columns = min(ws.max_column, PROFILE_COLUMNS)
+    return all(
+        not _text(ws.cell(row=lower, column=c).value)
+        for c in range(1, columns + 1)
+        if c not in under
+    )
+
+
+def header_span(ws: Worksheet, header_row: int) -> tuple[int, int]:
+    """The first and last row of the header found at `header_row` (one or two rows)."""
+    if _joins(ws, header_row, header_row + 1):
+        return header_row, header_row + 1
+    if _joins(ws, header_row - 1, header_row):
+        return header_row - 1, header_row
+    return header_row, header_row
+
+
+def header_label(ws: Worksheet, span: tuple[int, int], column: int) -> str:
+    """A column's label: the lower header row's text, else the merge that covers it."""
+    upper, lower = span
+    for row in (lower, upper) if upper != lower else (lower,):
+        text = _text(ws.cell(row=row, column=column).value)
+        if text:
+            return text
+        merged = _merged_at(ws, row, column)
+        if merged is not None:
+            text = _text(ws.cell(row=merged.min_row, column=merged.min_col).value)
+            if text:
+                return text
+    return ""
+
+
 def _warnings(ws: Worksheet, header_row: int | None, fields: set[str], columns: int) -> list[str]:
     found: list[str] = []
     if ws.sheet_state != "visible":
@@ -92,15 +146,18 @@ def _warnings(ws: Worksheet, header_row: int | None, fields: set[str], columns: 
     if header_row is None:
         return found
     for merged in ws.merged_cells.ranges:
-        if merged.min_row > header_row:
-            found.append(f"merged cells {merged} in the data rows are not supported")
+        # Spec 61 section 3: a merge within one data row is repeated on every row.
+        if merged.min_row > header_row and merged.max_row > merged.min_row:
+            found.append(f"merged cells {merged} over several data rows are not supported")
     last = min(ws.max_row, PROFILE_ROWS + header_row)
     for row in range(header_row + 1, last + 1):
         for column in range(1, columns + 1):
             if ws.cell(row=row, column=column).data_type == "f":
                 found.append(f"formula in {get_column_letter(column)}{row} is not reproduced")
                 break
-    if header_row > 1 and sum(1 for t in row_texts(ws, header_row - 1, columns) if t) >= 3:
+    joined = header_span(ws, header_row)[0] < header_row
+    above = header_row > 1 and sum(1 for t in row_texts(ws, header_row - 1, columns) if t) >= 3
+    if above and not joined:
         found.append("the header may span two rows; only the lower one is used")
     for row in range(header_row + 2, min(ws.max_row, 200) + 1):
         texts = row_texts(ws, row, columns)
@@ -124,6 +181,14 @@ def profile_workbook(path: Path, doc_type: DocType) -> WorkbookProfile:
     for ws in wb.worksheets:
         columns = min(ws.max_column, PROFILE_COLUMNS)
         header_row, recognised = find_header_row(ws, fields)
+        if header_row is not None:  # spec 61 section 4: a two-row header ends on its lower row
+            span = header_span(ws, header_row)
+            header_row = span[1]
+            labels = [header_label(ws, span, c) for c in range(1, columns + 1)]
+            recognised = max(
+                recognised,
+                sum(1 for t in labels if t and (match_field(t, fields) or is_numbering(t))),
+            )
         widths = {
             get_column_letter(c): float(ws.column_dimensions[get_column_letter(c)].width)
             for c in range(1, columns + 1)
@@ -237,9 +302,10 @@ def heuristic_draft(profile: WorkbookProfile, doc_type: DocType, path: Path) -> 
         used: set[str] = set()
         numbering: str | None = None
         columns: list[ColumnMap] = []
+        span = header_span(ws, sheet.header_row)
         for column in range(1, min(sheet.max_col, PROFILE_COLUMNS) + 1):
             letter = get_column_letter(column)
-            text = str(ws.cell(row=sheet.header_row, column=column).value or "").strip()
+            text = header_label(ws, span, column)
             if not text:
                 continue
             if numbering is None and is_numbering(text) and not columns:
