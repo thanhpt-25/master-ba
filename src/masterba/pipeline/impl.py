@@ -69,6 +69,7 @@ from masterba.impl.workspace import (
     workspace_dir,
     workspace_files,
 )
+from masterba.lessons.prompt import project_section
 from masterba.llm import LLMError, LLMOutputError
 from masterba.models import (
     BasicDesignContent,
@@ -824,6 +825,9 @@ def run_impl(
     lines = design_lines(inputs)
     config = get_config(store)
     stack_conventions = conventions(stacks_dir, profile.id) + time_zone_line(store)  # spec 49 3
+    lessons = project_section(store, "CODE", "coder")  # spec 69 section 4
+    if lessons:
+        stack_conventions = f"{stack_conventions}\n\n{lessons}"
     change: ChangePlan | None = None
     if from_dr is not None and resume is None:
         change = _checked_change(store, from_dr)

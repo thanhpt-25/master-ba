@@ -276,6 +276,9 @@ so an unreachable one costs nothing (spec 47 section 3).
    for is noted by key (`impl/carry.py`), and the briefs of the test writer and the coder of the
    later slices list at most `impl_carry_notes` (5) of them; the run report counts per slice the
    notes shown (`carried`) and those that came back (`repeated`).
+   **Lessons** (specs 68 and 69): lessons a person approved from the ledger of all runs
+   (`masterba lessons`) end the system prompt of the writers, designers and testers of their
+   stage, and the stack conventions of the coder (`lessons/prompt.py`).
    **IT and ST run early** (spec 47 section 5): the slices of the first path (sign-in and one screen) come
    first, followed by a smoke case; after that each IT or ST case runs as soon as the slices it needs are
    done. A case that waits for data of a later slice is put off to that slice.

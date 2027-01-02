@@ -21,6 +21,7 @@ from masterba.agents.sections import (
 )
 from masterba.agents.srs_writer import brd_view, draft_view
 from masterba.knowledge import open_session
+from masterba.lessons.prompt import with_lessons
 from masterba.llm import LLM
 from masterba.models import (
     BrdContent,
@@ -156,7 +157,7 @@ def run_srs(
     )
     team.keeps_blocking = keeps_blocking(checklist)
     attach_knowledge(team, session)
-    writer = RecordingLLM(llm, team)
+    writer = with_lessons(RecordingLLM(llm, team), store, DocType.SRS, "writer")  # spec 69
     reviewer = RecordingLLM(qa_llm or llm, team)
     style = StyleFeedback()
 

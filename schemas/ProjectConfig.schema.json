@@ -134,6 +134,11 @@
       "default": 3000000,
       "title": "Impl Token Budget"
     },
+    "lessons": {
+      "default": true,
+      "title": "Lessons",
+      "type": "boolean"
+    },
     "masking_terms": {
       "items": {
         "maxLength": 80,
