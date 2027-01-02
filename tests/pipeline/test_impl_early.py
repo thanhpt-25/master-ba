@@ -190,6 +190,7 @@ def test_a_fix_that_changes_the_cause_and_then_passes(chain: ProjectStore) -> No
     assert result.stats["SL-01"]["advisories"] == []
 
 
+@pytest.mark.usefixtures("count_upgrades")
 def test_a_fix_that_breaks_the_slice_is_undone(chain: ProjectStore) -> None:
     broken = CodeChanges(
         files=[
@@ -302,6 +303,7 @@ def test_the_scout_of_the_test_writer_picks_tests_with_their_helpers(chain: Proj
     assert f'<file path="{spec.path}">' in asked and f'<file path="{helper}">' in asked
 
 
+@pytest.mark.usefixtures("count_upgrades")
 def test_the_early_cases_have_questions_of_their_own(chain: ProjectStore) -> None:
     """RUN-0005 SL-14: the test signed in with the wrong account and nobody was told."""
 

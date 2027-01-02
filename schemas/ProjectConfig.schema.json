@@ -68,6 +68,11 @@
       "title": "Impl Carry Notes",
       "type": "integer"
     },
+    "impl_code_edits": {
+      "default": true,
+      "title": "Impl Code Edits",
+      "type": "boolean"
+    },
     "impl_max_attempts": {
       "default": 4,
       "maximum": 10,
@@ -133,6 +138,11 @@
       ],
       "default": 3000000,
       "title": "Impl Token Budget"
+    },
+    "impl_upgrade_on_change": {
+      "default": true,
+      "title": "Impl Upgrade On Change",
+      "type": "boolean"
     },
     "lessons": {
       "default": true,

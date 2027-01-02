@@ -5,7 +5,7 @@ role can be pinned, and a role that keeps failing on a slice is moved to the str
 """
 
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -44,6 +44,25 @@ ROLE_TIERS: dict[Role, Tier] = {
 }
 # Failed attempts of one role on one slice after which it moves to the strong tier.
 UPGRADE_AFTER = 2
+
+
+def upgrade_due(
+    attempt: int, failures: Sequence[Hashable], *, on_change: bool, upgraded: bool = False
+) -> bool:
+    """Whether attempt `attempt` of a role runs on the strong tier (spec 72 section 3).
+
+    `failures`: what each earlier attempt failed on, the last one last. Without `on_change` a
+    role moves after `UPGRADE_AFTER` failed attempts, as before. With it, a role that already
+    moved stays, and it moves only when its last attempt failed differently from the one before:
+    a failure that stays the same is left to the rules that stop a stalled slice.
+    """
+    if not on_change:
+        return attempt > UPGRADE_AFTER
+    if upgraded:
+        return True
+    if attempt <= UPGRADE_AFTER:
+        return False
+    return len(failures) < 2 or failures[-1] != failures[-2]
 
 
 def _first(env: Mapping[str, str], *names: str) -> str | None:

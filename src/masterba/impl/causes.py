@@ -130,6 +130,7 @@ def cause_lines(failures: Mapping[str, str], limit: int = 3) -> Sequence[str]:
 
 
 __all__ = [
+    "NOT_RUN",
     "Cause",
     "Signature",
     "cause_lines",

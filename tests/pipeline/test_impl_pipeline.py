@@ -148,6 +148,7 @@ def test_a_fake_run_goes_red_then_green_per_slice_and_commits(
         run_impl(chain, models.picker(), happy_sandbox(), stack=NEST)
 
 
+@pytest.mark.usefixtures("count_upgrades")
 def test_the_coder_moves_to_the_strong_tier_after_two_failures(chain: ProjectStore) -> None:
     models = Models(
         strong=[demo_architecture(), code_for(1), OK, OK, OK, OK],
@@ -233,6 +234,7 @@ def test_a_behaviour_already_built_is_confirmed_green_after_two_equal_passes(
     assert result.stats["SL-01"]["red_attempts"] == 2
 
 
+@pytest.mark.usefixtures("count_upgrades")
 def test_an_escalated_run_resumes_after_its_last_green_slice(
     chain: ProjectStore, chain_commits: Callable[[], list[str]]
 ) -> None:

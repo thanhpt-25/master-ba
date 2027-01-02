@@ -101,6 +101,7 @@ def no_gain(chain: ProjectStore) -> tuple[ImplResult, FakeSandbox]:
     return run_impl(chain, team.picker(), sandbox, stack=NEST), sandbox
 
 
+@pytest.mark.usefixtures("count_upgrades")
 def test_two_fixes_without_gain_end_the_step_with_the_best_state(chain: ProjectStore) -> None:
     result, sandbox = no_gain(chain)
     assert result.status is TeamRunStatus.ESCALATED
@@ -112,6 +113,7 @@ def test_two_fixes_without_gain_end_the_step_with_the_best_state(chain: ProjectS
     assert "3 ST case(s), setup" in json.loads(stops)["evidence"]
 
 
+@pytest.mark.usefixtures("count_upgrades")
 def test_a_resume_does_not_start_the_count_again(
     chain: ProjectStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:

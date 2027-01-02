@@ -77,6 +77,10 @@ class Masker:
         """Secrets always; personal data and terms when `pii` is on."""
         return self._replace(text, keep=not self.pii)
 
+    def mask_secrets(self, text: str) -> str:
+        """Secrets only, as a model answer still has them after `unmask_model` (spec 72)."""
+        return self._replace(text, keep=True)
+
     def redact(self, text: str) -> str:
         """Every finding, whatever `pii` says (for anything written to disk)."""
         return self._replace(text, keep=False)
