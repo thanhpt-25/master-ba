@@ -7,7 +7,7 @@ import pytest
 
 from masterba.impl.agents import FileChanges
 from masterba.llm import AnthropicLLM, LLMResult
-from masterba.llm.base import STABLE_END
+from masterba.llm.base import STABLE_END, mark_stable
 
 MARK = {"type": "ephemeral"}
 
@@ -56,3 +56,25 @@ def test_no_mark_without_the_line_or_when_switched_off(monkeypatch: pytest.Monke
     ask(messages, f"a\n{STABLE_END}\nb")
     assert messages.kwargs["system"] == "rules"
     assert messages.kwargs["messages"][0]["content"] == f"a\n{STABLE_END}\nb"
+
+
+def test_a_prompt_that_ends_with_the_line_sends_its_stable_part_only() -> None:
+    # spec 71: the first draft of a writer has nothing after the line; the part it caches is
+    # the same text as the head of the revisions that follow it
+    first, later = Messages(), Messages()
+    ask(first, mark_stable("the intake"))
+    ask(later, mark_stable("the intake", "the previous draft"))
+    assert first.kwargs["messages"][0]["content"] == [
+        {"type": "text", "text": "the intake\n\n", "cache_control": MARK}
+    ]
+    assert later.kwargs["messages"][0]["content"][0] == first.kwargs["messages"][0]["content"][0]
+    assert later.kwargs["messages"][0]["content"][1] == {
+        "type": "text",
+        "text": "the previous draft",
+    }
+
+
+def test_a_prompt_that_is_only_the_line_still_sends_some_text() -> None:
+    messages = Messages()
+    ask(messages, STABLE_END)
+    assert messages.kwargs["messages"][0]["content"] == [{"type": "text", "text": "(nothing more)"}]

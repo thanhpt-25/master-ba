@@ -13,6 +13,7 @@ from pydantic import Field, model_validator
 
 from masterba.agents.sections import DraftSection, sections_view
 from masterba.llm import LLM, LLMResult
+from masterba.llm.base import mark_stable
 from masterba.models.base import FrozenModel
 from masterba.models.enums import DocLanguage, ReqCategory, Scope
 from masterba.models.knowledge import KbCitation
@@ -197,13 +198,15 @@ def write_brd(
     user = f"<intake>\n{number_lines(intake_text)}\n</intake>"
     if references:  # the Reference_Block (spec 12); empty keeps the prompt unchanged
         user += f"\n\n{references}"
+    revision = ""
     if previous is not None:
         listing = "\n".join(f"- {f}" for f in feedback)
-        user += (
-            f"\n\n<previous_draft>\n{brd_draft_view(previous, doc_id)}\n</previous_draft>\n\n"
+        revision = (
+            f"<previous_draft>\n{brd_draft_view(previous, doc_id)}\n</previous_draft>\n\n"
             f"The previous draft was rejected for these reasons:\n{listing}\n"
             "Return a corrected, complete draft."
         )
+    user = mark_stable(user, revision)  # spec 71: the intake and the block stay the same
     return llm.generate(
         system=system_prompt_for(language, system_prompt),
         user=user,

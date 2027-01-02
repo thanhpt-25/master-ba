@@ -18,6 +18,7 @@ from masterba.agents.requirements_analyst import (
 from masterba.agents.salvage import salvage_draft, supplement, tidy_prose
 from masterba.agents.sections import DraftSection, sections_view
 from masterba.llm import LLM, LLMResult
+from masterba.llm.base import STABLE_END, mark_stable
 from masterba.models import BasicDesignContent, BasicDesignItem
 from masterba.models.base import FrozenModel
 from masterba.models.enums import DetailDesignKind, DocLanguage, ItemStatus
@@ -196,16 +197,18 @@ def write_detail(
         user += f"\n\n{upstream_sections}"
     if references:  # the Reference_Block (spec 12); empty keeps the prompt unchanged
         user += f"\n\n{references}"
+    revision = ""
     if previous is not None:
         listing = "\n".join(f"- {f}" for f in feedback)
         ask_for = _PATCH_REVISION if patch else _FULL_REVISION
         shown = detail_view(previous, doc_id)
         if patch:  # spec 43 section 2: only the items the feedback names in full
             shown = maybe_focus(shown, refs_in(feedback, doc_id))
-        user += (
-            f"\n\n<previous_design>\n{shown}\n</previous_design>\n\n"
+        revision = (
+            f"<previous_design>\n{shown}\n</previous_design>\n\n"
             f"The previous detail design was sent back for these reasons:\n{listing}\n{ask_for}"
         )
+    user = mark_stable(user, revision)  # spec 71: the upstream and the block stay the same
     system = system_prompt_for(language, system_prompt)
     if previous is not None and patch:
         before = previous
@@ -247,7 +250,7 @@ def _supplement_request(
     wanted = [i for i in basic_items if i.item_id in set(missing)]
     names = "\n".join(f"- [{i.kind.value}] {i.name}" for i in draft.items)
     return (
-        f"<basic_design>\n{basic_view(wanted)}\n</basic_design>\n\n"
+        f"{STABLE_END}\n\n<basic_design>\n{basic_view(wanted)}\n</basic_design>\n\n"
         f"These Basic Design items are not yet refined by the detail design written so far. "
         f"Return ONLY the detail items that refine them (`refines` must name them); leave "
         f"`answers`, `sections` and `diagrams` empty. Do not repeat items already written:\n{names}"
