@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from masterba.impl.agents import FileChanges
+from masterba.impl.carry import carry_lines
 from masterba.impl.causes import Cause
 from masterba.impl.code_gates import (
     is_test_file,
@@ -418,6 +419,7 @@ def slice_brief(
     `changed`: production files the slice wrote; `retry`: the role saw this slice before.
     """
     lines = slice_view(ctx, item)
+    lines += carry_lines(ctx.carried, item.id, ctx.carry_limit)  # spec 67 section 3
     lines += [STABLE_END, "", "## Workspace files", "", *file_list(ctx), ""]
     full = list(tests)
     if coder:

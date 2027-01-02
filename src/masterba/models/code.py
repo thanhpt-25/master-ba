@@ -187,6 +187,10 @@ class SliceReport(FrozenModel):
     questions: int = 0
     gate_failures: int = 0
     advisories: list[str] = Field(default_factory=list)
+    # Spec 67 section 4: the fix notes of earlier slices shown to this one, and the keys of
+    # those it was stopped for all the same.
+    carried: list[str] = Field(default_factory=list)
+    repeated: list[str] = Field(default_factory=list)
 
 
 class RtmRow(FrozenModel):

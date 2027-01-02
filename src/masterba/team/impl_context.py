@@ -9,6 +9,7 @@ from masterba.agents.qa_reviewer import Checklist
 from masterba.impl.agents import Dispute
 from masterba.impl.architecture import Architecture
 from masterba.impl.budget import TokenLimits
+from masterba.impl.carry import DEFAULT_LINES, CarryNote
 from masterba.impl.design_scope import DesignScope
 from masterba.impl.ledger import RunLedger
 from masterba.impl.readiness import Readiness
@@ -35,6 +36,9 @@ class SliceStats:
     questions: int = 0
     gate_failures: int = 0
     advisories: list[str] = field(default_factory=list)
+    # Spec 67 section 4: the fix notes shown to the slice, and those it was stopped for again.
+    carried: list[str] = field(default_factory=list)
+    repeated: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -45,6 +49,8 @@ class SliceStats:
             "questions": self.questions,
             "gate_failures": self.gate_failures,
             "advisories": list(self.advisories),
+            "carried": list(self.carried),
+            "repeated": list(self.repeated),
         }
 
     def advise(self, lines: Sequence[str]) -> None:
@@ -132,6 +138,10 @@ class ImplContext:
     unbuilt: tuple[Slice, ...] = ()
     # Spec 47 section 5.6: findings of a review by the later slice that has to settle them.
     handed: dict[str, list[str]] = field(default_factory=dict)
+    # Spec 67: what the finished slices of the run had to fix, and the most lines a brief shows
+    # of it (`ProjectConfig.impl_carry_notes`; 0 shows none).
+    carried: list[CarryNote] = field(default_factory=list)
+    carry_limit: int = DEFAULT_LINES
     # Spec 47 section 5.2: the slice a stop left green, before its early cases and review were
     # through: `slice`, its `test_files` and the text `before` it of each file it changed.
     green: dict[str, Any] = field(default_factory=dict)

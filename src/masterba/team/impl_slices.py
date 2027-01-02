@@ -1,6 +1,7 @@
 """The loop over the slices of the plan (spec 44 section 4)."""
 
 from masterba.impl.budget import REDO, average_stop, take_stop
+from masterba.impl.carry import carried_keys
 from masterba.impl.code_gates import hashes, snapshot
 from masterba.impl.estimate import estimate, read_measures
 from masterba.impl.ledger import split_line, token_split
@@ -93,6 +94,13 @@ def _estimate_rest(ctx: ImplContext, done: list[str]) -> str:
     return f"{found['low']} to {found['high']} tokens"
 
 
+def _carry_text(stats: SliceStats) -> str:
+    """Spec 67 section 4: the notes shown to a slice and those that came back."""
+    if not stats.carried:
+        return ""
+    return f", carried {len(stats.carried)}, repeated {len(stats.repeated)}"
+
+
 def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
     """Run every slice not in `done`, in plan order; returns the escalations (empty: all green)."""
     team = ctx.team
@@ -117,6 +125,8 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
         review_task = team.add_task(f"{item.id} review", "reviewer", (code_task,))
         team.begin_round()
         state = _SliceState(before=snapshot(ctx.workspace, workspace_files(ctx.workspace)))
+        stats.carried = carried_keys(ctx.carried, item.id, ctx.carry_limit)  # spec 67 section 4
+        state.shown = frozenset(stats.carried)
         try:
             team.set_status(tests_task, TaskStatus.IN_PROGRESS)
             changed = not _is_redo(ctx, item) or bool(
@@ -174,6 +184,7 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
         done.append(item.id)
         ctx.green = {}
         ctx.handed.pop(item.id, None)
+        ctx.carried += state.found.values()  # spec 67 section 2: a finished slice fixed them
         last_redo = _is_redo(ctx, item) and ctx.change and set(ctx.change.redo) <= set(done)
         if item.id in ctx.architecture.plan.first_path or last_redo:
             ctx.smoke = False  # built now, or a DR may have changed an account or the start data
@@ -185,7 +196,7 @@ def run_slices(ctx: ImplContext, done: list[str]) -> list[str]:
             MessageType.DONE,
             None,
             f"{item.id} green after {stats.green_attempts} coder attempt(s) and "
-            f"{stats.review_rounds} review(s){upgraded}",
+            f"{stats.review_rounds} review(s){upgraded}{_carry_text(stats)}",
         )
         stages = ("redo",) if _is_redo(ctx, item) else ("slices", "early")
         rows = [

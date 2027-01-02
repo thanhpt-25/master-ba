@@ -36,6 +36,7 @@ from masterba.impl.budget import (
     read_limits,
     spent_by_part,
 )
+from masterba.impl.carry import CarryNote, gate_notes, keep_last, review_notes
 from masterba.impl.code_gates import (
     GateReport,
     check_auth_contract,
@@ -167,6 +168,19 @@ class _SliceState:
     # its report
     judged: frozenset[tuple[str, str]] = frozenset()
     report: str = ""
+    # spec 67 section 2: what stopped the slice, one note per key, and the keys its brief showed
+    found: dict[str, CarryNote] = field(default_factory=dict)
+    shown: frozenset[str] = frozenset()
+
+
+def note_fixes(
+    item: Slice, stats: SliceStats, state: _SliceState, notes: Sequence[CarryNote]
+) -> None:
+    """Keep what stopped the slice (spec 67 section 2) and count a shown key that came back."""
+    keep_last(state.found, notes)
+    for note in notes:
+        if note.key in state.shown and note.key not in stats.repeated:
+            stats.repeated.append(note.key)
 
 
 class _Stop(Exception):
@@ -1021,6 +1035,7 @@ def _gates_with_tests(
         return gates, "", False
     stats.gate_failures += 1
     ctx.team.log("code-gates", "\n".join(gates.problems))
+    note_fixes(item, stats, state, gate_notes(item.id, gates.problems))
     if not _only_coverage(gates.problems) or state.test_fixes >= MAX_TEST_FIXES:
         return gates, "", False
     low = {p: ctx.coverage.get(p, 0.0) for p in (x.split(": ", 1)[0] for x in gates.problems)}
@@ -1249,6 +1264,7 @@ def _refactor(
             team.post("reviewer", "team", MessageType.DONE, None, f"{item.id}: no blockers")
             return
         lines = [issue_line(i) for i in settled.blockers]
+        note_fixes(item, stats, state, review_notes(item.id, settled.blockers))
         counts.append(len(lines))
         reason = stalled(counts, round_no > 1 and settled.keys == previous)
         if reason is None and round_no == MAX_REVIEW_ROUNDS:
@@ -1296,6 +1312,8 @@ class ImplProgress(FrozenModel):
     waiting: dict[str, str] = Field(default_factory=dict)
     # Spec 47 section 5.6: review findings by the slice that has to settle them.
     handed: dict[str, list[str]] = Field(default_factory=dict)
+    # Spec 67 section 4: what the finished slices had to fix (`CarryNote.to_json`).
+    carried: list[dict[str, str]] = Field(default_factory=list)
 
 
 def progress_of(
@@ -1320,6 +1338,7 @@ def progress_of(
         green=dict(ctx.green) if ctx else {},
         waiting=dict(ctx.waiting) if ctx else {},
         handed={k: list(v) for k, v in ctx.handed.items()} if ctx else {},
+        carried=[n.to_json() for n in ctx.carried] if ctx else [],
     )
 
 
