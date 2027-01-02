@@ -15,6 +15,7 @@ from masterba.lessons import (
     read_ledger,
     write_ledger,
 )
+from masterba.lessons.batch import batch_rows
 from masterba.lessons.store import LessonError, approve, listing, propose, set_aside
 
 LESSON_ERRORS = (LessonError,)
@@ -43,6 +44,12 @@ def add_lessons_parsers(commands: Any) -> None:
     proposed = subs.add_parser("propose", help="a pending lesson for each new candidate key")
     proposed.add_argument("--min-runs", type=int, default=MIN_RUNS)
     proposed.add_argument("--min-projects", type=int, default=MIN_PROJECTS)
+    proposed.add_argument(
+        "--batch", type=Path, default=None, help="a benchmark batch instead of the work tree"
+    )
+    proposed.add_argument(
+        "--hold-out", action="append", default=[], help="with --batch: a case left out"
+    )
     listed = subs.add_parser("list", help="the lessons, with what happened after an approval")
     listed.add_argument(
         "--status", default=None, choices=["pending", "approved", "rejected", "retired"]
@@ -65,7 +72,12 @@ def dispatch_lessons(args: argparse.Namespace, root: Path) -> int:
         _emit({"ledger": str(path), "rows": len(rows), "runs": len(runs)})
         return 0
     if command == "propose":
-        added = propose(root, min_runs=args.min_runs, min_projects=args.min_projects)
+        if args.hold_out and args.batch is None:
+            raise LessonError("--hold-out needs --batch")
+        from_batch = batch_rows(args.batch, args.hold_out) if args.batch is not None else None
+        added = propose(
+            root, rows=from_batch, min_runs=args.min_runs, min_projects=args.min_projects
+        )
         _emit({"proposed": [x.model_dump(mode="json") for x in added]})
         return 0
     if command == "list":

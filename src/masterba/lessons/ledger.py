@@ -58,7 +58,7 @@ def _load(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _document_rows(project: str, run_dir: Path) -> list[LedgerRow]:
+def document_rows(project: str, run_dir: Path) -> list[LedgerRow]:
     """Rows of one document stage run: its QA issues and its gate messages (section 2)."""
     summary = _load(run_dir / "team-summary.json")
     stage = str(summary.get("stage", ""))
@@ -124,7 +124,7 @@ def _code_rows(project: str, report: CodeReport) -> list[LedgerRow]:
     return rows
 
 
-def _masked(rows: Iterable[LedgerRow]) -> Iterator[LedgerRow]:
+def masked(rows: Iterable[LedgerRow]) -> Iterator[LedgerRow]:
     masker = Masker()
     for row in rows:
         key = masker.redact(row.key)
@@ -137,7 +137,7 @@ def project_rows(project_dir: Path) -> list[LedgerRow]:
     rows: list[LedgerRow] = []
     for run_dir in sorted(p for p in (project_dir / "runs").glob("RUN-*") if _RUN.match(p.name)):
         try:
-            rows += _document_rows(project, run_dir)
+            rows += document_rows(project, run_dir)
         except (OSError, ValueError, TypeError, AttributeError):
             continue
     for path in sorted((project_dir / "code" / "reports").glob("RUN-*.json")):
@@ -146,7 +146,7 @@ def project_rows(project_dir: Path) -> list[LedgerRow]:
         except (OSError, ValueError):
             continue
         rows += _code_rows(project, report)
-    return list(_masked(rows))
+    return list(masked(rows))
 
 
 def stage_runs(root: Path) -> set[tuple[str, str, str]]:
@@ -196,7 +196,9 @@ __all__ = [
     "LEDGER",
     "LedgerRow",
     "build_ledger",
+    "document_rows",
     "gate_message_key",
+    "masked",
     "project_rows",
     "read_ledger",
     "stage_runs",

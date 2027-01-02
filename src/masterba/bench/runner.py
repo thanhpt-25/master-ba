@@ -5,6 +5,7 @@ as its stage ends `done`, and the first stage that does not end `done` ends the 
 """
 
 import datetime as dt
+import hashlib
 import json
 import re
 import shutil
@@ -34,6 +35,8 @@ from masterba.bench.record import (
 )
 from masterba.bench.tally import Tally, TallyLLM, cost, since
 from masterba.doctor import init_root
+from masterba.lessons.ledger import document_rows, masked
+from masterba.lessons.store import LESSONS, load_lessons
 from masterba.llm.base import LLM
 from masterba.models.enums import ReviewStage
 from masterba.pipeline import (
@@ -136,6 +139,28 @@ def mailbox_counts(run_dir: Path) -> tuple[int, dict[str, int]]:
     return gate, dict(sorted(rules.items()))
 
 
+def sha256_of(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def first_round_keys(run_dir: Path) -> dict[str, list[str]]:
+    """The ledger keys of a run's first round, by role (spec 70 section 2)."""
+    if not (run_dir / "mailbox.json").is_file():
+        return {}
+    out: dict[str, list[str]] = {}
+    for row in masked(document_rows("bench", run_dir)):
+        if row.first_round == 1:
+            out.setdefault(row.role, []).append(row.key)
+    return {role: sorted(set(keys)) for role, keys in sorted(out.items())}
+
+
+def applied_lessons(root: Path) -> list[str]:
+    """The approved lessons in a scratch work tree, `STAGE role key` (spec 70 section 2)."""
+    return sorted(
+        f"{x.stage} {x.role} {x.key}" for x in load_lessons(root) if x.status == "approved"
+    )
+
+
 def document_figures(store: ProjectStore) -> list[DocumentFigures]:
     out: list[DocumentFigures] = []
     for doc, content in sorted(latest_documents(store), key=lambda dc: dc[0].id):
@@ -221,6 +246,7 @@ def _stage_record(
             seconds=seconds,
         )
     gate, rules = mailbox_counts(store.path / "runs" / result.run_id)
+    first = first_round_keys(store.path / "runs" / result.run_id)
     return StageRecord(
         stage=stage.value,
         status=status,
@@ -231,6 +257,7 @@ def _stage_record(
         escalations=list(result.escalations),
         gate_errors=gate,
         qa_rules=rules,
+        first_round=first,
         customer_questions=len(result.question_ids),
         tokens_used=result.tokens_used,
         tokens=spent,
@@ -302,6 +329,7 @@ def run_batch(
     transcripts: bool = False,
     work: Path | None = None,
     keep_work: bool = False,
+    lessons: Path | None = None,
     clock: Clock = _now,
     timer: Timer = time.monotonic,
     log: Callable[[dict[str, Any]], None] = lambda _: None,
@@ -322,6 +350,7 @@ def run_batch(
             "cases": [c.id for c in cases],
             "repeat": repeat,
             "currency": prices.currency if prices and not prices.empty else None,
+            "lessons_sha256": sha256_of(lessons) if lessons is not None else None,
         },
     )
     scratch = work or Path(tempfile.mkdtemp(prefix="masterba-bench-"))
@@ -331,7 +360,7 @@ def run_batch(
             for n in range(1, repeat + 1):
                 root = scratch / f"{case.id}-run-{n}"
                 record = _one_run(case, n, root, factory, models, out, prices, transcripts,
-                                  clock, timer)  # fmt: skip
+                                  clock, timer, lessons)  # fmt: skip
                 records.append(record)
                 log({"case": case.id, "run": n, "result": record.result,
                      "tokens": sum(s.tokens_used for s in record.stages),
@@ -355,8 +384,12 @@ def _one_run(
     transcripts: bool,
     clock: Clock,
     timer: Timer,
+    lessons: Path | None = None,
 ) -> RunRecord:
     prepare_work_tree(root)
+    if lessons is not None:  # spec 70 section 3: the runs' prompts get these lessons
+        (root / LESSONS).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(lessons, root / LESSONS)
     tally = Tally()
     llms = tallied(factory, tally, models)
     started, t0 = clock(), timer()
@@ -373,6 +406,7 @@ def _one_run(
         documents=outcome.documents,
         intake_lines_uncovered=outcome.uncovered,
         currency=prices.currency if prices and not prices.empty else None,
+        lessons=applied_lessons(root),
     )
     folder = out / case.id / f"run-{n}"
     write_json(folder / RECORD, record.model_dump(mode="json"))

@@ -48,6 +48,12 @@ def add_bench_parsers(commands: Any) -> None:
     )
     run.add_argument("--work", type=Path, default=None, help="scratch folder of the work trees")
     run.add_argument("--keep-work", action="store_true", help="keep the scratch work trees")
+    run.add_argument(
+        "--lessons",
+        type=Path,
+        default=None,
+        help="a lessons.json whose approved lessons the runs' prompts get (spec 70)",
+    )
 
     report = subs.add_parser("report", help="Markdown report of a batch; no model call")
     report.add_argument("batch", type=Path)
@@ -85,6 +91,7 @@ def _run(args: argparse.Namespace, llm_factory: Callable[[str], LLM]) -> int:
         transcripts=args.transcripts,
         work=args.work,
         keep_work=args.keep_work,
+        lessons=args.lessons,
         log=_emit,
     )
     done = sum(1 for r in records if r.done)

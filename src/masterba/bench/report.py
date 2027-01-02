@@ -10,6 +10,7 @@ from pathlib import Path
 from statistics import mean
 from typing import Any
 
+from masterba.bench.lessons_compare import lessons_markdown
 from masterba.bench.record import (
     BATCH,
     CRITERIA,
@@ -33,6 +34,8 @@ class Thresholds:
     avg_score: float = 3.5
     missing_sections: int = 0
     done_rate: float = 0.8
+    # Spec 70 section 5: the share the first-round keys with a lesson must fall by.
+    lesson_drop: float = 0.3
 
     @classmethod
     def read(cls, path: Path | None) -> "Thresholds":
@@ -340,7 +343,20 @@ def compare_markdown(batch: Batch, other: Batch, thresholds: Thresholds) -> str:
             lines.append(
                 f"| {case} | {name} | {_n(x, digits)} | {_n(y, digits)} | {_delta(x, y, digits)} |"
             )
-    return "\n".join(lines) + "\n"
+    section = lessons_markdown(
+        {c: [r.record for r in runs] for c, runs in other.cases.items()},
+        {c: [r.record for r in runs] for c, runs in batch.cases.items()},
+        tokens=(_overall(before, "tokens"), _overall(now, "tokens")),
+        score=(_overall(before, "score_avg"), _overall(now, "score_avg")),
+        lesson_drop=thresholds.lesson_drop,
+    )
+    return "\n".join(lines) + "\n" + (f"\n{section}" if section else "")
+
+
+def _overall(summaries: dict[str, CaseSummary], name: str) -> float | None:
+    values = [getattr(s, name) for s in summaries.values()]
+    found = [float(v) for v in values if v is not None]
+    return round(mean(found), 2) if found else None
 
 
 __all__ = [

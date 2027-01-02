@@ -66,3 +66,16 @@ def test_propose_list_approve_reject_retire(root: Path, capsys: pytest.CaptureFi
     assert cli("retire", "L-0002")["lesson"]
     assert main(["--root", str(root), "lessons", "approve", "L-0002"]) == 1
     assert "not pending" in capsys.readouterr().err
+
+
+def test_propose_from_a_batch_and_hold_out_needs_a_batch(
+    root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from lessons.test_lessons_batch import write_batch
+
+    batch = write_batch(tmp_path / "A", {"case-a": 2, "case-b": 1})
+    assert main(["--root", str(root), "lessons", "propose", "--batch", str(batch)]) == 0
+    proposed = json.loads(capsys.readouterr().out)["proposed"]
+    assert {x["key"] for x in proposed} == {"qa: SRS-02", "gate: item <value> has no trace"}
+    assert main(["--root", str(root), "lessons", "propose", "--hold-out", "case-a"]) == 1
+    assert "needs --batch" in capsys.readouterr().err

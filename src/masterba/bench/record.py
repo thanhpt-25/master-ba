@@ -30,6 +30,8 @@ class StageRecord(FrozenModel):
     escalations: list[str] = Field(default_factory=list)
     gate_errors: int = 0
     qa_rules: dict[str, int] = Field(default_factory=dict)
+    # Spec 70 section 2: the ledger keys raised in the stage's first round, by role.
+    first_round: dict[str, list[str]] = Field(default_factory=dict)
     customer_questions: int = 0
     tokens_used: int = 0
     tokens: dict[str, dict[str, int]] = Field(default_factory=dict)
@@ -61,6 +63,8 @@ class RunRecord(FrozenModel):
     documents: list[DocumentFigures] = Field(default_factory=list)
     intake_lines_uncovered: list[int] = Field(default_factory=list)
     currency: str | None = None
+    # Spec 70 section 2: the approved lessons the run's prompts had, `STAGE role key`.
+    lessons: list[str] = Field(default_factory=list)
 
     @property
     def done(self) -> bool:
