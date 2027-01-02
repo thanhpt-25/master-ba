@@ -157,8 +157,10 @@ def run_srs(
     )
     team.keeps_blocking = keeps_blocking(checklist)
     attach_knowledge(team, session)
-    writer = with_lessons(RecordingLLM(llm, team), store, DocType.SRS, "writer")  # spec 69
-    reviewer = RecordingLLM(qa_llm or llm, team)
+    writer = with_lessons(
+        RecordingLLM(llm, team, role="writer"), store, DocType.SRS, "writer"
+    )  # spec 69
+    reviewer = RecordingLLM(qa_llm or llm, team, role="qa")
     style = StyleFeedback()
 
     draft = run_writer_review(

@@ -5,8 +5,54 @@ import { STAGE_NAMES } from "./questions.js";
 
 const stageName = (stage) => t(STAGE_NAMES[stage] ?? stage);
 
+const tokenText = (row) => {
+  const newIn = row.input_new ?? 0;
+  const cached = row.input_cached ?? 0;
+  const out = row.output ?? 0;
+  return `${newIn + cached + out} (${newIn} / ${cached} / ${out})`;
+};
+
+// Spec 64: the calls of a run by role, and each call and round in time order.
+export function traceRoleRows(trace) {
+  return Object.entries(trace?.summary?.by_role ?? {}).map(([role, row]) => [role, row.calls, row.refused, tokenText(row), `${Number(row.seconds ?? 0).toFixed(1)}s`]);
+}
+
+export function traceTimelineRows(trace) {
+  return (trace?.timeline ?? [])
+    .filter((e) => ["call", "round", "gate", "review", "refused", "finish"].includes(e.kind))
+    .map((e) => {
+      const at = `+${Number(e.offset ?? 0).toFixed(1)}s`;
+      if (e.kind === "call") {
+        const where = [e.tool ?? e.step ?? "", e.slice && e.slice !== "-" ? e.slice : ""].filter(Boolean).join(" ");
+        return [at, e.round ?? (e.attempt ? `#${e.attempt}` : ""), e.role ?? "", where, e.model || "-", tokenText(e), e.result ?? ""];
+      }
+      const text = {
+        round: () => t("Round {n} started", { n: e.round }),
+        gate: () => (e.errors ? t("Gate of {role}: {n} error(s)", { role: e.role, n: e.errors }) : t("Gate of {role} passed", { role: e.role })),
+        review: () => t("QA on {artifact}: {n} blocking", { artifact: e.artifact, n: e.blocking }),
+        refused: () => `${e.role}: ${e.result}`,
+        finish: () => t("Run ended {status}", { status: e.status }),
+      }[e.kind]();
+      return [at, "", "", text, "", "", ""];
+    });
+}
+
+function traceSection(trace) {
+  if (!trace) return null;
+  const s = trace.summary;
+  return h(
+    "div",
+    {},
+    h("h4", {}, t("Model calls")),
+    h("p", { class: "muted" }, t("{calls} call(s), {refused} not accepted, {seconds}s in calls. Tokens: new / cached / output.", { calls: s.calls, refused: s.refused, seconds: Number(s.seconds_in_calls ?? 0).toFixed(1) })),
+    table([t("Role"), t("Calls"), t("Not accepted"), t("Tokens"), t("Duration")], traceRoleRows(trace), t("Model calls"), { dense: true }),
+    h("h4", {}, t("Timeline")),
+    table([t("Time"), t("Round"), t("Role"), t("What"), t("Model"), t("Tokens"), t("Result")], traceTimelineRows(trace), t("Timeline"), { dense: true, stickyFirst: true }),
+  );
+}
+
 function runDetail(data) {
-  const { summary, tasks = [], mailbox = [] } = data;
+  const { summary, tasks = [], mailbox = [], trace } = data;
   return h(
     "section",
     { class: "panel" },
@@ -19,6 +65,7 @@ function runDetail(data) {
     mailbox.length
       ? table([t("Round"), t("From"), t("To"), t("Type"), t("About"), t("Message")], mailbox.map((m) => [m.round, m.sender, m.to, m.type, m.ref ? h("code", {}, m.ref) : "", m.body]), t("Mailbox"))
       : empty(t("No messages: the team agreed without discussion.")),
+    traceSection(trace),
   );
 }
 

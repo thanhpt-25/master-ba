@@ -248,7 +248,8 @@ def _revise(
         trigger=dr.id,
     )
     attach_facts(team)
-    writer, reviewer = RecordingLLM(llm, team), RecordingLLM(qa_llm or llm, team)
+    writer = RecordingLLM(llm, team, role="reviser")
+    reviewer = RecordingLLM(qa_llm or llm, team, role="qa")
     focus = _focus(dr, impact, doc_id)
     upstream = [*upstream, *conflict_lines(against)]
     asked = False
@@ -395,7 +396,7 @@ def _reach_conflicts(
     stage = get_document(store, impact.documents[0])[0].type
     team = Team.open(store, stage, 1, config.team_token_budget, trigger=dr.id)
     try:
-        result = find_conflicts(RecordingLLM(llm, team), dr, items)
+        result = find_conflicts(RecordingLLM(llm, team, role="conflicts"), dr, items)
     except Exception as exc:
         if isinstance(exc, LLMOutputError):
             team.charge(exc.input_tokens + exc.output_tokens)

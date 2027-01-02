@@ -9,12 +9,13 @@ import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from masterba.impl.stops import StopClass
 from masterba.llm import LLM, LLMError, LLMOutputError, LLMResult
 from masterba.llm.base import T
 from masterba.models import CallTotals
+from masterba.tracing import RunTrace, now
 
 CALLS = "calls.jsonl"
 STOPS = "stops.jsonl"
@@ -74,6 +75,7 @@ class RunLedger:
         seconds: float,
         to: Outcome,
         cached: int = 0,
+        at: str | None = None,
     ) -> None:
         row = {
             "stage": self.stage,
@@ -93,6 +95,20 @@ class RunLedger:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         with (self.run_dir / CALLS).open("a", encoding="utf-8") as out:
             out.write(_line(row))
+        # Spec 64: the same call in the run's trace, with its time and no cause text.
+        RunTrace(self.run_dir).call(
+            role=role,
+            model=model,
+            at=at or now(),
+            seconds=seconds,
+            tokens=tokens,
+            cached=cached,
+            chars=chars,
+            result=to,
+            step=self.stage,
+            slice=self.slice_id,
+            attempt=row["attempt"],
+        )
 
     def refused(self, role: str, to: Outcome = "gate failed") -> None:
         """A gate or a test step refused the last answer of this role, or it asked for files."""
@@ -104,6 +120,7 @@ class RunLedger:
                 row["result"] = to
                 text = "".join(_line(r) for r in rows)
                 (self.run_dir / CALLS).write_text(text, encoding="utf-8")
+                RunTrace(self.run_dir).add("refused", {"role": role, "result": to})
                 return
 
     def stopped(self, kind: StopClass, evidence: str, text: str) -> None:
@@ -130,14 +147,15 @@ class _Measured:
     ledger: RunLedger
     role: str
     model: str
+    traced: ClassVar[bool] = True  # spec 64: a recorder around it writes no second trace line
 
     def generate(self, *, system: str, user: str, output: type[T], tool_name: str) -> LLMResult[T]:
         chars = len(system) + len(user)
-        start = time.monotonic()
+        at, start = now(), time.monotonic()
 
         def add(tokens: tuple[int, int], to: Outcome, cached: int = 0) -> None:
             seconds = time.monotonic() - start
-            self.ledger.add(self.role, self.model, chars, tokens, seconds, to, cached)
+            self.ledger.add(self.role, self.model, chars, tokens, seconds, to, cached, at)
 
         try:
             result = self.inner.generate(

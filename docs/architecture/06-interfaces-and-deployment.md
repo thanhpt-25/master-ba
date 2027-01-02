@@ -181,7 +181,7 @@ needing attention), `#/admin-projects`, `#/audit` (filters, paging, CSV) and the
 | Stage runs | `POST /projects/{pid}/stages/{stage}/run` (returns `202` and a job), `GET /projects/{pid}/jobs`, `GET /jobs/{job_id}` |
 | Implementation (spec 44) | `GET/PUT /projects/{pid}/code/stack`, `POST /projects/{pid}/stages/impl/run` (a job; `503` with the reason when Docker cannot be reached), `GET /projects/{pid}/code/runs`, `code/changes` (propagated DRs not yet in the code), `code/decisions` (what the decision agent settled), `code/tree`, `code/file?path=`, `code/slice-diff?run=&slice=`, `code/domain-model`, `code/report`, `code/report.xlsx`, `code/zip`; the project tab 実装 reads them |
 | Documents | `GET /projects/{pid}/documents`, `.../documents/{doc_id}`, `.../documents/{doc_id}/preview` (the default workbook layout as JSON, spec 19 section 14), `.../documents/{doc_id}/xlsx`, `.../documents/{doc_id}/markdown`, `.../documents/{doc_id}/diff`, `.../registers/{changes\|questions}.xlsx` |
-| Runs and activity | `GET /projects/{pid}/runs`, `.../runs/{run_id}`, `.../activity` |
+| Runs and activity | `GET /projects/{pid}/runs`, `.../runs/{run_id}` (with `trace`, spec 64, when the run has one), `.../activity` |
 | Trace | `GET /projects/{pid}/requirements`, `.../rtm/{req_id}`, `.../links`, `.../impact` |
 | Questions | `GET /projects/{pid}/questions[?status=]`, `.../questions/{qid}`, `POST .../answer`, `POST .../withdraw` |
 | Phase reviews | `GET /projects/{pid}/reviews`, `POST /projects/{pid}/stages/{stage}/approve`, `POST /projects/{pid}/stages/{stage}/reject` (a background job) |

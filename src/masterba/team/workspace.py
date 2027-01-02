@@ -7,6 +7,7 @@ mailbox are committed once at the end; ``transcripts/`` stays local.
 import itertools
 import json
 import re
+import time
 from collections.abc import Callable, Collection, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -18,8 +19,9 @@ from pydantic import BaseModel
 from masterba.agents.delta import delta_view, item_lines
 from masterba.agents.qa_reviewer import QaIssue, QaReview
 from masterba.guard import Masker, masker_for
-from masterba.llm import LLM, LLMOutputError, LLMResult
+from masterba.llm import LLM, LLMError, LLMOutputError, LLMResult
 from masterba.llm.base import T
+from masterba.llm.naming import model_name
 from masterba.models import QuestionDraft, TeamRun
 from masterba.models.enums import QuestionOrigin, RunStage, TeamRunStatus
 from masterba.team.models import (
@@ -31,6 +33,7 @@ from masterba.team.models import (
 )
 from masterba.trace_store import NotFoundError, ProjectStore, get_config
 from masterba.trace_store.git import commit_paths
+from masterba.tracing import TRACE, RunTrace, now
 
 # A job runner (the dashboard) sets this to receive one-line progress messages.
 PROGRESS: ContextVar[Callable[[str], None] | None] = ContextVar("masterba_progress", default=None)
@@ -109,9 +112,13 @@ class Stall:
     gate_errors: dict[str, list[int]] = field(default_factory=dict)
     blockers: dict[str, list[int]] = field(default_factory=dict)
     last_cost: dict[str, int] = field(default_factory=dict)
+    # Spec 64: where a gate result and a review count are written in the run's trace.
+    note: Callable[[str, dict[str, Any]], None] | None = field(default=None, repr=False)
 
     def gate(self, role: str, errors: int) -> str | None:
         """Record a draft's gate result (0 errors = passed); a reason when the gate stalls."""
+        if self.note is not None:
+            self.note("gate", {"role": role, "errors": errors})
         if errors == 0:
             self.gate_errors.pop(role, None)
             return None
@@ -130,6 +137,8 @@ class Stall:
         `Team.settle` keeps later blockers within the first review's set, so the count can only
         stay level by swapping blockers: the identical-set rule of spec 16 does not see that.
         """
+        if self.note is not None:
+            self.note("review", {"artifact": artifact, "blocking": blocking})
         counts = [*self.blockers.get(artifact, []), blocking][-QA_STALL_REVIEWS:]
         self.blockers[artifact] = counts
         rising = all(x <= y for x, y in itertools.pairwise(counts))
@@ -201,6 +210,26 @@ class Team:
     masker: Masker = field(default_factory=Masker)
     stall: Stall = field(default_factory=Stall)
 
+    def __post_init__(self) -> None:
+        self.stall.note = self.trace.add
+
+    @property
+    def trace(self) -> RunTrace:
+        """The run's `trace.jsonl` (spec 64)."""
+        return RunTrace(self.run_dir)
+
+    def _opened(self) -> None:
+        self.trace.add(
+            "open",
+            {
+                "run": self.run_id,
+                "project": self.store.project_id,
+                "stage": self.stage.value,
+                "trigger": self.trigger,
+                "resumed": self.resumed,
+            },
+        )
+
     @classmethod
     def open(
         cls,
@@ -217,6 +246,7 @@ class Team:
         team.masker = project_masker(store)
         team.transcripts_dir.mkdir(parents=True)
         (team.run_dir / ".gitignore").write_text(_RUN_GITIGNORE, encoding="utf-8")
+        team._opened()
         return team
 
     @classmethod
@@ -285,6 +315,7 @@ class Team:
         team.transcripts_dir.mkdir(parents=True, exist_ok=True)
         team.log_count = len(list(team.transcripts_dir.iterdir()))
         (run_dir / ".gitignore").write_text(_RUN_GITIGNORE, encoding="utf-8")
+        team._opened()
         return team, checkpoint
 
     @property
@@ -302,6 +333,7 @@ class Team:
 
     def begin_round(self) -> int:
         self.rounds += 1
+        self.trace.add("round", {"round": self.rounds})
         self.emit(f"{self.run_id} {self.stage.value}: round {self.rounds} started")
         return self.rounds
 
@@ -572,10 +604,15 @@ class Team:
             "team-tasks.json": [t.model_dump(mode="json") for t in self.tasks],
             "mailbox.json": [m.model_dump(mode="json") for m in self.messages],
         }
+        self.trace.add(
+            "finish", {"status": status.value, "rounds": self.rounds, "tokens": self.tokens_used}
+        )
         paths = [self.run_dir / ".gitignore"]
         for name, data in files.items():
             _dump(self.run_dir / name, data)
             paths.append(self.run_dir / name)
+        if (self.run_dir / TRACE).is_file():
+            paths.append(self.run_dir / TRACE)  # spec 64: committed with the run record
         suffix = " (resumed)" if self.resumed else ""
         commit_paths(
             self.store.root,
@@ -595,8 +632,42 @@ class RecordingLLM:
     # Spec 17 section 6: an answer that could not be read is marked, so a replay gives it back
     # as unreadable. The implementation loop marks it itself (with the role) and turns this off.
     mark_unusable: bool = True
+    # Spec 64: the role the trace names; the tool name when none is given.
+    role: str = ""
 
     def generate(self, *, system: str, user: str, output: type[T], tool_name: str) -> LLMResult[T]:
+        # Spec 64: a model measured by a `RunLedger` is traced there, not twice.
+        if getattr(self.inner, "traced", False):
+            return self._generate(system=system, user=user, output=output, tool_name=tool_name)
+        at, start = now(), time.monotonic()
+        chars = len(system) + len(user)
+
+        def trace(tokens: tuple[int, int], result: str, cached: int = 0) -> None:
+            self.team.trace.call(
+                role=self.role or tool_name,
+                model=model_name(self.inner),
+                at=at,
+                seconds=time.monotonic() - start,
+                tokens=tokens,
+                cached=cached,
+                chars=chars,
+                result=result,
+                tool=tool_name,
+                round=self.team.rounds,
+            )
+
+        try:
+            result = self._generate(system=system, user=user, output=output, tool_name=tool_name)
+        except LLMOutputError as error:
+            trace((error.input_tokens, error.output_tokens), "unreadable")
+            raise
+        except LLMError:
+            trace((0, 0), "no answer")
+            raise
+        trace((result.input_tokens, result.output_tokens), "accepted", result.cached_tokens)
+        return result
+
+    def _generate(self, *, system: str, user: str, output: type[T], tool_name: str) -> LLMResult[T]:
         facts = self.team.facts()
         if facts:
             user = f"{user}\n\n{facts}"
