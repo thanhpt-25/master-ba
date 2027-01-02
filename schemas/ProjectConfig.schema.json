@@ -55,6 +55,29 @@
       "$ref": "#/$defs/DocLanguage",
       "default": "ja"
     },
+    "draft_part_size": {
+      "anyOf": [
+        {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Draft Part Size"
+    },
+    "evidence_match": {
+      "default": "normalised",
+      "enum": [
+        "exact",
+        "normalised"
+      ],
+      "title": "Evidence Match",
+      "type": "string"
+    },
     "impl_brief_limit": {
       "default": 100000,
       "minimum": 10000,
@@ -254,6 +277,17 @@
       ],
       "default": 100000,
       "title": "Team Token Budget"
+    },
+    "team_token_budget_by_stage": {
+      "additionalProperties": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/DocType"
+      },
+      "title": "Team Token Budget By Stage",
+      "type": "object"
     },
     "time_zone": {
       "default": "Asia/Tokyo",

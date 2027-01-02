@@ -201,6 +201,7 @@ def run_basic_design(
         raise InvalidDocumentError("the SRS has no active items to design from")
 
     language = get_config(store).document_language
+    part_size = get_config(store).draft_part_size  # spec 73 section 2
     design_checklist = load_checklist(checklist_path(DocType.BASIC_DESIGN))
     tests_checklist = load_checklist(checklist_path("tests"))
     session = knowledge(store)  # before the team opens (Requirement 9.8)
@@ -241,6 +242,7 @@ def run_basic_design(
             upstream_sections=srs_sections,
             brd=brd_text,
             patch=team.revision_mode == "patch",
+            part_size=part_size,
         ),
         write_tests=lambda design, previous, feedback: tests_seen.call(
             design,

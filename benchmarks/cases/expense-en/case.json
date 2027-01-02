@@ -3,5 +3,5 @@
   "title": "Expense claims of a small company: the English path",
   "intake": "intake.md",
   "language": "en",
-  "config": {"team_token_budget": 300000}
+  "config": {"team_token_budget": 300000, "team_token_budget_by_stage": {"BASIC_DESIGN": 600000, "DETAIL_DESIGN": 600000}}
 }

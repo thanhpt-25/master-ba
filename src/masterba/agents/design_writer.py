@@ -14,7 +14,7 @@ from masterba.agents.requirements_analyst import (
     language_problem,
     load_system_prompt,
 )
-from masterba.agents.salvage import salvage_draft, supplement, tidy_prose
+from masterba.agents.salvage import first_draft, salvage_draft, supplement, tidy_prose
 from masterba.agents.sections import DraftSection, sections_view
 from masterba.llm import LLM, LLMResult
 from masterba.llm.base import STABLE_END, mark_stable
@@ -202,15 +202,21 @@ def write_design(
     upstream_sections: str = "",
     brd: str = "",
     patch: bool = False,
+    part_size: int | None = None,
 ) -> LLMResult[BasicDesignDraft]:
     """One designer call: a first design, or a revision with the pending feedback."""
-    user = f"<srs>\n{srs_view(srs_items)}\n</srs>"
-    if brd:  # the business requirements behind the SRS (spec 33 section 4)
-        user += f"\n\n<brd>\n{brd}\n</brd>"
-    if upstream_sections:  # the SRS's 背景・目的 and 制約事項 (spec 19 part 2)
-        user += f"\n\n{upstream_sections}"
-    if references:  # the Reference_Block (spec 12); empty keeps the prompt unchanged
-        user += f"\n\n{references}"
+
+    def request(upstream: Sequence[SrsItem]) -> str:
+        text = f"<srs>\n{srs_view(upstream)}\n</srs>"
+        if brd:  # the business requirements behind the SRS (spec 33 section 4)
+            text += f"\n\n<brd>\n{brd}\n</brd>"
+        if upstream_sections:  # the SRS's 背景・目的 and 制約事項 (spec 19 part 2)
+            text += f"\n\n{upstream_sections}"
+        if references:  # the Reference_Block (spec 12); empty keeps the prompt unchanged
+            text += f"\n\n{references}"
+        return text
+
+    user = request(srs_items)
     revision = ""
     if previous is not None:
         listing = "\n".join(f"- {f}" for f in feedback)
@@ -232,8 +238,30 @@ def write_design(
             ),
             lambda p: apply_basic_patch(before, p, doc_id),
         )
-    else:
+    elif previous is not None:
         first = llm.generate(system=system, user=user, output=BasicDesignDraft, tool_name=TOOL_NAME)
+    else:  # spec 73 section 2: in parts when asked, or when one answer is cut
+        by_id = {i.item_id: i for i in srs_items}
+        first = first_draft(
+            [i.item_id for i in srs_items],
+            part_size,
+            lambda: llm.generate(
+                system=system, user=user, output=BasicDesignDraft, tool_name=TOOL_NAME
+            ),
+            lambda keys: llm.generate(
+                system=system,
+                user=mark_stable(request([by_id[k] for k in keys])),
+                output=BasicDesignDraft,
+                tool_name=TOOL_NAME,
+            ),
+            lambda draft, keys: llm.generate(
+                system=system,
+                user=_supplement_request(srs_items, draft, list(keys)),
+                output=BasicDesignDraft,
+                tool_name=TOOL_NAME,
+            ),
+            lambda a, b: a.model_copy(update={"items": [*a.items, *b.items]}),
+        )
 
     def ask(draft: BasicDesignDraft, missing: list[str]) -> LLMResult[BasicDesignDraft]:
         return llm.generate(

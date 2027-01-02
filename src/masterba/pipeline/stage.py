@@ -124,7 +124,7 @@ def open_team(
     config = get_config(store)
     limit = config.max_rounds_for(stage)
     if resume is None:
-        team = Team.open(store, stage, limit, config.team_token_budget)
+        team = Team.open(store, stage, limit, config.token_budget_for(stage))
         team.question_budget = config.question_budget_for(stage)
         team.qa_scope = config.qa_scope
         team.revision_mode = config.revision_mode
@@ -132,7 +132,7 @@ def open_team(
         attach_facts(team)
         return team, None
     team, checkpoint = Team.reopen(
-        store, stage, resume.run_id, resume.rounds or limit, config.team_token_budget
+        store, stage, resume.run_id, resume.rounds or limit, config.token_budget_for(stage)
     )
     team.question_budget = config.question_budget_for(stage)
     team.qa_scope = config.qa_scope

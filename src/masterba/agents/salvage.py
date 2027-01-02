@@ -101,3 +101,64 @@ def supplement(
         first.input_tokens + extra.input_tokens,
         first.output_tokens + extra.output_tokens,
     )
+
+
+def first_draft(
+    keys: Sequence[str],
+    part_size: int | None,
+    whole: Callable[[], LLMResult[M]],
+    first: Callable[[Sequence[str]], LLMResult[M]],
+    more: Callable[[M, Sequence[str]], LLMResult[M]],
+    merge: Callable[[M, M], M],
+) -> LLMResult[M]:
+    """A first draft in one answer, or in parts of the upstream `keys` (spec 73 section 2).
+
+    With `part_size` the draft is written in parts of that many keys: `first` writes the
+    draft for the first part (with its sections and diagrams), `more` the items of each later
+    part beside what is written. Without it one `whole` answer is asked, and when that answer
+    runs out of output tokens the draft is written in two halves instead. A part that is cut
+    again is split in two, down to one key; a later part that fails leaves the draft as it is
+    (the coverage gate then names what is missing, as after `supplement`).
+    """
+    spent = [0, 0]
+    if part_size is None or len(keys) <= part_size:
+        try:
+            return whole()
+        except LLMOutputError as exc:
+            if not exc.cut or len(keys) < 2:
+                raise
+            spent = [exc.input_tokens, exc.output_tokens]
+            part_size = (len(keys) + 1) // 2
+    queue = [list(keys[i : i + part_size]) for i in range(0, len(keys), part_size)]
+    draft: M | None = None
+    cached = 0
+    estimated = False
+    while queue:
+        part = queue.pop(0)
+        try:
+            result = first(part) if draft is None else more(draft, part)
+        except LLMConfigError:
+            raise
+        except LLMOutputError as exc:
+            spent[0] += exc.input_tokens
+            spent[1] += exc.output_tokens
+            if exc.cut and len(part) > 1:
+                half = (len(part) + 1) // 2
+                queue[:0] = [part[:half], part[half:]]
+                continue
+            if draft is None:
+                raise LLMOutputError(
+                    str(exc), *spent, cut=exc.cut, estimated=exc.estimated
+                ) from exc
+            continue
+        except LLMError:
+            if draft is None:
+                raise
+            continue
+        spent[0] += result.input_tokens
+        spent[1] += result.output_tokens
+        cached += result.cached_tokens
+        estimated = estimated or result.estimated
+        draft = result.value if draft is None else merge(draft, result.value)
+    assert draft is not None  # the queue held at least one part
+    return LLMResult(draft, spent[0], spent[1], cached, estimated)

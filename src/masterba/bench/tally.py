@@ -10,7 +10,8 @@ from dataclasses import dataclass, field
 from masterba.accounts.prices import PriceTable
 from masterba.llm.base import LLM, LLMOutputError, LLMResult, T
 
-KINDS = ("calls", "input_new", "input_cached", "output", "unusable")
+# Spec 73 section 5: `estimated` counts the calls whose tokens the endpoint did not report.
+KINDS = ("calls", "input_new", "input_cached", "output", "unusable", "estimated")
 
 
 @dataclass
@@ -21,7 +22,14 @@ class Tally:
         return self.by_model.setdefault(model, dict.fromkeys(KINDS, 0))
 
     def add(
-        self, model: str, input_tokens: int, output_tokens: int, cached: int, *, unusable: bool
+        self,
+        model: str,
+        input_tokens: int,
+        output_tokens: int,
+        cached: int,
+        *,
+        unusable: bool,
+        estimated: bool = False,
     ) -> None:
         row = self._row(model)
         row["calls"] += 1
@@ -29,6 +37,7 @@ class Tally:
         row["input_cached"] += cached
         row["output"] += output_tokens
         row["unusable"] += int(unusable)
+        row["estimated"] += int(estimated)
 
     def snapshot(self) -> dict[str, dict[str, int]]:
         return {m: dict(row) for m, row in sorted(self.by_model.items())}
@@ -45,7 +54,7 @@ def since(
     out: dict[str, dict[str, int]] = {}
     for model, row in after.items():
         old = before.get(model, dict.fromkeys(KINDS, 0))
-        diff = {k: row[k] - old.get(k, 0) for k in KINDS}
+        diff = {k: row.get(k, 0) - old.get(k, 0) for k in KINDS}
         if diff["calls"]:
             out[model] = diff
     return out
@@ -77,7 +86,14 @@ class TallyLLM:
                 system=system, user=user, output=output, tool_name=tool_name
             )
         except LLMOutputError as error:
-            self.tally.add(self.model, error.input_tokens, error.output_tokens, 0, unusable=True)
+            self.tally.add(
+                self.model,
+                error.input_tokens,
+                error.output_tokens,
+                0,
+                unusable=True,
+                estimated=error.estimated,
+            )
             raise
         self.tally.add(
             self.model,
@@ -85,6 +101,7 @@ class TallyLLM:
             result.output_tokens,
             result.cached_tokens,
             unusable=False,
+            estimated=result.estimated,
         )
         return result
 

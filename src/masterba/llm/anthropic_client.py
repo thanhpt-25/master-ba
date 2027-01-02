@@ -1,5 +1,6 @@
 """Anthropic Messages API adapter: one forced tool call returns the structured output."""
 
+import json
 import logging
 import os
 import threading
@@ -12,6 +13,8 @@ import anthropic
 from pydantic import ValidationError
 
 from masterba.llm.base import STABLE_END, LLMConfigError, LLMError, LLMOutputError, LLMResult, T
+from masterba.llm.structured import repair_input, text_answer
+from masterba.llm.usage import answer_text, checked, estimate_tokens
 
 DEFAULT_MODEL = "claude-sonnet-5-5"
 API_KEY_ENV = "ANTHROPIC_API_KEY"
@@ -25,6 +28,11 @@ DEADLINE_TRIES = 2
 MAX_TOKENS_ENV = "MASTERBA_MAX_TOKENS"
 PROMPT_CACHE_ENV = "MASTERBA_PROMPT_CACHE"  # `off` for a gateway that refuses the marks
 RETRIES_ENV = "MASTERBA_RATE_LIMIT_RETRIES"
+# Spec 73 section 1: an answer in the wrong form is repaired, then asked for once more.
+REPAIR_ENV = "MASTERBA_OUTPUT_REPAIR"  # `off` validates the answer as it came
+SCHEMA_RETRIES_ENV = "MASTERBA_SCHEMA_RETRIES"
+SCHEMA_RETRIES = 1
+REASK_ERRORS = 15  # the problems a re-ask lists
 RATE_LIMIT_RETRIES = 3  # spec 40 section 3
 BACKOFF_SECONDS = (15.0, 30.0, 60.0)  # spec 40 section 2, without a hint
 MAX_WAIT_SECONDS = 300.0  # a longer hint escalates at once
@@ -233,53 +241,186 @@ class AnthropicLLM:
                 raise LLMError(f"model request failed: {type(exc).__name__}: {exc}") from exc
 
     def generate(self, *, system: str, user: str, output: type[T], tool_name: str) -> LLMResult[T]:
+        schema = inline_refs(output.model_json_schema())
         tool = {
             "name": tool_name,
             "description": f"Submit the result as a {output.__name__} object.",
-            "input_schema": inline_refs(output.model_json_schema()),
+            "input_schema": schema,
         }
-        limit = self._max_tokens
-        spent_in = spent_out = cached = 0
         system_param, content = _prompt(system, user)
+        asked: list[dict[str, Any]] = [{"role": "user", "content": content}]
+        spent = _Spent()
+        reasks = _schema_retries()
+        repair = os.environ.get(REPAIR_ENV, "").strip().lower() != "off"
+        messages = asked
+        extra = ""  # the text sent beyond the first request, for the estimate of the input
         while True:
-            response = self._create(
-                model=self._model,
-                max_tokens=limit,
-                system=system_param,
-                messages=[{"role": "user", "content": content}],
-                tools=[tool],
-                tool_choice={"type": "tool", "name": tool_name},
+            response, cut, limit = self._answer(
+                system_param, messages, tool, tool_name, spent, f"{system}\n{user}\n{extra}"
             )
             block = next(
                 (b for b in response.content if b.type == "tool_use" and b.name == tool_name),
                 None,
             )
-            read = getattr(response.usage, "cache_read_input_tokens", None) or 0
-            written = getattr(response.usage, "cache_creation_input_tokens", None) or 0
-            # `input_tokens` leaves the cached part out; the budget counts all of it
-            spent_in += response.usage.input_tokens + read + written
-            cached += read
-            spent_out += response.usage.output_tokens
+            if cut:
+                when = "before it called" if block is None else "inside its call of"
+                raise LLMOutputError(
+                    f"model ran out of output tokens ({limit}) {when} {tool_name}",
+                    *spent.used,
+                    cut=True,
+                    estimated=spent.estimated,
+                )
+            payload: Any = None if block is None else block.input
+            notes: list[str] = []
+            if repair and payload is None:
+                payload = text_answer(response.content)  # spec 73 section 1: JSON in a text
+                if payload is not None:
+                    notes.append(f"the answer was written as text, not as a call of {tool_name}")
+            if repair and payload is not None:
+                payload, repaired = repair_input(payload, schema)
+                notes.extend(repaired)
+            if payload is None:
+                problem = f"model did not call {tool_name}"
+                ask = f"You did not call {tool_name}. Call it now with the complete input."
+            else:
+                try:
+                    value = output.model_validate(payload)
+                except ValidationError as exc:
+                    problem = f"model output does not fit {output.__name__}: {exc}"
+                    ask = _reask_text(tool_name, exc)
+                else:
+                    if notes:
+                        log.warning("answer of %s repaired: %s", tool_name, "; ".join(notes[:5]))
+                    return LLMResult(value, *spent.used, spent.cached, spent.estimated)
+            if reasks <= 0:
+                raise LLMOutputError(problem, *spent.used, estimated=spent.estimated)
+            reasks -= 1
+            log.warning("unusable answer of %s; asked once more: %s", tool_name, problem[:200])
+            said = _said(response.content)
+            messages = [*asked, {"role": "assistant", "content": said}, _feedback(block, ask)]
+            extra = f"{_text_of(said)}\n{ask}"
+
+    def _answer(
+        self,
+        system_param: Any,
+        messages: list[dict[str, Any]],
+        tool: dict[str, Any],
+        tool_name: str,
+        spent: "_Spent",
+        prompt_text: str,
+    ) -> tuple[Any, bool, int]:
+        """One answer, asked again with more room while it is cut (spec 45 section 6)."""
+        limit = self._max_tokens
+        while True:
+            response = self._create(
+                model=self._model,
+                max_tokens=limit,
+                system=system_param,
+                messages=messages,
+                tools=[tool],
+                tool_choice={"type": "tool", "name": tool_name},
+            )
             # Spec 51 section 2: a tool call that was begun and cut is no answer either
             cut = getattr(response, "stop_reason", None) == "max_tokens"
+            spent.add(response, prompt_text, limit if cut else None)
             if cut and limit < MAX_TOKENS_CEILING:
-                # Spec 45 section 6: ask once more with more room instead of counting a lost
-                # attempt.
                 limit = min(limit * 2, MAX_TOKENS_CEILING)
                 log.warning("model output cut at max_tokens in %s; retry with %d", tool_name, limit)
                 continue
-            break
-        used = (spent_in, spent_out)
-        if cut:
-            when = "before it called" if block is None else "inside its call of"
-            raise LLMOutputError(
-                f"model ran out of output tokens ({limit}) {when} {tool_name}", *used
+            return response, cut, limit
+
+
+class _Spent:
+    """The tokens of every request of one `generate`, estimated where none were reported."""
+
+    def __init__(self) -> None:
+        self.input = self.output = self.cached = 0
+        self.estimated = False
+
+    @property
+    def used(self) -> tuple[int, int]:
+        return self.input, self.output
+
+    def add(self, response: Any, prompt_text: str, cut_at: int | None) -> None:
+        usage = response.usage
+        read = getattr(usage, "cache_read_input_tokens", None) or 0
+        written = getattr(usage, "cache_creation_input_tokens", None) or 0
+        # `input_tokens` leaves the cached part out; the budget counts all of it
+        reported_in = (getattr(usage, "input_tokens", 0) or 0) + read + written
+        reported_out = getattr(usage, "output_tokens", 0) or 0
+        spent_in, in_guess = checked(reported_in, estimate_tokens(prompt_text))
+        wrote = estimate_tokens(answer_text(list(response.content)))
+        if cut_at is not None:  # a cut answer used all its room
+            wrote = max(wrote, cut_at)
+        spent_out, out_guess = checked(reported_out, wrote)
+        self.input += spent_in
+        self.output += spent_out
+        self.cached += read
+        self.estimated = self.estimated or in_guess or out_guess
+
+
+def _schema_retries() -> int:
+    raw = os.environ.get(SCHEMA_RETRIES_ENV, "").strip()
+    if not raw:
+        return SCHEMA_RETRIES
+    if not raw.isdigit():
+        raise LLMConfigError(
+            f"{SCHEMA_RETRIES_ENV} must be a whole number of 0 or more, got {raw!r}"
+        )
+    return int(raw)
+
+
+def _reask_text(tool_name: str, error: ValidationError) -> str:
+    """What the model is told when its call did not fit: where, and nothing else."""
+    lines = []
+    for problem in error.errors(include_url=False)[:REASK_ERRORS]:
+        where = ".".join(str(p) for p in problem.get("loc", ())) or "input"
+        lines.append(f"- {where}: {problem.get('msg', 'invalid')}")
+    more = error.error_count() - len(lines)
+    if more > 0:
+        lines.append(f"- and {more} more")
+    listing = "\n".join(lines)
+    return (
+        f"Your call of {tool_name} could not be used:\n{listing}\n"
+        f"Call {tool_name} again with the complete, corrected input. Keep every other value as "
+        "you wrote it. A list is a JSON array, not a text that holds one; an object is a JSON "
+        "object."
+    )
+
+
+def _said(blocks: list[Any]) -> list[dict[str, Any]]:
+    """The answer as the content of an assistant turn: its text and tool calls."""
+    out: list[dict[str, Any]] = []
+    for block in blocks:
+        kind = getattr(block, "type", None)
+        if kind == "text" and str(getattr(block, "text", "")).strip():
+            out.append({"type": "text", "text": str(block.text)})
+        elif kind == "tool_use":
+            out.append(
+                {
+                    "type": "tool_use",
+                    "id": str(getattr(block, "id", "") or "call"),
+                    "name": str(block.name),
+                    "input": block.input if isinstance(block.input, dict) else {},
+                }
             )
-        if block is None:
-            raise LLMOutputError(f"model did not call {tool_name}", *used)
-        try:
-            value = output.model_validate(block.input)
-        except ValidationError as exc:
-            message = f"model output does not fit {output.__name__}: {exc}"
-            raise LLMOutputError(message, *used) from exc
-        return LLMResult(value, *used, cached)
+    return out or [{"type": "text", "text": "(no answer)"}]
+
+
+def _text_of(content: list[dict[str, Any]]) -> str:
+    return "\n".join(
+        str(c.get("text") or json.dumps(c.get("input"), ensure_ascii=False)) for c in content
+    )
+
+
+def _feedback(block: Any, ask: str) -> dict[str, Any]:
+    """The user turn after an unusable answer: a failed tool result, or a plain request."""
+    if block is None:
+        return {"role": "user", "content": ask}
+    result = {
+        "type": "tool_result",
+        "tool_use_id": str(getattr(block, "id", "") or "call"),
+        "is_error": True,
+        "content": ask,
+    }
+    return {"role": "user", "content": [result]}
