@@ -42,21 +42,24 @@ When a sheet holds more than one table or list binding, they are filled **from t
 
 ```python
 class ItemCell(FrozenModel):
-    cell: str                    # A1
-    field: str                   # an item field, a derived field ($code, $details ...) or template:<key>
+    cell: str  # A1
+    field: str  # an item field, a derived field ($code, $details ...) or template:<key>
     value_map: str | None = None
+
 
 class ItemFieldsTable(FrozenModel):  # the item's 項目定義 rows (design types only)
     start_row: int
     numbering: NumberingBinding | None = None
-    columns: list[ColumnBinding]     # fields of $fields (name, role, data_type, length, required, rule)
+    columns: list[ColumnBinding]  # fields of $fields: name, role, data_type, length ...
+
 
 class ItemSheetBinding(FrozenModel):
-    sheet: str                   # the key of the pattern sheet in sheet_map
-    where: dict[str, str] = {}   # e.g. {"kind": "screen"}
-    title: str = "$code"         # the field that names each sheet
+    sheet: str  # the key of the pattern sheet in sheet_map
+    where: dict[str, str] = {}  # e.g. {"kind": "screen"}
+    title: str = "$code"  # the field that names each sheet
     cells: list[ItemCell] = []
     fields: ItemFieldsTable | None = None
+
 
 class Bindings(FrozenModel):
     ...
